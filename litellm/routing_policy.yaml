@@ -1,0 +1,233 @@
+# litellm/routing_policy.yaml
+# Routing policy for the reusable multi-agent AI development kit.
+# $0 API budget — free-tier models only. No paid fallbacks. No automatic billing.
+#
+# Complexity tiers: simple, moderate, complex, critical
+# Routing is keyed by (agent_role, complexity_tier).
+# OpenCode is the execution layer and is NEVER a model provider.
+
+version: "1.0"
+budget_usd: 0.00
+allow_paid_fallback: false
+allow_automatic_billing: false
+
+# ---------------------------------------------------------------------------
+# Complexity tier definitions
+# ---------------------------------------------------------------------------
+complexity_tiers:
+  simple:
+    description: >
+      Formatting, documentation, basic test analysis, simple explanations.
+    expected_latency_ms: 5000
+    max_retries: 2
+
+  moderate:
+    description: >
+      Component implementation, small API changes, bug investigation,
+      refactoring individual modules.
+    expected_latency_ms: 15000
+    max_retries: 3
+
+  complex:
+    description: >
+      System architecture, complex debugging, multi-file implementation,
+      security-sensitive changes, difficult reasoning.
+    expected_latency_ms: 30000
+    max_retries: 3
+
+  critical:
+    description: >
+      Independent code review, final acceptance criteria verification,
+      security audits, budget/quota threshold decisions.
+    expected_latency_ms: 30000
+    max_retries: 3
+
+# ---------------------------------------------------------------------------
+# Routing table — maps (agent_role, complexity_tier) to model alias chain
+# Each chain lists: primary model alias, then fallback aliases in order.
+# Independent reviewers (Code Auditor) must use a different provider from
+# the implementation agent whenever possible.
+# ---------------------------------------------------------------------------
+routing:
+
+  - agent_role: frontend_engineer
+    chains:
+      simple:
+        - simple-fast
+        - simple-fast-fallback
+      moderate:
+        - moderate-standard
+        - moderate-standard-fallback
+      complex:
+        - complex-reasoning
+        - complex-reasoning-fallback
+      critical:
+        - critical-review
+        - critical-review-fallback
+
+  - agent_role: backend_engineer
+    chains:
+      simple:
+        - simple-fast
+        - simple-fast-fallback
+      moderate:
+        - moderate-standard
+        - moderate-standard-fallback
+      complex:
+        - complex-reasoning
+        - complex-reasoning-fallback
+      critical:
+        - critical-review
+        - critical-review-fallback
+
+  - agent_role: task_planner
+    chains:
+      simple:
+        - simple-fast
+        - simple-fast-fallback
+      moderate:
+        - moderate-standard
+        - moderate-standard-fallback
+      complex:
+        - complex-reasoning
+        - complex-reasoning-fallback
+      critical:
+        - critical-review
+        - critical-review-fallback
+
+  - agent_role: code_auditor
+    chains:
+      simple:
+        - simple-fast
+        - simple-fast-fallback
+      moderate:
+        - moderate-standard
+        - moderate-standard-fallback
+      complex:
+        - complex-reasoning
+        - complex-reasoning-fallback
+      critical:
+        - critical-review
+        - critical-review-fallback
+    notes: >
+      Independent reviewer — prefers a different provider from the
+      implementation agent. If the primary provider matches the
+      implementation agent's provider, skip to the fallback alias.
+
+  - agent_role: qa_engineer
+    chains:
+      simple:
+        - simple-fast
+        - simple-fast-fallback
+      moderate:
+        - moderate-standard
+        - moderate-standard-fallback
+      complex:
+        - complex-reasoning
+        - complex-reasoning-fallback
+      critical:
+        - critical-review
+        - critical-review-fallback
+
+  - agent_role: product_manager
+    chains:
+      simple:
+        - simple-fast
+        - simple-fast-fallback
+      moderate:
+        - moderate-standard
+        - moderate-standard-fallback
+      complex:
+        - complex-reasoning
+        - complex-reasoning-fallback
+      critical:
+        - critical-review
+        - critical-review-fallback
+
+  - agent_role: system_architect
+    chains:
+      simple:
+        - simple-fast
+        - simple-fast-fallback
+      moderate:
+        - moderate-standard
+        - moderate-standard-fallback
+      complex:
+        - complex-reasoning
+        - complex-reasoning-fallback
+      critical:
+        - critical-review
+        - critical-review-fallback
+
+  - agent_role: orchestrator
+    chains:
+      simple:
+        - simple-fast
+        - simple-fast-fallback
+      moderate:
+        - moderate-standard
+        - moderate-standard-fallback
+      complex:
+        - complex-reasoning
+        - complex-reasoning-fallback
+      critical:
+        - critical-review
+        - critical-review-fallback
+
+# ---------------------------------------------------------------------------
+# Fallback behavior
+# ---------------------------------------------------------------------------
+fallback:
+  strategy: sequential
+  # Try each alias in the chain in order. If a provider is unavailable,
+  # rate-limited, or returns an error, move to the next alias.
+  #
+  # If ALL aliases in a chain are exhausted:
+  #   - FAIL SAFELY — do not select a paid model.
+  #   - Return an error to the Supervisor.
+  #   - Do NOT enable automatic billing.
+  #   - Do NOT fall back to OpenCode as an inference provider.
+  on_exhausted: fail_safely
+  on_unknown_model: fail_safely
+  on_unavailable_provider: skip_and_try_next
+
+# ---------------------------------------------------------------------------
+# Rate-limit handling
+# ---------------------------------------------------------------------------
+rate_limits:
+  on_rate_limited: wait_and_retry
+  max_wait_seconds: 60
+  backoff_strategy: exponential
+  # If all providers for a tier are rate-limited, fail safely rather than
+  # selecting a paid alternative.
+  all_rate_limited: fail_safely
+
+# ---------------------------------------------------------------------------
+# Provider availability
+# ---------------------------------------------------------------------------
+provider_availability:
+  cerebras:
+    enabled: false
+    reason: >
+      EXPERIMENTAL — Free-tier availability NOT verified.
+      Do not include Cerebras in any default routing or fallback chain
+      until permanent free access is confirmed.
+  unknown_provider:
+    enabled: false
+    reason: >
+      Unknown providers are not allowed. Routing must fail safely if an
+      unrecognized provider is referenced.
+
+# ---------------------------------------------------------------------------
+# Monitoring requirements
+# ---------------------------------------------------------------------------
+monitoring:
+  track_model_usage: true
+  track_tokens_per_request: true
+  track_cost_per_request_usd: true
+  track_errors_per_provider: true
+  track_rate_limit_events: true
+  alert_on_budget_approach: true
+  budget_threshold_percent: 80
+  # With $0 budget, any non-zero cost triggers an alert.
+  alert_on_any_cost: true

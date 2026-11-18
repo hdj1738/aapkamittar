@@ -1,0 +1,392 @@
+{
+  "version": "2.0",
+  "manifest_type": "declarative-permission-manifest",
+  "default_policy": "deny",
+  "description": "Comprehensive, reusable permission manifest for multi-agent AI development. Deny-by-default: agents may only perform explicitly allowed actions within their assigned scopes.",
+  "identity_source": "trusted_orchestration_metadata",
+  "identity_note": "Agent identity must come from trusted orchestration metadata, never from an agent's self-declared identity.",
+  "workspace": {
+    "root": "${WORKSPACE_ROOT}",
+    "description": "Configurable workspace root. Must not hardcode project-specific paths. All permission scopes are resolved relative to this root.",
+    "canonical_path_required": true,
+    "symlink_follow": false,
+    "path_traversal_prevention": true
+  },
+  "permission_categories": {
+    "file": {
+      "read": "Read file contents",
+      "create": "Create new files",
+      "modify": "Modify existing files",
+      "delete": "Delete files (always requires human approval)"
+    },
+    "directory": {
+      "access": "Access directory contents and list files"
+    },
+    "shell": {
+      "execute": "Execute shell commands (restricted to allowlisted commands and working directories)"
+    },
+    "git": {
+      "operations": "Git operations (push, publish, and destructive operations always require human approval)"
+    },
+    "testing": {
+      "execute": "Run test suites and test execution commands"
+    },
+    "network": {
+      "access": "Network access to external endpoints and APIs"
+    },
+    "environment": {
+      "access": "Read environment variables (secrets and credentials always require human approval)"
+    },
+    "mcp": {
+      "invoke": "Invoke MCP tools and governance endpoints"
+    }
+  },
+  "security": {
+    "deny_unknown_agents": true,
+    "deny_unknown_tools": true,
+    "deny_unspecified_permissions": true,
+    "prevent_path_traversal": true,
+    "require_canonical_paths": true,
+    "symlink_follow": false,
+    "governance_modification_requires_approval": true,
+    "governance_paths": [
+      "${WORKSPACE_ROOT}/mcp_governance/manifest.json",
+      "${WORKSPACE_ROOT}/mcp_governance/interceptor.py",
+      "${WORKSPACE_ROOT}/.clinerules/",
+      "${WORKSPACE_ROOT}/AGENTS.md"
+    ],
+    "audit": {
+      "log_permission_decisions": true,
+      "log_denied_requests": true,
+      "log_approved_requests": true
+    }
+  },
+  "agents": {
+    "orchestrator": {
+      "display_name": "orchestrator",
+      "allowed": {
+        "file": {
+          "read": null
+        },
+        "directory": {
+          "access": null
+        },
+        "shell": {},
+        "git": {},
+        "testing": {},
+        "network": {},
+        "environment": {},
+        "mcp": {
+          "invoke": null
+        }
+      },
+      "denied": {
+        "file": {
+          "write": null,
+          "delete": null,
+          "create": null
+        },
+        "shell": {
+          "execute": null
+        }
+      },
+      "requires_approval": {
+        "file": {
+          "write": null,
+          "delete": null
+        }
+      }
+    },
+    "product_manager": {
+      "display_name": "product_manager",
+      "allowed": {
+        "file": {
+          "read": null,
+          "create": null
+        },
+        "directory": {
+          "access": null
+        },
+        "shell": {},
+        "git": {},
+        "testing": {},
+        "network": {},
+        "environment": {},
+        "mcp": {
+          "invoke": null
+        }
+      },
+      "denied": {
+        "file": {
+          "delete": null
+        }
+      },
+      "requires_approval": {
+        "file": {
+          "create": null
+        }
+      }
+    },
+    "system_architect": {
+      "display_name": "system_architect",
+      "allowed": {
+        "file": {
+          "read": null,
+          "create": null
+        },
+        "directory": {
+          "access": [
+            "${WORKSPACE_ROOT}/src/types/**"
+          ]
+        },
+        "shell": {},
+        "git": {},
+        "testing": {},
+        "network": {},
+        "environment": {},
+        "mcp": {
+          "invoke": null
+        }
+      },
+      "denied": {
+        "file": {
+          "delete": null
+        }
+      },
+      "requires_approval": {
+        "file": {
+          "create": null
+        }
+      }
+    },
+    "task_planner": {
+      "display_name": "task_planner",
+      "allowed": {
+        "file": {
+          "read": null,
+          "create": null
+        },
+        "directory": {
+          "access": [
+            "${WORKSPACE_ROOT}/src/types/**",
+            "${WORKSPACE_ROOT}/.agent_tasks/**"
+          ]
+        },
+        "shell": {},
+        "git": {},
+        "testing": {},
+        "network": {},
+        "environment": {},
+        "mcp": {
+          "invoke": null
+        }
+      },
+      "denied": {
+        "file": {
+          "delete": null
+        }
+      },
+      "requires_approval": {
+        "file": {
+          "create": null
+        }
+      }
+    },
+    "frontend_engineer": {
+      "display_name": "frontend_engineer",
+      "allowed": {
+        "file": {
+          "read": null,
+          "create": [
+            "${WORKSPACE_ROOT}/src/components/**",
+            "${WORKSPACE_ROOT}/src/types/**"
+          ],
+          "write": [
+            "${WORKSPACE_ROOT}/src/components/**",
+            "${WORKSPACE_ROOT}/src/types/**"
+          ]
+        },
+        "directory": {
+          "access": [
+            "${WORKSPACE_ROOT}/src/components/**",
+            "${WORKSPACE_ROOT}/src/types/**"
+          ]
+        },
+        "shell": {
+          "execute": null
+        },
+        "git": {},
+        "testing": {
+          "execute": null
+        },
+        "network": {},
+        "environment": {},
+        "mcp": {
+          "invoke": null,
+          "mcp:components:read": null,
+          "mcp:components:write": null,
+          "mcp:types:read": null
+        }
+      },
+      "denied": {
+        "file": {
+          "delete": null
+        }
+      },
+      "requires_approval": {
+        "file": {
+          "delete": null
+        }
+      }
+    },
+    "backend_engineer": {
+      "display_name": "backend_engineer",
+      "allowed": {
+        "file": {
+          "read": null,
+          "create": [
+            "${WORKSPACE_ROOT}/src/types/**"
+          ],
+          "write": [
+            "${WORKSPACE_ROOT}/src/types/**"
+          ]
+        },
+        "directory": {
+          "access": [
+            "${WORKSPACE_ROOT}/src/types/**"
+          ]
+        },
+        "shell": {
+          "execute": null
+        },
+        "git": {},
+        "testing": {
+          "execute": null
+        },
+        "network": {},
+        "environment": {},
+        "mcp": {
+          "invoke": null,
+          "mcp:api:read": null,
+          "mcp:api:write": null,
+          "mcp:types:read": null
+        }
+      },
+      "denied": {
+        "file": {
+          "delete": null
+        }
+      },
+      "requires_approval": {
+        "file": {
+          "delete": null
+        }
+      }
+    },
+    "qa_engineer": {
+      "display_name": "qa_engineer",
+      "allowed": {
+        "file": {
+          "read": null,
+          "create": null,
+          "modify": null
+        },
+        "directory": {
+          "access": null
+        },
+        "shell": {
+          "execute": null
+        },
+        "git": {},
+        "testing": {
+          "execute": null
+        },
+        "network": {},
+        "environment": {},
+        "mcp": {
+          "mcp:types:read": null,
+          "mcp:components:read": null,
+          "mcp:api:read": null,
+          "mcp:tasks:read": null
+        }
+      },
+      "denied": {
+        "file": {
+          "delete": null
+        }
+      },
+      "requires_approval": {
+        "file": {
+          "delete": null
+        }
+      }
+    },
+    "code_auditor": {
+      "display_name": "code_auditor",
+      "allowed": {
+        "file": {
+          "read": null
+        },
+        "directory": {
+          "access": null
+        },
+        "shell": {},
+        "git": {},
+        "testing": {},
+        "network": {},
+        "environment": {},
+        "mcp": {
+          "mcp:types:read": null,
+          "mcp:components:read": null,
+          "mcp:api:read": null,
+          "mcp:governance:read": null,
+          "mcp:audit:read": null
+        }
+      },
+      "denied": {
+        "file": {
+          "modify": null,
+          "create": null,
+          "delete": null
+        }
+      },
+      "requires_approval": {
+        "file": {
+          "delete": null
+        }
+      }
+    }
+  },
+  "human_approval": {
+    "description": "Human approval is required for the following actions, regardless of agent role.",
+    "required_for": [
+      "deleting_files",
+      "installing_dependencies",
+      "modifying_secrets_or_credentials",
+      "destructive_database_operations",
+      "git_push_and_publishing",
+      "unrestricted_network_access",
+      "changes_outside_assigned_workspace_boundaries",
+      "modifying_governance_rules"
+    ],
+    "approver": "Supervisor / Orchestrator",
+    "escalation_path": "System Architect for governance-related approvals"
+  },
+  "reusability": {
+    "workspace_root_variable": "${WORKSPACE_ROOT}",
+    "project_specific_extensions": "Projects may add agent-specific permission extensions in a separate file that imports this manifest.",
+    "no_hardcoded_paths": "No project-specific paths (e.g., Campus OS, AapkaMittar) are hardcoded. All paths use ${WORKSPACE_ROOT} variable substitution."
+  },
+  "default_deny": {
+    "behavior": "Any action not explicitly listed in an agent's allowed permissions is denied.",
+    "unknown_agent": "Agents not defined in this manifest are denied all access.",
+    "unknown_tool": "Tools not referenced in any permission category are denied.",
+    "unspecified_permission": "Permission types not listed in an agent's scope are denied."
+  },
+  "manifest_versioning": {
+    "current_version": "2.0",
+    "change_log": [
+      "v2.0: Expanded from 3-tier model to per-agent least-privilege permissions with full category coverage, human approval requirements, and security constraints."
+    ]
+  }
+}

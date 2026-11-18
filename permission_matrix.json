@@ -1,0 +1,311 @@
+{
+  "orchestrator": {
+    "description": "Coordinates all specialist agents, assigns tasks, enforces boundaries, approves handoffs, and validates deliverables.",
+    "allowed": {
+      "file": [
+        "read"
+      ],
+      "directory": [
+        "access"
+      ],
+      "shell": [],
+      "git": [],
+      "testing": [],
+      "network": [],
+      "environment": [],
+      "mcp": [
+        "invoke"
+      ]
+    },
+    "denied": {
+      "file": [
+        "write",
+        "delete",
+        "create"
+      ],
+      "shell": [
+        "execute"
+      ]
+    },
+    "requires_approval": {
+      "file": [
+        "write",
+        "delete"
+      ]
+    }
+  },
+  "product_manager": {
+    "description": "Understands user requirements, produces PRDs, defines acceptance criteria, identifies ambiguities.",
+    "allowed": {
+      "file": [
+        "read",
+        "create"
+      ],
+      "directory": [
+        "access"
+      ],
+      "shell": [],
+      "git": [],
+      "testing": [],
+      "network": [],
+      "environment": [],
+      "mcp": [
+        "invoke"
+      ]
+    },
+    "denied": {
+      "file": [
+        "delete"
+      ]
+    },
+    "requires_approval": {
+      "file": [
+        "create"
+      ]
+    }
+  },
+  "system_architect": {
+    "description": "Designs application architecture, defines shared data contracts, establishes module boundaries, identifies dependencies and risks.",
+    "allowed": {
+      "file": [
+        "read",
+        "create"
+      ],
+      "directory": [
+        "access",
+        "src/types/"
+      ],
+      "shell": [],
+      "git": [],
+      "testing": [],
+      "network": [],
+      "environment": [],
+      "mcp": [
+        "invoke"
+      ]
+    },
+    "denied": {
+      "file": [
+        "delete"
+      ]
+    },
+    "requires_approval": {
+      "file": [
+        "create"
+      ]
+    }
+  },
+  "task_planner": {
+    "description": "Converts approved architecture into independent subtasks, assigns task IDs, defines directory boundaries, creates task specifications.",
+    "allowed": {
+      "file": [
+        "read",
+        "create"
+      ],
+      "directory": [
+        "access",
+        "src/types/",
+        ".agent_tasks/"
+      ],
+      "shell": [],
+      "git": [],
+      "testing": [],
+      "network": [],
+      "environment": [],
+      "mcp": [
+        "invoke"
+      ]
+    },
+    "denied": {
+      "file": [
+        "delete"
+      ]
+    },
+    "requires_approval": {
+      "file": [
+        "create"
+      ]
+    }
+  },
+  "frontend_engineer": {
+    "description": "Implements frontend components using types strictly from the shared contract.",
+    "allowed": {
+      "file": [
+        "read",
+        "write",
+        "create"
+      ],
+      "directory": [
+        "access",
+        "src/components/",
+        "src/types/"
+      ],
+      "shell": [
+        "execute"
+      ],
+      "git": [],
+      "testing": [
+        "execute"
+      ],
+      "network": [],
+      "environment": [],
+      "mcp": [
+        "invoke",
+        "mcp:components:read",
+        "mcp:components:write",
+        "mcp:types:read"
+      ]
+    },
+    "denied": {
+      "file": [
+        "modify",
+        "delete",
+        "src/api/",
+        "mcp_governance/",
+        "AGENTS.md",
+        "src/litellm/"
+      ]
+    },
+    "requires_approval": {
+      "file": [
+        "delete"
+      ]
+    }
+  },
+  "backend_engineer": {
+    "description": "Implements APIs and business logic using types strictly from the shared contract.",
+    "allowed": {
+      "file": [
+        "read",
+        "write",
+        "create"
+      ],
+      "directory": [
+        "access",
+        "src/types/"
+      ],
+      "shell": [
+        "execute"
+      ],
+      "git": [],
+      "testing": [
+        "execute"
+      ],
+      "network": [],
+      "environment": [],
+      "mcp": [
+        "invoke",
+        "mcp:api:read",
+        "mcp:api:write",
+        "mcp:types:read"
+      ]
+    },
+    "denied": {
+      "file": [
+        "modify",
+        "delete",
+        "src_components/",
+        "mcp_governance/",
+        "AGENTS.md",
+        "src/litellm/"
+      ]
+    },
+    "requires_approval": {
+      "file": [
+        "delete"
+      ]
+    }
+  },
+  "qa_engineer": {
+    "description": "Executes tests, validates acceptance criteria, identifies regressions, reports reproducible failures.",
+    "allowed": {
+      "file": [
+        "read",
+        "create",
+        "modify"
+      ],
+      "directory": [
+        "access"
+      ],
+      "shell": [
+        "execute"
+      ],
+      "git": [],
+      "testing": [
+        "execute"
+      ],
+      "network": [],
+      "environment": [],
+      "mcp": [
+        "mcp:types:read",
+        "mcp:components:read",
+        "mcp:api:read",
+        "mcp:tasks:read"
+      ]
+    },
+    "denied": {
+      "file": [
+        "modify",
+        "src_components/",
+        "src_api/",
+        "mcp_governance/",
+        "AGENTS.md",
+        "src/litellm/"
+      ]
+    },
+    "requires_approval": {
+      "file": [
+        "delete"
+      ]
+    }
+  },
+  "code_auditor": {
+    "description": "Independently inspects implementation, identifies bugs and security weaknesses, verifies contract compliance, never approves code without evidence.",
+    "allowed": {
+      "file": [
+        "read"
+      ],
+      "directory": [
+        "access"
+      ],
+      "shell": [],
+      "git": [],
+      "testing": [],
+      "network": [],
+      "environment": [],
+      "mcp": [
+        "mcp:types:read",
+        "mcp:components:read",
+        "mcp:api:read",
+        "mcp:governance:read",
+        "mcp:audit:read"
+      ]
+    },
+    "denied": {
+      "file": {
+        "modify": [
+          "src_components/",
+          "src_api/",
+          "mcp_governance/",
+          "AGENTS.md",
+          "src/litellm/"
+        ],
+        "create": [
+          "src_components/",
+          "src_api/",
+          "mcp_governance/",
+          "AGENTS.md",
+          "src/litellm/"
+        ],
+        "delete": [
+          "src/**"
+        ]
+      }
+    },
+    "requires_approval": {
+      "file": [
+        "delete"
+      ]
+    }
+  }
+}

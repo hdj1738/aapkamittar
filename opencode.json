@@ -1,0 +1,12 @@
+{
+  "mcp": {
+    "servers": {
+      "gov-proxy": {
+        "type": "local",
+        "command": [
+          "/Users/jadiya/Downloads/cat/launch_proxy_test.sh"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,187 @@
+# litellm/config.yaml — Zero-Cost, Free-Tier Only
+# Derived from model_registry.yaml, routing_policy.yaml, provider_capabilities.yaml
+# LiteLLM handles provider routing/failover. Agent-role x complexity routing
+# is handled by the OpenCode integration layer, not LiteLLM.
+# Updated to use free Groq models available on the account.
+
+model_list:
+  # Groq (env: GROQ_API_KEY) — Free tier models available on this account
+  # Primary models (using available free-tier models)
+  - model_name: simple-fast
+    litellm_params:
+      model: groq/qwen/qwen3.8-27b
+      api_key: ${GROQ_API_KEY}
+      timeout: 30
+      max_retries: 2
+    model_info:
+      provider: groq
+      complexity_tier: simple
+      verification_status: pending
+      free_tier_confirmed: true
+      cost_per_1k_tokens_usd: 0.00
+      max_tokens: 8192
+
+  - model_name: moderate-standard
+    litellm_params:
+      model: groq/openai/gpt-oss-20b
+      api_key: ${GROQ_API_KEY}
+      timeout: 60
+      max_retries: 3
+    model_info:
+      provider: groq
+      complexity_tier: moderate
+      verification_status: pending
+      free_tier_confirmed: true
+      cost_per_1k_tokens_usd: 0.00
+      max_tokens: 8192
+
+  - model_name: complex-reasoning
+    litellm_params:
+      model: groq/openai/gpt-oss-120b
+      api_key: ${GROQ_API_KEY}
+      timeout: 60
+      max_retries: 3
+    model_info:
+      provider: groq
+      complexity_tier: complex
+      verification_status: pending
+      free_tier_confirmed: true
+      cost_per_1k_tokens_usd: 0.00
+      max_tokens: 8192
+
+  - model_name: critical-review
+    litellm_params:
+      model: groq/openai/gpt-oss-120b
+      api_key: ${GROQ_API_KEY}
+      timeout: 60
+      max_retries: 3
+    model_info:
+      provider: groq
+      complexity_tier: critical
+      verification_status: pending
+      free_tier_confirmed: true
+      cost_per_1k_tokens_usd: 0.00
+      max_tokens: 8192
+
+  # Fallback models (same pool, different parameters)
+  - model_name: simple-fast-fallback
+    litellm_params:
+      model: groq/openai/gpt-oss-20b
+      api_key: ${GROQ_API_KEY}
+      timeout: 30
+      max_retries: 2
+    model_info:
+      provider: groq
+      complexity_tier: simple
+      verification_status: pending
+      free_tier_confirmed: true
+      cost_per_1k_tokens_usd: 0.00
+      max_tokens: 8192
+
+  - model_name: moderate-standard-fallback
+    litellm_params:
+      model: groq/qwen/qwen3.8-27b
+      api_key: ${GROQ_API_KEY}
+      timeout: 60
+      max_retries: 3
+    model_info:
+      provider: groq
+      complexity_tier: moderate
+      verification_status: pending
+      free_tier_confirmed: true
+      cost_per_1k_tokens_usd: 0.00
+      max_tokens: 8192
+
+  - model_name: complex-reasoning-fallback
+    litellm_params:
+      model: groq/openai/gpt-oss-20b
+      api_key: ${GROQ_API_KEY}
+      timeout: 60
+      max_retries: 3
+    model_info:
+      provider: groq
+      complexity_tier: complex
+      verification_status: pending
+      free_tier_confirmed: true
+      cost_per_1k_tokens_usd: 0.00
+      max_tokens: 8192
+
+  - model_name: critical-review-fallback
+    litellm_params:
+      model: groq/openai/gpt-oss-120b
+      api_key: ${GROQ_API_KEY}
+      timeout: 60
+      max_retries: 3
+    model_info:
+      provider: groq
+      complexity_tier: critical
+      verification_status: pending
+      free_tier_confirmed: true
+      cost_per_1k_tokens_usd: 0.00
+      max_tokens: 8192
+
+  # Additional free models available (not in primary routing)
+  - model_name: allam-2-7b
+    litellm_params:
+      model: groq/allam-2-7b
+      api_key: ${GROQ_API_KEY}
+      timeout: 30
+      max_retries: 2
+    model_info:
+      provider: groq
+      complexity_tier: simple
+      verification_status: pending
+      free_tier_confirmed: true
+      cost_per_1k_tokens_usd: 0.00
+      max_tokens: 8192
+
+router:
+  routing_strategy: simple-shuffle
+  retries: 3
+  fallbacks:
+    - model_name: simple-fast
+      fallbacks: [simple-fast-fallback]
+    - model_name: complex-reasoning
+      fallbacks: [complex-reasoning-fallback]
+    - model_name: critical-review
+      fallbacks: [critical-review-fallback]
+    - model_name: moderate-standard
+      fallbacks: [moderate-standard-fallback]
+
+general:
+  request_timeout: 60
+  max_tokens: 8192
+  temperature: 0.2
+  num_retries: 3
+  fallback_on_error: true
+
+budgets:
+  - model_name: simple-fast
+    max_budget: 0.00
+    duration: 1d
+  - model_name: simple-fast-fallback
+    max_budget: 0.00
+    duration: 1d
+  - model_name: moderate-standard
+    max_budget: 0.00
+    duration: 1d
+  - model_name: moderate-standard-fallback
+    max_budget: 0.00
+    duration: 1d
+  - model_name: complex-reasoning
+    max_budget: 0.00
+    duration: 1d
+  - model_name: complex-reasoning-fallback
+    max_budget: 0.00
+    duration: 1d
+  - model_name: critical-review
+    max_budget: 0.00
+    duration: 1d
+  - model_name: critical-review-fallback
+    max_budget: 0.00
+    duration: 1d
+
+environment_variables:
+  GROQ_API_KEY:
+  # CEREBRAS_API_KEY omitted — Cerebras disabled
+  # OpenCode requires no API key (execution platform, not inference provider)

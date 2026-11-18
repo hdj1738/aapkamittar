@@ -1,0 +1,1273 @@
+"""Supervisor: the bounded execution, review and correction loop."""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from .agents import AgentRegistry, Dispatcher, WorkerBrief
+from .config import RuntimeConfig
+from .context import ContextLoader, ProjectContext
+from .contracts import (
+    IMPLEMENTATION_ROLES,
+    PlannedTask,
+    QA_DECISIONS,
+    normalize_handoff,
+    scopes_conflict,
+    validate_audit_result,
+    validate_handoff,
+    validate_qa_result,
+)
+from .errors import (
+    ConfigurationError,
+    ErrorCategory,
+    HandoffError,
+    OrchestratorError,
+    ToolDenied,
+)
+from .models import (
+    ModelRouter,
+    StructuredResult,
+    extract_json,
+    redact,
+    request_structured,
+)
+from .observability import EventLog
+from .planner import Planner, analyze_task
+from .reporting import build_report, render_markdown
+from .store import RunState, Store, can_transition, utc_now
+from .tools import GovernedTools, TestRun
+
+_FORCED_REWORK = "REQUEST_REWORK"
+
+
+class _RunCancelled(Exception):
+    pass
+
+
+def _path_in_scope(path: str, scope: Sequence[str]) -> bool:
+    cleaned = path.replace("\\", "/").lstrip("./")
+    for entry in scope:
+        normalized = entry.replace("\\", "/").strip().rstrip("/")
+        if normalized.endswith("/**"):
+            normalized = normalized[:-3].rstrip("/")
+        if not normalized:
+            continue
+        if cleaned == normalized or cleaned.startswith(normalized + "/"):
+            return True
+    return False
+
+
+def _clip(text: Any, limit: int) -> str:
+    if text is None:
+        return ""
+    value = text if isinstance(text, str) else str(text)
+    if len(value) <= limit:
+        return value
+    return value[:limit] + f"\n…[truncated {len(value) - limit} characters]"
+
+
+class Supervisor:
+    def __init__(
+        self,
+        config: RuntimeConfig,
+        store: Store,
+        router: ModelRouter,
+        registry: AgentRegistry,
+        dispatcher: Dispatcher,
+        tools: GovernedTools,
+    ) -> None:
+        self.config = config
+        self.store = store
+        self.router = router
+        self.registry = registry
+        self.dispatcher = dispatcher
+        self.tools = tools
+        self.planner = Planner(
+            dispatcher, registry, config.workspace, config.test_commands
+        )
+        self._steps = 0
+        self._deadline = 0.0
+        self._model_lock = threading.Lock()
+        self._model_logged = 0
+
+    # ---------------------------------------------------------------- entrypoint
+    def execute(self, run_id: str, *, resume: bool = False, quiet: bool = False) -> Dict[str, Any]:
+        run = self.store.get_run(run_id)
+        if run is None:
+            raise OrchestratorError(
+                ErrorCategory.PERSISTENCE_FAILURE, f"unknown run '{run_id}'"
+            )
+        log = EventLog(self.store, run_id, quiet=quiet)
+        if run["state"] in RunState.TERMINAL:
+            log.info("already_terminal", f"run is already {run['state']}; nothing to execute")
+            return self._result(run_id)
+
+        self._run_id = run_id
+        self._steps = 0
+        self._deadline = time.monotonic() + self.config.run_timeout
+        try:
+            if resume:
+                self._prepare_resume(run_id, log)
+            self._drive(run_id, log)
+        except _RunCancelled:
+            log.warn("cancelled", "cancellation requested; stopping safely")
+            self._terminate(run_id, RunState.CANCELLED, log, reason="cancellation requested")
+        except OrchestratorError as exc:
+            self._handle_error(run_id, exc, log)
+        except Exception as exc:  # pragma: no cover - defensive
+            wrapped = OrchestratorError(
+                ErrorCategory.INTERNAL_ERROR,
+                f"unexpected runtime error: {type(exc).__name__}: {redact(exc, 300)}",
+            )
+            self._handle_error(run_id, wrapped, log)
+        return self._result(run_id)
+
+    def _result(self, run_id: str) -> Dict[str, Any]:
+        run = self.store.get_run(run_id)
+        if run is None:  # pragma: no cover - defensive
+            raise OrchestratorError(
+                ErrorCategory.PERSISTENCE_FAILURE, f"unknown run '{run_id}'"
+            )
+        subtasks = self.store.subtasks(run_id)
+        events = self.store.events(run_id)
+        report = run.get("final_report") or build_report(run, subtasks, events)
+        return {"run": run, "subtasks": subtasks, "events": events, "report": report}
+
+    # -------------------------------------------------------------------- drive
+    def _drive(self, run_id: str, log: EventLog) -> None:
+        run = self.store.get_run(run_id)
+        assert run is not None
+        state = run["state"]
+
+        if state == RunState.CREATED:
+            self._transition(run_id, RunState.ANALYZING, "starting task analysis", log)
+            state = RunState.ANALYZING
+
+        if state == RunState.ANALYZING:
+            self._tick(log)
+            analysis = analyze_task(run["task"])
+            self.store.update_run(
+                run_id,
+                analysis_json=json.dumps(
+                    {
+                        "complexity": analysis.complexity,
+                        "candidate_roles": analysis.candidate_roles,
+                        "requires_implementation": analysis.requires_implementation,
+                        "notes": analysis.notes,
+                    }
+                ),
+            )
+            log.info(
+                "analysis_complete",
+                f"complexity={analysis.complexity}; roles={', '.join(analysis.candidate_roles)}",
+                role="orchestrator",
+            )
+            self._transition(run_id, RunState.PLANNING, "analysis complete", log)
+            state = RunState.PLANNING
+
+        if state == RunState.PLANNING:
+            self._tick(log)
+            context, render = self._load_context(run_id, log)
+            outcome = self.planner.plan(
+                run["task"],
+                render,
+                max_attempts=self.config.max_plan_attempts,
+                max_tasks=self.config.max_plan_tasks,
+            )
+            self._capture_models(log)
+            self.store.save_plan(run_id, outcome.plan)
+            log.info(
+                "plan_ready",
+                f"plan contains {len(outcome.plan.tasks)} task(s) after"
+                f" {outcome.attempts} attempt(s)",
+                role="task_planner",
+                data={"tasks": [task.task_id for task in outcome.plan.tasks]},
+            )
+            self._transition(run_id, RunState.READY, "plan validated", log)
+            state = RunState.READY
+
+        if state == RunState.READY:
+            self._transition(run_id, RunState.RUNNING, "starting execution", log)
+            state = RunState.RUNNING
+
+        if state in (RunState.RUNNING, RunState.REVIEW, RunState.REWORK):
+            context, render = self._load_context(run_id, log)
+            self._execute_plan(run_id, context, render, log)
+
+    def _prepare_resume(self, run_id: str, log: EventLog) -> None:
+        run = self.store.get_run(run_id)
+        assert run is not None
+        log.info("resume", f"resuming from state {run['state']}", role="orchestrator")
+        for subtask in self.store.subtasks(run_id):
+            if subtask["state"] == "RUNNING":
+                self.store.set_subtask_state(
+                    run_id, subtask["task_id"], "BLOCKED", "interrupted mid-execution"
+                )
+                self.store.save_subtask_results(
+                    run_id,
+                    subtask["task_id"],
+                    last_error=(
+                        "runtime was interrupted while this task was executing;"
+                        " inspect partially written files before retrying"
+                    ),
+                )
+                log.warn(
+                    "subtask_blocked_after_interruption",
+                    "subtask was RUNNING when the runtime stopped; marked BLOCKED"
+                    " rather than blindly replaying writes",
+                    role=subtask["role"],
+                    task_id=subtask["task_id"],
+                )
+        if run["state"] in (RunState.REWORK, RunState.REVIEW):
+            if run["state"] == RunState.REWORK:
+                self._transition(run_id, RunState.RUNNING, "resume from rework", log)
+        elif run["state"] == RunState.PLANNING:
+            target = RunState.READY if run.get("plan") else RunState.ANALYZING
+            self._transition(run_id, target, "resume planning", log)
+
+    # ------------------------------------------------------------- context load
+    def _load_context(self, run_id: str, log: EventLog) -> Tuple[ProjectContext, str]:
+        loader = ContextLoader(
+            self.config.workspace,
+            char_limit=self.config.context_char_limit,
+            file_limit=self.config.context_file_limit,
+        )
+        context = loader.load()
+        render = context.render()
+        self._current_context = context
+        self.store.update_run(
+            run_id,
+            context_json=json.dumps(
+                {
+                    "project_name": context.project_name,
+                    "root": context.root,
+                    "contract_file": context.contract_file,
+                    "test_command": context.test_command,
+                    "files": [item.path for item in context.files],
+                    "rules": [item.path for item in context.rules],
+                    "truncations": context.truncations,
+                    "warnings": context.warnings,
+                }
+            ),
+        )
+        if context.truncations:
+            log.warn(
+                "context_truncated",
+                "; ".join(context.truncations[:4]),
+            )
+        if context.warnings:
+            log.warn("context_warning", "; ".join(context.warnings[:4]))
+        log.info(
+            "context_loaded",
+            f"project={context.project_name}; files={len(context.files)};"
+            f" rules={len(context.rules)}; chars={len(render)}",
+            role="orchestrator",
+        )
+        return context, render
+
+    # -------------------------------------------------------------- execution
+    def _execute_plan(
+        self,
+        run_id: str,
+        context: ProjectContext,
+        render: str,
+        log: EventLog,
+    ) -> None:
+        review_only_done: set = set()
+        while True:
+            self._tick(log)
+            subtasks = self.store.subtasks(run_id)
+            self._propagate_dependency_blocks(run_id, subtasks, log)
+            subtasks = self.store.subtasks(run_id)
+
+            if all(task["state"] in ("COMPLETED", "FAILED", "BLOCKED") for task in subtasks):
+                break
+
+            reviewable = [
+                task
+                for task in subtasks
+                if task["state"] == "REVIEW" and task["task_id"] not in review_only_done
+            ]
+            if reviewable:
+                for task in reviewable:
+                    review_only_done.add(task["task_id"])
+                    self._process_subtask(run_id, task, render, log, review_only=True)
+                continue
+
+            eligible = [
+                task
+                for task in subtasks
+                if task["state"] in ("PENDING", "READY", "REWORK")
+                and task["task_id"] not in review_only_done
+                and all(
+                    self._dep_state(subtasks, dep) == "COMPLETED"
+                    for dep in task["dependencies"]
+                )
+            ]
+            if not eligible:
+                unfinished = [
+                    task for task in subtasks if task["state"] not in ("COMPLETED", "FAILED", "BLOCKED")
+                ]
+                if unfinished:
+                    log.warn(
+                        "no_eligible_tasks",
+                        "no task can run but tasks remain unfinished: "
+                        + ", ".join(f"{t['task_id']}({t['state']})" for t in unfinished),
+                    )
+                break
+
+            batch = self._select_batch(eligible)
+            if len(batch) == 1:
+                self._process_subtask(run_id, batch[0], render, log)
+            else:
+                with ThreadPoolExecutor(max_workers=len(batch)) as pool:
+                    futures = [
+                        pool.submit(self._process_subtask, run_id, task, render, log)
+                        for task in batch
+                    ]
+                    for future in futures:
+                        future.result()
+
+        self._finalize_run(run_id, log)
+
+    def _dep_state(self, subtasks: Sequence[Dict[str, Any]], dependency: str) -> Optional[str]:
+        for task in subtasks:
+            if task["task_id"] == dependency:
+                return str(task["state"])
+        return None
+
+    def _propagate_dependency_blocks(
+        self, run_id: str, subtasks: Sequence[Dict[str, Any]], log: EventLog
+    ) -> None:
+        changed = True
+        while changed:
+            changed = False
+            by_id = {task["task_id"]: task for task in subtasks}
+            for task in subtasks:
+                if task["state"] not in ("PENDING", "READY"):
+                    continue
+                bad = [
+                    dep
+                    for dep in task["dependencies"]
+                    if by_id.get(dep, {}).get("state") in ("FAILED", "BLOCKED")
+                ]
+                if not bad:
+                    continue
+                self.store.set_subtask_state(
+                    run_id, task["task_id"], "BLOCKED", "dependency failure"
+                )
+                self.store.save_subtask_results(
+                    run_id,
+                    task["task_id"],
+                    last_error="blocked by failed dependency: " + ", ".join(bad),
+                )
+                log.warn(
+                    "dependency_blocked",
+                    f"blocked by dependency {', '.join(bad)}",
+                    role=task["role"],
+                    task_id=task["task_id"],
+                )
+                task["state"] = "BLOCKED"
+                changed = True
+
+    def _select_batch(self, eligible: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        batch: List[Dict[str, Any]] = []
+        for task in eligible:
+            if len(batch) >= self.config.max_parallel:
+                break
+            if any(scopes_conflict(task["scope"], other["scope"]) for other in batch):
+                continue
+            batch.append(task)
+        return batch or [eligible[0]]
+
+    # --------------------------------------------------------------- one task
+    def _process_subtask(
+        self,
+        run_id: str,
+        task: Dict[str, Any],
+        context_render: str,
+        log: EventLog,
+        *,
+        review_only: bool = False,
+    ) -> None:
+        task_id = task["task_id"]
+        feedback: Optional[Dict[str, Any]] = None
+        previous_signature: Optional[str] = None
+        first_round = True
+
+        while True:
+            self._tick(log)
+            fresh = self.store.get_subtask(run_id, task_id)
+            if fresh is None:  # pragma: no cover - defensive
+                return
+            if fresh["state"] in ("COMPLETED", "FAILED", "BLOCKED"):
+                return
+
+            if first_round and review_only:
+                outcome = self._review_existing(run_id, fresh, context_render, log)
+            else:
+                if fresh["state"] in ("PENDING", "READY", "REWORK"):
+                    self.store.set_subtask_state(run_id, task_id, "RUNNING")
+                    fresh = self.store.get_subtask(run_id, task_id) or fresh
+                outcome = self._worker_round(
+                    run_id, fresh, context_render, log, feedback=feedback
+                )
+            first_round = False
+
+            decision = outcome["decision"]
+            reasons = outcome.get("reasons") or []
+            log.info(
+                "review_decision",
+                f"{decision}" + (f": {'; '.join(reasons[:4])}" if reasons else ""),
+                role=fresh["role"],
+                task_id=task_id,
+            )
+
+            if decision == "ACCEPT":
+                self.store.save_subtask_results(
+                    run_id, task_id, decision="ACCEPT"
+                )
+                self.store.set_subtask_state(run_id, task_id, "COMPLETED", "accepted")
+                return
+            if decision == "BLOCK":
+                self.store.save_subtask_results(
+                    run_id,
+                    task_id,
+                    decision="BLOCK",
+                    last_error="; ".join(reasons)[:2000] or "blocked by review",
+                )
+                self.store.set_subtask_state(run_id, task_id, "BLOCKED", "review blocked")
+                return
+            if decision == "REJECT":
+                self.store.save_subtask_results(
+                    run_id,
+                    task_id,
+                    decision="REJECT",
+                    last_error="; ".join(reasons)[:2000] or "rejected by review",
+                )
+                self.store.set_subtask_state(run_id, task_id, "FAILED", "review rejected")
+                return
+
+            # REQUEST_REWORK
+            signature = "|".join(sorted(reasons))[:1000]
+            if signature and signature == previous_signature:
+                message = "repeated identical failure; stopping correction loop"
+                self.store.save_subtask_results(
+                    run_id, task_id, decision="REJECT", last_error=message
+                )
+                self.store.set_subtask_state(run_id, task_id, "FAILED", message)
+                log.error("rework_stalled", message, role=fresh["role"], task_id=task_id)
+                return
+            previous_signature = signature
+
+            if int(fresh["rework"]) >= self.config.max_rework:
+                message = (
+                    f"maximum rework ({self.config.max_rework}) reached: "
+                    + "; ".join(reasons[:5])
+                )
+                self.store.save_subtask_results(
+                    run_id, task_id, decision="REJECT", last_error=message[:2000]
+                )
+                self.store.set_subtask_state(run_id, task_id, "FAILED", message)
+                log.error("rework_limit", message, role=fresh["role"], task_id=task_id)
+                return
+
+            self.store.increment_subtask_attempt(run_id, task_id, rework=True)
+            self.store.set_subtask_state(run_id, task_id, "REWORK", "rework requested")
+            feedback = outcome.get("feedback") or {"reasons": reasons}
+            log.info(
+                "rework_started",
+                f"rework attempt {int(fresh['rework']) + 1} of {self.config.max_rework}",
+                role=fresh["role"],
+                task_id=task_id,
+            )
+
+    # ------------------------------------------------------------- worker round
+    def _worker_round(
+        self,
+        run_id: str,
+        task: Dict[str, Any],
+        context_render: str,
+        log: EventLog,
+        *,
+        feedback: Optional[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        task_id = task["task_id"]
+        role = task["role"]
+        attempt = int(task["attempts"]) + 1
+        self.store.increment_subtask_attempt(run_id, task_id, rework=False)
+
+        dependency_results = self._dependency_results(run_id, task)
+        brief = WorkerBrief(
+            run_id=run_id,
+            task_id=task_id,
+            description=task["description"],
+            role=role,
+            scope=task["scope"],
+            acceptance_criteria=task["acceptance_criteria"],
+            expected_output=task["expected_output"],
+            verification=task["verification"],
+            dependencies=task["dependencies"],
+            dependency_results=dependency_results,
+            feedback=feedback,
+            attempt=attempt,
+            max_attempts=self.config.max_rework + 1,
+        )
+
+        before = self._model_snapshot()
+        try:
+            response = self.dispatcher.worker(brief, context_render)
+        except OrchestratorError as exc:
+            self._capture_models(log, before)
+            return self._worker_error(task, exc, log)
+        self._capture_models(log, before)
+
+        payload, parse_error = extract_json(response.text)
+        if payload is None:
+            return self._handoff_failure(
+                run_id, task, [parse_error or "worker output was not valid JSON"], log
+            )
+
+        handoff = normalize_handoff(payload) if isinstance(payload, dict) else payload
+        errors = validate_handoff(
+            handoff,
+            expected_task_id=task_id,
+            expected_role=role,
+            require_file_changes=role in IMPLEMENTATION_ROLES,
+        )
+        if errors:
+            return self._handoff_failure(run_id, task, errors, log)
+
+        changes = handoff.get("file_changes")
+        if role not in IMPLEMENTATION_ROLES and changes:
+            return self._handoff_failure(
+                run_id,
+                task,
+                [f"role '{role}' must not deliver file_changes; put the deliverable in 'result'"],
+                log,
+            )
+        if role not in IMPLEMENTATION_ROLES:
+            handoff["file_changes"] = []
+
+        completion = handoff.get("completion_status")
+        if completion == "blocked":
+            reason = _clip(
+                handoff.get("result")
+                or "; ".join(handoff.get("test_results") or [])
+                or "worker reported blocked",
+                2000,
+            )
+            self.store.save_subtask_results(
+                run_id,
+                task_id,
+                handoff=handoff,
+                files_modified=[],
+                last_error=f"worker blocked: {reason}",
+            )
+            log.warn(
+                "worker_blocked", reason, role=role, task_id=task_id
+            )
+            return {"decision": "BLOCK", "reasons": [reason], "feedback": None}
+
+        files_written: List[str] = []
+        scope_violations: List[str] = []
+        if role in IMPLEMENTATION_ROLES:
+            for index, change in enumerate(changes or []):
+                if not isinstance(change, dict):
+                    scope_violations.append(f"file_changes[{index}] is not an object")
+                    continue
+                path = change.get("path")
+                if not isinstance(path, str) or not _path_in_scope(path, task["scope"]):
+                    scope_violations.append(
+                        f"file change '{path}' is outside declared scope"
+                        f" ({', '.join(task['scope']) or 'none'})"
+                    )
+            if scope_violations:
+                log.error(
+                    "scope_violation",
+                    "; ".join(scope_violations[:4]),
+                    role=role,
+                    task_id=task_id,
+                )
+                self.store.save_subtask_results(
+                    run_id, task_id, last_error="scope violation: " + "; ".join(scope_violations)
+                )
+                return {
+                    "decision": "BLOCK",
+                    "reasons": scope_violations,
+                    "feedback": None,
+                }
+
+            applied = self.tools.apply_file_changes(role, changes)
+            if applied.denied:
+                reasons = [
+                    f"{item['path']}: {item['reason']}" for item in applied.denied
+                ]
+                log.error(
+                    "tool_denied",
+                    "; ".join(reasons[:4]),
+                    role=role,
+                    task_id=task_id,
+                )
+                self.store.save_subtask_results(
+                    run_id, task_id, last_error="permission denied: " + "; ".join(reasons)
+                )
+                return {"decision": "BLOCK", "reasons": reasons, "feedback": None}
+            if applied.errors:
+                return self._handoff_failure(run_id, task, applied.errors, log)
+            files_written = list(applied.written)
+            handoff["files_modified"] = files_written
+            if completion == "completed" and not files_written:
+                return self._handoff_failure(
+                    run_id, task, ["worker completed without applying any file changes"], log
+                )
+            readback = self.tools.verify_changed_files(role, files_written)
+            if readback:
+                return self._handoff_failure(run_id, task, readback, log)
+
+        if task["state"] == "RUNNING":
+            self.store.set_subtask_state(run_id, task_id, "REVIEW", "handoff accepted")
+        task = dict(task)
+        task["files_modified"] = files_written
+        self.store.save_subtask_results(
+            run_id, task_id, files_modified=files_written, handoff=handoff
+        )
+        log.info(
+            "worker_handoff",
+            f"status={completion}; files={len(files_written)}"
+            + (f"; result={_clip(handoff.get('result'), 160)}" if handoff.get("result") else ""),
+            role=role,
+            task_id=task_id,
+        )
+
+        worker_tests = self._run_task_tests(role, task, self._current_context, log)
+        qa_tests: Optional[TestRun] = None
+        if task["run_tests"]:
+            qa_tests = self._run_task_tests(
+                "qa_engineer", task, self._current_context, log
+            )
+        tests = [test for test in (worker_tests, qa_tests) if test is not None]
+
+        try:
+            qa = self._run_qa(run_id, task, context_render, handoff, tests, log)
+        except OrchestratorError as exc:
+            return self._worker_error(task, exc, log)
+        try:
+            audit = self._run_auditor(
+                run_id, task, context_render, handoff, qa, tests, log
+            )
+        except OrchestratorError as exc:
+            return self._worker_error(task, exc, log)
+
+        self.store.save_subtask_results(run_id, task_id, qa=qa, audit=audit)
+        fresh = self.store.get_subtask(run_id, task_id) or task
+        return self._decide(run_id, fresh, handoff, qa, audit, tests, scope_violations)
+
+    def _handoff_failure(
+        self,
+        run_id: str,
+        task: Dict[str, Any],
+        errors: Sequence[str],
+        log: EventLog,
+    ) -> Dict[str, Any]:
+        message = "invalid handoff: " + "; ".join(str(item) for item in errors[:8])
+        log.warn("handoff_invalid", message, role=task["role"], task_id=task["task_id"])
+        self.store.save_subtask_results(
+            run_id, task["task_id"], last_error=message[:2000]
+        )
+        available = int(task["rework"]) < self.config.max_rework
+        return {
+            "decision": _FORCED_REWORK if available else "REJECT",
+            "reasons": [message],
+            "feedback": {"reasons": [str(item) for item in errors[:12]]},
+        }
+
+    def _worker_error(self, task: Dict[str, Any], exc: OrchestratorError, log: EventLog) -> Dict[str, Any]:
+        log.error(
+            "worker_failed",
+            f"{exc.category.value}: {exc.message}",
+            role=task["role"],
+            task_id=task["task_id"],
+        )
+        if exc.category in (
+            ErrorCategory.PROVIDER_UNAVAILABLE,
+            ErrorCategory.RATE_LIMITED,
+        ):
+            self.store.save_subtask_results(
+                task["run_id"], task["task_id"], last_error=exc.message[:2000]
+            )
+            return {"decision": "BLOCK", "reasons": [exc.message], "feedback": None}
+        if exc.category in (ErrorCategory.TOOL_DENIED, ErrorCategory.HUMAN_APPROVAL_REQUIRED):
+            self.store.save_subtask_results(
+                task["run_id"], task["task_id"], last_error=exc.message[:2000]
+            )
+            return {"decision": "BLOCK", "reasons": [exc.message], "feedback": None}
+        return {"decision": "REJECT", "reasons": [exc.message], "feedback": None}
+
+    # --------------------------------------------------------------- QA/audit
+    def _run_qa(
+        self,
+        run_id: str,
+        task: Dict[str, Any],
+        context_render: str,
+        handoff: Dict[str, Any],
+        tests: Sequence[TestRun],
+        log: EventLog,
+    ) -> Dict[str, Any]:
+        file_block, file_notes = self._render_files("qa_engineer", task["files_modified"])
+        test_payload = [
+            {
+                "command": test.command,
+                "role": "runtime",
+                "passed": test.passed,
+                "exit_code": test.exit_code,
+                "denied": test.denied,
+                "error": test.error,
+                "output_tail": _clip(test.output[-2500:], 2500),
+            }
+            for test in tests
+        ]
+        prompt = (
+            f"<user_task>\n{self._task_text(run_id)}\n</user_task>\n\n"
+            f"<task>\nid={task['task_id']} role={task['role']}\n"
+            f"{task['description']}\n</task>\n\n"
+            "<acceptance_criteria>\n"
+            + "\n".join(f"- {item}" for item in task["acceptance_criteria"])
+            + "\n</acceptance_criteria>\n\n"
+            f"<worker_handoff>\n{json.dumps(handoff, indent=2, ensure_ascii=False)[:16000]}\n"
+            "</worker_handoff>\n\n"
+            f"<runtime_test_evidence>\n{json.dumps(test_payload, indent=2)}\n"
+            "</runtime_test_evidence>\n\n"
+            f"{file_block}\n\n"
+            f"<file_notes>\n" + ("\n".join(file_notes) if file_notes else "none") + "\n</file_notes>\n\n"
+            f"{context_render}\n\n"
+            "Decide whether the task satisfies its acceptance criteria.\n"
+            "Return exactly one JSON object:\n"
+            '{"decision": "ACCEPT|REJECT|REQUEST_REWORK|BLOCK",\n'
+            ' "summary": "one-paragraph assessment",\n'
+            ' "acceptance_criteria": [{"criterion": "...", "met": true, "evidence": "..."}],\n'
+            ' "tests_run": [{"command": "...", "passed": true}],\n'
+            ' "findings": ["..."]}\n\n'
+            "Rules:\n"
+            "- Mark a test as passed only when runtime_test_evidence contains that exact"
+            " command with passed=true. Otherwise report tests_run as [].\n"
+            "- A criterion may only be marked met with concrete evidence.\n"
+            "- Use BLOCK only for a governance or environment condition that prevents"
+            " verification.\n"
+        )
+        before = self._model_snapshot()
+        result: StructuredResult = request_structured(
+            self.router,
+            role="qa_engineer",
+            purpose="qa",
+            system=self.dispatcher.system_prompt("qa_engineer"),
+            prompt=prompt,
+            validator=validate_qa_result,
+            max_attempts=2,
+            temperature=0.0,
+            max_tokens=3072,
+        )
+        self._capture_models(log, before)
+        return result.payload
+
+    def _run_auditor(
+        self,
+        run_id: str,
+        task: Dict[str, Any],
+        context_render: str,
+        handoff: Dict[str, Any],
+        qa: Dict[str, Any],
+        tests: Sequence[TestRun],
+        log: EventLog,
+    ) -> Dict[str, Any]:
+        file_block, file_notes = self._render_files("code_auditor", task["files_modified"])
+        test_payload = [
+            {
+                "command": test.command,
+                "passed": test.passed,
+                "exit_code": test.exit_code,
+                "denied": test.denied,
+                "error": test.error,
+            }
+            for test in tests
+        ]
+        prompt = (
+            f"<user_task>\n{self._task_text(run_id)}\n</user_task>\n\n"
+            f"<task>\nid={task['task_id']} role={task['role']}\n{task['description']}\n"
+            f"declared_scope: {', '.join(task['scope']) or '(none)'}\n"
+            f"runtime_files_modified: {', '.join(task['files_modified']) or '(none)'}\n</task>\n\n"
+            "<acceptance_criteria>\n"
+            + "\n".join(f"- {item}" for item in task["acceptance_criteria"])
+            + "\n</acceptance_criteria>\n\n"
+            f"<worker_handoff>\n{json.dumps(handoff, indent=2, ensure_ascii=False)[:16000]}\n"
+            "</worker_handoff>\n\n"
+            f"<qa_result>\n{json.dumps(qa, indent=2, ensure_ascii=False)[:8000]}\n</qa_result>\n\n"
+            f"<runtime_test_evidence>\n{json.dumps(test_payload, indent=2)}\n"
+            "</runtime_test_evidence>\n\n"
+            f"{file_block}\n\n"
+            f"<file_notes>\n" + ("\n".join(file_notes) if file_notes else "none") + "\n</file_notes>\n\n"
+            f"{context_render}\n\n"
+            "Independently review the implementation. Do not repeat the worker's claims"
+            " without checking the files and evidence.\n"
+            "Return exactly one JSON object:\n"
+            '{"decision": "APPROVE|REJECT|REQUEST_REWORK|BLOCK",\n'
+            ' "summary": "one-paragraph assessment",\n'
+            ' "findings": [{"severity": "low|medium|high|critical", "file": "...",'
+            ' "issue": "...", "evidence": "...", "required_correction": "...",'
+            ' "blocks_acceptance": false}],\n'
+            ' "scope_violations": ["..."],\n'
+            ' "acceptance_blocked": false}\n\n'
+            "Rules:\n"
+            "- Base findings on the supplied file contents and test evidence.\n"
+            "- Set blocks_acceptance=true only for a defect that must be fixed before"
+            " acceptance.\n"
+            "- Use BLOCK for governance or environment conditions that prevent review.\n"
+        )
+        before = self._model_snapshot()
+        result: StructuredResult = request_structured(
+            self.router,
+            role="code_auditor",
+            purpose="audit",
+            system=self.dispatcher.system_prompt("code_auditor"),
+            prompt=prompt,
+            validator=validate_audit_result,
+            max_attempts=2,
+            temperature=0.0,
+            max_tokens=3072,
+        )
+        self._capture_models(log, before)
+        return result.payload
+
+    # ------------------------------------------------------------- review only
+    def _review_existing(
+        self,
+        run_id: str,
+        task: Dict[str, Any],
+        context_render: str,
+        log: EventLog,
+    ) -> Dict[str, Any]:
+        handoff = task.get("handoff")
+        if not isinstance(handoff, dict):
+            return {
+                "decision": "BLOCK",
+                "reasons": ["review could not resume: no persisted handoff"],
+                "feedback": None,
+            }
+        evidence = self._persisted_tests(run_id, task["task_id"])
+        try:
+            qa = self._run_qa(run_id, task, context_render, handoff, evidence, log)
+            audit = self._run_auditor(run_id, task, context_render, handoff, qa, evidence, log)
+        except OrchestratorError as exc:
+            self._capture_models(log)
+            return self._worker_error(task, exc, log)
+        self.store.save_subtask_results(run_id, task["task_id"], qa=qa, audit=audit)
+        return self._decide(run_id, task, handoff, qa, audit, evidence, [])
+
+    # ---------------------------------------------------------------- decisions
+    def _decide(
+        self,
+        run_id: str,
+        task: Dict[str, Any],
+        handoff: Dict[str, Any],
+        qa: Dict[str, Any],
+        audit: Dict[str, Any],
+        tests: Sequence[TestRun],
+        scope_violations: Sequence[str],
+    ) -> Dict[str, Any]:
+        reasons: List[str] = []
+        rework_available = int(task["rework"]) < self.config.max_rework
+
+        if scope_violations:
+            return {
+                "decision": "BLOCK",
+                "reasons": ["scope violation: " + "; ".join(scope_violations)],
+                "feedback": {"reasons": list(scope_violations), "qa": qa, "audit": audit},
+            }
+
+        denied_tests = [test for test in tests if test.denied]
+        failed_tests = [test for test in tests if not test.passed and not test.denied]
+
+        qa_decision = str(qa.get("decision") or "")
+        audit_decision = str(audit.get("decision") or "")
+
+        claim_problems = self._qa_claim_problems(qa, tests)
+        if claim_problems:
+            reasons.extend(claim_problems)
+            if qa_decision == "ACCEPT":
+                qa_decision = _FORCED_REWORK
+                qa = dict(qa)
+                qa["decision"] = _FORCED_REWORK
+                findings = list(qa.get("findings") or [])
+                findings.extend(claim_problems)
+                qa["findings"] = findings
+
+        unmet = [
+            item.get("criterion")
+            for item in qa.get("acceptance_criteria") or []
+            if isinstance(item, dict) and item.get("met") is False
+        ]
+        if unmet:
+            reasons.extend(f"acceptance criterion not met: {item}" for item in unmet)
+            if qa_decision == "ACCEPT":
+                qa_decision = _FORCED_REWORK
+                qa = dict(qa)
+                qa["decision"] = _FORCED_REWORK
+
+        if failed_tests:
+            reasons.extend(
+                f"test failed: {test.command} (exit_code={test.exit_code})"
+                for test in failed_tests
+            )
+        if denied_tests:
+            reasons.extend(
+                f"test execution denied: {test.command} ({test.error})" for test in denied_tests
+            )
+
+        blocking_findings = [
+            finding
+            for finding in audit.get("findings") or []
+            if isinstance(finding, dict) and finding.get("blocks_acceptance")
+        ]
+        if audit.get("acceptance_blocked") or blocking_findings:
+            reasons.append("auditor marked the implementation as acceptance-blocked")
+            if audit_decision == "APPROVE":
+                audit_decision = _FORCED_REWORK
+                audit = dict(audit)
+                audit["decision"] = _FORCED_REWORK
+
+        if qa_decision == "BLOCK" or audit_decision == "BLOCK" or denied_tests:
+            return {
+                "decision": "BLOCK",
+                "reasons": reasons or ["review blocked"],
+                "feedback": {"reasons": reasons, "qa": qa, "audit": audit},
+            }
+
+        if failed_tests:
+            return {
+                "decision": _FORCED_REWORK if rework_available else "REJECT",
+                "reasons": reasons,
+                "feedback": {
+                    "reasons": reasons,
+                    "qa": qa,
+                    "audit": audit,
+                    "test_failures": [
+                        {
+                            "command": test.command,
+                            "exit_code": test.exit_code,
+                            "output_tail": _clip(test.output[-2000:], 2000),
+                        }
+                        for test in failed_tests
+                    ],
+                },
+            }
+
+        contested = (
+            qa_decision in ("REJECT", _FORCED_REWORK)
+            or audit_decision in ("REJECT", _FORCED_REWORK)
+            or bool(reasons)
+        )
+        if contested:
+            return {
+                "decision": _FORCED_REWORK if rework_available else "REJECT",
+                "reasons": reasons or ["review requested changes"],
+                "feedback": {"reasons": reasons, "qa": qa, "audit": audit},
+            }
+
+        if qa_decision == "ACCEPT" and audit_decision == "APPROVE":
+            return {"decision": "ACCEPT", "reasons": [], "feedback": None}
+
+        return {
+            "decision": _FORCED_REWORK if rework_available else "REJECT",
+            "reasons": reasons or ["review did not accept the result"],
+            "feedback": {"reasons": reasons, "qa": qa, "audit": audit},
+        }
+
+    def _qa_claim_problems(
+        self, qa: Dict[str, Any], tests: Sequence[TestRun]
+    ) -> List[str]:
+        executed = {
+            (test.command, test.passed)
+            for test in tests
+            if not test.denied and test.error is None
+        }
+        problems: List[str] = []
+        for item in qa.get("tests_run") or []:
+            if not isinstance(item, dict) or item.get("passed") is not True:
+                continue
+            command = item.get("command")
+            if (command, True) not in executed:
+                problems.append(
+                    f"QA reported '{command}' as passing without matching runtime test"
+                    " evidence"
+                )
+        return problems
+
+    # -------------------------------------------------------------------- tests
+    def _run_task_tests(
+        self,
+        role: str,
+        task: Dict[str, Any],
+        context: ProjectContext,
+        log: EventLog,
+    ) -> Optional[TestRun]:
+        if not task["run_tests"]:
+            return None
+        command = (
+            task.get("test_command")
+            or context.test_command
+            or self.config.default_test_command
+        )
+        if not command:
+            log.warn(
+                "test_command_missing",
+                "run_tests is enabled but no test command is configured; tests were"
+                " not executed",
+                role=role,
+                task_id=task["task_id"],
+            )
+            return None
+        try:
+            test = self.tools.run_tests(role, command)
+        except OrchestratorError as exc:
+            log.error(
+                "test_execution_error",
+                exc.message,
+                role=role,
+                task_id=task["task_id"],
+            )
+            return TestRun(
+                command=command,
+                passed=False,
+                exit_code=None,
+                duration_ms=0,
+                output="",
+                error=exc.message,
+            )
+        level = "INFO" if test.passed else "WARN"
+        log._emit(
+            level,
+            "test_completed",
+            f"{command}: {'passed' if test.passed else 'failed'}"
+            + (f" ({test.error})" if test.error else ""),
+            role=role,
+            task_id=task["task_id"],
+            data={
+                "command": command,
+                "passed": test.passed,
+                "exit_code": test.exit_code,
+                "duration_ms": test.duration_ms,
+                "denied": test.denied,
+                "error": test.error,
+            },
+        )
+        return test
+
+    def _persisted_tests(self, run_id: str, task_id: str) -> List[TestRun]:
+        tests: List[TestRun] = []
+        for event in self.store.events(run_id):
+            if event.get("event") != "test_completed" or event.get("task_id") != task_id:
+                continue
+            data = event.get("data") or {}
+            if not isinstance(data, dict):
+                continue
+            tests.append(
+                TestRun(
+                    command=str(data.get("command") or ""),
+                    passed=bool(data.get("passed")),
+                    exit_code=data.get("exit_code"),
+                    duration_ms=int(data.get("duration_ms") or 0),
+                    output="",
+                    denied=bool(data.get("denied")),
+                    error=data.get("error"),
+                )
+            )
+        return tests
+
+    # ----------------------------------------------------------------- rendering
+    def _render_files(self, role: str, paths: Sequence[str]) -> Tuple[str, List[str]]:
+        if not paths:
+            return "<changed_files>\nnone\n</changed_files>", []
+        chunks: List[str] = ["<changed_files>"]
+        notes: List[str] = []
+        budget = 18000
+        for relative in paths:
+            try:
+                content = self.tools.read_file(role, relative)
+            except OrchestratorError as exc:
+                notes.append(f"{relative}: {exc.message}")
+                continue
+            clipped = _clip(content, min(6000, max(1000, budget)))
+            budget -= len(clipped)
+            chunks.append(f"--- file: {relative} ---\n{clipped}")
+            if budget <= 500:
+                notes.append("file content budget exhausted; remaining files omitted")
+                break
+        chunks.append("</changed_files>")
+        return "\n".join(chunks), notes
+
+    def _dependency_results(self, run_id: str, task: Dict[str, Any]) -> Dict[str, Any]:
+        results: Dict[str, Any] = {}
+        for dependency in task["dependencies"]:
+            dep = self.store.get_subtask(run_id, dependency)
+            if dep is None:
+                continue
+            handoff = dep.get("handoff") or {}
+            results[dependency] = {
+                "state": dep["state"],
+                "role": dep["role"],
+                "objective": handoff.get("objective"),
+                "result": _clip(handoff.get("result"), 3000),
+                "files_modified": dep.get("files_modified") or [],
+                "acceptance_criteria": handoff.get("acceptance_criteria") or [],
+            }
+        return results
+
+    def _task_text(self, run_id: str) -> str:
+        run = self.store.get_run(run_id)
+        return run["task"] if run else ""
+
+    # -------------------------------------------------------------------- state
+    def _tick(self, log: EventLog, **fields: Any) -> None:
+        self._steps += 1
+        if self._steps > self.config.max_steps:
+            raise OrchestratorError(
+                ErrorCategory.INTERNAL_ERROR,
+                f"maximum execution steps ({self.config.max_steps}) exceeded",
+            )
+        if time.monotonic() > self._deadline:
+            raise OrchestratorError(
+                ErrorCategory.TASK_TIMEOUT,
+                f"run exceeded the {self.config.run_timeout:.0f}s timeout",
+                retryable=False,
+            )
+        if self.store.is_cancel_requested(self._run_id):
+            raise _RunCancelled()
+
+    def _transition(
+        self, run_id: str, target: str, reason: str, log: EventLog
+    ) -> None:
+        current = self.store.get_run(run_id)
+        assert current is not None
+        if current["state"] == target:
+            return
+        if not can_transition(current["state"], target):
+            raise OrchestratorError(
+                ErrorCategory.INTERNAL_ERROR,
+                f"invalid state transition {current['state']} -> {target}",
+            )
+        self.store.set_state(run_id, target, reason)
+        log.info(
+            "state_transition",
+            f"{current['state']} -> {target}: {reason}",
+            role="orchestrator",
+        )
+
+    def _handle_error(self, run_id: str, exc: OrchestratorError, log: EventLog) -> None:
+        log.error("run_error", f"{exc.category.value}: {exc.message}", role="orchestrator")
+        self.store.update_run(run_id, error_json=json.dumps(exc.to_dict()))
+        target = (
+            RunState.BLOCKED
+            if exc.category
+            in (
+                ErrorCategory.PROVIDER_UNAVAILABLE,
+                ErrorCategory.RATE_LIMITED,
+                ErrorCategory.TOOL_DENIED,
+                ErrorCategory.HUMAN_APPROVAL_REQUIRED,
+                ErrorCategory.TOOL_UNAVAILABLE,
+            )
+            else RunState.FAILED
+        )
+        self._terminate(run_id, target, log, reason=exc.message)
+
+    def _finalize_run(self, run_id: str, log: EventLog) -> None:
+        tasks = self.store.subtasks(run_id)
+        if all(task["state"] == "COMPLETED" for task in tasks) and tasks:
+            target = RunState.COMPLETED
+        elif any(task["state"] == "FAILED" for task in tasks):
+            target = RunState.FAILED
+        elif any(task["state"] == "BLOCKED" for task in tasks):
+            target = RunState.BLOCKED
+        else:
+            target = RunState.FAILED
+        self._terminate(run_id, target, log, reason="execution finished")
+
+    def _terminate(
+        self, run_id: str, target: str, log: EventLog, *, reason: str = ""
+    ) -> None:
+        run = self.store.get_run(run_id)
+        if run is None:  # pragma: no cover - defensive
+            return
+        if run["state"] in RunState.TERMINAL:
+            return
+        if target == RunState.COMPLETED and run["state"] != RunState.REVIEW:
+            if run["state"] in (RunState.RUNNING, RunState.REWORK):
+                self._transition(run_id, RunState.REVIEW, "final review", log)
+            elif run["state"] == RunState.READY:
+                self._transition(run_id, RunState.RUNNING, "finalize", log)
+                self._transition(run_id, RunState.REVIEW, "final review", log)
+        current = self.store.get_run(run_id)
+        assert current is not None
+        if not can_transition(current["state"], target):
+            if can_transition(current["state"], RunState.REVIEW):
+                self._transition(run_id, RunState.REVIEW, "terminating", log)
+        current = self.store.get_run(run_id)
+        assert current is not None
+        if current["state"] != target and can_transition(current["state"], target):
+            previous = current["state"]
+            self.store.set_state(run_id, target, reason)
+            log.info(
+                "state_transition",
+                f"{previous} -> {target}: {reason}",
+                role="orchestrator",
+            )
+        self._write_report(run_id, log)
+
+    def _write_report(self, run_id: str, log: EventLog) -> None:
+        run = self.store.get_run(run_id)
+        if run is None:  # pragma: no cover - defensive
+            return
+        subtasks = self.store.subtasks(run_id)
+        events = self.store.events(run_id)
+        report = build_report(run, subtasks, events)
+        self.store.update_run(run_id, final_report=json.dumps(report))
+        markdown = render_markdown(report)
+        path = Path(self.config.state_dir) / "reports" / f"{run_id}.md"
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(markdown, encoding="utf-8")
+        except OSError as exc:
+            log.warn("report_write_failed", f"unable to write report file: {exc}")
+        log.info(
+            "final_report",
+            f"verdict={report['verdict']}; status={report['final_status']};"
+            f" report={path}",
+            role="orchestrator",
+        )
+
+    # ------------------------------------------------------------------- models
+    def _model_snapshot(self) -> int:
+        with self._model_lock:
+            return len(self.router.records)
+
+    def _capture_models(self, log: EventLog, before: Optional[int] = None) -> None:
+        with self._model_lock:
+            if before is not None:
+                records = self.router.records[before:]
+                self._model_logged = max(self._model_logged, len(self.router.records))
+            else:
+                records = self.router.records[self._model_logged:]
+                self._model_logged = len(self.router.records)
+        for record in records:
+            log.info(
+                "model_call",
+                f"{record.get('model_alias')} ({record.get('provider')})"
+                f" attempt={record.get('attempt')} ok={record.get('ok')}"
+                f" {record.get('duration_ms')}ms",
+                role=record.get("role"),
+                data=record,
+            )

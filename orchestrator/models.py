@@ -1,0 +1,587 @@
+"""Model execution layer.
+
+Reuses the existing routing policy in ``litellm/routing.py`` for role ->
+complexity -> model alias resolution, and talks to the configured LiteLLM
+gateway over its OpenAI-compatible HTTP API.
+
+Constraints enforced here:
+
+* Only model aliases configured in ``litellm/config.yaml`` are permitted.
+* No paid fallback and no silent provider substitution — an unavailable alias
+  fails and the caller records the failure.
+* Timeouts and bounded retries with backoff for transient provider errors.
+* Secrets are never logged.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import re
+import socket
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+
+from .errors import (
+    ConfigurationError,
+    ErrorCategory,
+    ModelResponseError,
+    OrchestratorError,
+)
+
+_KIT_ROOT = Path(__file__).resolve().parent.parent
+_ROUTING_PATH = _KIT_ROOT / "litellm" / "routing.py"
+_LITELLM_CONFIG = _KIT_ROOT / "litellm" / "config.yaml"
+
+_REDACT_PATTERNS = (
+    re.compile(r"(?i)((?:api[_-]?key|secret|password|token|authorization)\s*[=:]\s*)([^\s&;,]+)"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{8,}"),
+    re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+"),
+)
+
+
+def redact(text: Any, limit: int = 2000) -> str:
+    """Remove credential-shaped substrings from text destined for logs."""
+
+    if text is None:
+        return ""
+    value = text if isinstance(text, str) else str(text)
+    for pattern in _REDACT_PATTERNS:
+        value = pattern.sub(lambda m: (m.group(1) + "[REDACTED]") if m.groups() else "[REDACTED]", value)
+    return value[:limit]
+
+
+# ---------------------------------------------------------------------------
+# Routing bridge (existing routing policy is the source of truth)
+# ---------------------------------------------------------------------------
+
+_routing_module: Any = None
+
+
+def routing_module() -> Any:
+    """Load ``litellm/routing.py`` by path to avoid package name collisions."""
+
+    global _routing_module
+    if _routing_module is None:
+        if not _ROUTING_PATH.is_file():
+            raise ConfigurationError(f"routing policy not found: {_ROUTING_PATH}")
+        spec = importlib.util.spec_from_file_location("_kit_model_routing", _ROUTING_PATH)
+        if spec is None or spec.loader is None:  # pragma: no cover - defensive
+            raise ConfigurationError("unable to load routing policy module")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _routing_module = module
+    return _routing_module
+
+
+_alias_cache: Optional[set] = None
+
+
+def configured_aliases() -> set:
+    """Return the aliases permitted by the gateway configuration.
+
+    Reads ``litellm/config.yaml`` when PyYAML is available; otherwise falls
+    back to the alias constants in the routing policy.
+    """
+
+    global _alias_cache
+    if _alias_cache is not None:
+        return set(_alias_cache)
+
+    aliases: set = set()
+    if _LITELLM_CONFIG.is_file():
+        try:
+            import yaml  # type: ignore
+
+            with _LITELLM_CONFIG.open("r", encoding="utf-8") as handle:
+                config = yaml.safe_load(handle) or {}
+            for entry in config.get("model_list", []) or []:
+                if isinstance(entry, dict) and isinstance(entry.get("model_name"), str):
+                    aliases.add(entry["model_name"])
+        except Exception:
+            aliases = set()
+
+    if not aliases:
+        routing = routing_module()
+        aliases = set(getattr(routing, "PROVIDER_MAP", {}).keys())
+
+    if not aliases:
+        raise ConfigurationError("no model aliases configured for the gateway")
+    _alias_cache = aliases
+    return set(aliases)
+
+
+def infer_complexity(purpose: str) -> str:
+    from .config import PURPOSE_COMPLEXITY
+
+    if purpose not in PURPOSE_COMPLEXITY:
+        raise ConfigurationError(f"unknown model purpose '{purpose}'")
+    return PURPOSE_COMPLEXITY[purpose]
+
+
+@dataclass
+class ModelRequest:
+    role: str
+    purpose: str
+    system: str
+    prompt: str
+    model_alias: str
+    temperature: float = 0.1
+    max_tokens: int = 4096
+
+
+@dataclass
+class ModelResponse:
+    text: str
+    model_alias: str
+    provider: str
+    usage: Dict[str, Any] = field(default_factory=dict)
+    meta: Dict[str, Any] = field(default_factory=dict)
+
+
+class ModelBackend:
+    """Interface implemented by concrete model transports."""
+
+    name = "abstract"
+
+    def complete(self, request: ModelRequest, timeout: float) -> ModelResponse:
+        raise NotImplementedError
+
+    def health(self) -> Tuple[bool, str]:
+        return True, "ok"
+
+
+# ---------------------------------------------------------------------------
+# LiteLLM gateway backend (OpenAI-compatible HTTP)
+# ---------------------------------------------------------------------------
+
+
+def _chat_endpoint(base_url: str) -> str:
+    base = base_url.rstrip("/")
+    if base.endswith("/v1"):
+        return base + "/chat/completions"
+    return base + "/v1/chat/completions"
+
+
+def _provider_for_alias(alias: str) -> str:
+    try:
+        routing = routing_module()
+        provider = routing.get_provider(alias)
+        return str(provider) if provider else "unknown"
+    except Exception:
+        return "unknown"
+
+
+class GatewayBackend(ModelBackend):
+    """HTTP client for a running LiteLLM proxy (OpenAI-compatible)."""
+
+    name = "gateway"
+
+    def __init__(self, base_url: str, api_key_env: str = "LITELLM_API_KEY") -> None:
+        self.base_url = base_url
+        self.api_key_env = api_key_env
+        self.endpoint = _chat_endpoint(base_url)
+
+    def _api_key(self) -> Optional[str]:
+        value = os.environ.get(self.api_key_env)
+        return value or None
+
+    def health(self) -> Tuple[bool, str]:
+        base = self.base_url.rstrip("/")
+        health_url = base + "/health/liveliness"
+        try:
+            request = urllib.request.Request(health_url, method="GET")
+            with urllib.request.urlopen(request, timeout=5) as response:  # noqa: S310 - configured URL
+                response.read(256)
+            return True, "gateway reachable"
+        except Exception as exc:  # pragma: no cover - depends on environment
+            return False, f"gateway unreachable: {redact(exc, 200)}"
+
+    def complete(self, request: ModelRequest, timeout: float) -> ModelResponse:
+        payload = {
+            "model": request.model_alias,
+            "messages": [
+                {"role": "system", "content": request.system},
+                {"role": "user", "content": request.prompt},
+            ],
+            "temperature": request.temperature,
+            "max_tokens": request.max_tokens,
+            "stream": False,
+        }
+        body = json.dumps(payload).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        api_key = self._api_key()
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+
+        http_request = urllib.request.Request(
+            self.endpoint, data=body, headers=headers, method="POST"
+        )
+        try:
+            with urllib.request.urlopen(http_request, timeout=timeout) as response:  # noqa: S310
+                raw = response.read()
+        except urllib.error.HTTPError as exc:
+            detail = ""
+            try:
+                detail = exc.read().decode("utf-8", "replace")[:500]
+            except Exception:
+                pass
+            if exc.code == 429:
+                raise OrchestratorError(
+                    ErrorCategory.RATE_LIMITED,
+                    f"provider rate limited alias '{request.model_alias}'",
+                    retryable=True,
+                    detail={"status": exc.code, "body": redact(detail)},
+                ) from exc
+            if exc.code >= 500:
+                raise OrchestratorError(
+                    ErrorCategory.PROVIDER_UNAVAILABLE,
+                    f"provider error {exc.code} for alias '{request.model_alias}'",
+                    retryable=True,
+                    detail={"status": exc.code, "body": redact(detail)},
+                ) from exc
+            raise OrchestratorError(
+                ErrorCategory.CONFIGURATION_ERROR,
+                f"gateway rejected the request ({exc.code}) for alias '{request.model_alias}'",
+                retryable=False,
+                detail={"status": exc.code, "body": redact(detail)},
+            ) from exc
+        except (urllib.error.URLError, socket.timeout, TimeoutError) as exc:
+            raise OrchestratorError(
+                ErrorCategory.PROVIDER_UNAVAILABLE,
+                f"gateway unavailable at {self.base_url}: {redact(exc, 200)}",
+                retryable=True,
+            ) from exc
+
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise OrchestratorError(
+                ErrorCategory.PROVIDER_UNAVAILABLE,
+                "gateway returned a non-JSON response",
+                retryable=True,
+                detail={"body": redact(raw[:500])},
+            ) from exc
+
+        try:
+            content = data["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise OrchestratorError(
+                ErrorCategory.PROVIDER_UNAVAILABLE,
+                "gateway response did not contain a completion",
+                retryable=True,
+                detail={"body": redact(raw[:500])},
+            ) from exc
+        if not isinstance(content, str):
+            raise OrchestratorError(
+                ErrorCategory.PROVIDER_UNAVAILABLE,
+                "gateway returned a non-text completion",
+                retryable=True,
+            )
+
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        return ModelResponse(
+            text=content,
+            model_alias=request.model_alias,
+            provider=_provider_for_alias(request.model_alias),
+            usage=usage,
+            meta={"endpoint": self.endpoint, "model_reported": data.get("model")},
+        )
+
+
+# ---------------------------------------------------------------------------
+# Mock backend (development / deterministic tests only)
+# ---------------------------------------------------------------------------
+
+
+class MockBackend(ModelBackend):
+    """Deterministic backend for tests and offline pipeline verification.
+
+    ``handler`` receives the :class:`ModelRequest` and returns either a JSON
+    serialisable object or a raw string. It is never selected by the CLI unless
+    ``ORCHESTRATOR_ENABLE_MOCK_BACKEND=1`` and the backend is explicitly set.
+    """
+
+    name = "mock"
+
+    def __init__(self, handler: Callable[[ModelRequest], Any]) -> None:
+        self.handler = handler
+        self.requests: List[ModelRequest] = []
+
+    def complete(self, request: ModelRequest, timeout: float) -> ModelResponse:
+        self.requests.append(request)
+        result = self.handler(request)
+        if isinstance(result, str):
+            text = result
+        else:
+            text = json.dumps(result)
+        return ModelResponse(
+            text=text,
+            model_alias=request.model_alias,
+            provider="mock",
+            usage={"prompt_tokens": 0, "completion_tokens": 0},
+            meta={"mock": True},
+        )
+
+
+# ---------------------------------------------------------------------------
+# Router with bounded fallback along the configured free-tier chain
+# ---------------------------------------------------------------------------
+
+
+class ModelRouter:
+    """Resolve role/complexity to a model alias chain and invoke the backend."""
+
+    def __init__(self, backend: ModelBackend, config: Any) -> None:
+        self.backend = backend
+        self.config = config
+        self.records: List[Dict[str, Any]] = []
+
+    def alias_chain(self, role: str, complexity: str) -> List[str]:
+        routing = routing_module()
+        if not routing.validate_role(role):
+            raise ConfigurationError(f"unknown agent role '{role}'")
+        chain = routing.get_model_chain(role, complexity)
+        if not chain:
+            raise ConfigurationError(f"no routing chain for role '{role}' at tier '{complexity}'")
+        allowed = configured_aliases()
+        permitted = [alias for alias in chain if alias in allowed]
+        if not permitted:
+            raise ConfigurationError(
+                f"no configured model alias available for role '{role}' at tier '{complexity}'"
+                " (policy chain is not present in litellm/config.yaml)"
+            )
+        return permitted
+
+    def complete(
+        self,
+        *,
+        role: str,
+        purpose: str,
+        system: str,
+        prompt: str,
+        temperature: float = 0.1,
+        max_tokens: int = 4096,
+    ) -> ModelResponse:
+        complexity = infer_complexity(purpose)
+        chain = self.alias_chain(role, complexity)
+        last_error: Optional[OrchestratorError] = None
+
+        for alias in chain:
+            attempts = max(0, int(self.config.max_retries)) + 1
+            for attempt in range(attempts):
+                request = ModelRequest(
+                    role=role,
+                    purpose=purpose,
+                    system=system,
+                    prompt=prompt,
+                    model_alias=alias,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                )
+                started = time.monotonic()
+                try:
+                    response = self.backend.complete(request, self.config.request_timeout)
+                except OrchestratorError as exc:
+                    last_error = exc
+                    self._record(role, purpose, alias, exc, attempt, started)
+                    if exc.retryable and attempt < attempts - 1:
+                        if self.config.retry_backoff:
+                            time.sleep(self.config.retry_backoff * (2 ** attempt))
+                        continue
+                    break  # next alias in the configured chain
+                except Exception as exc:  # pragma: no cover - defensive
+                    last_error = OrchestratorError(
+                        ErrorCategory.AGENT_CRASH,
+                        f"model backend raised {type(exc).__name__}: {redact(exc, 200)}",
+                    )
+                    self._record(role, purpose, alias, last_error, attempt, started)
+                    break
+                self._record(role, purpose, alias, None, attempt, started, response)
+                return response
+
+        if last_error is not None:
+            raise last_error
+        raise OrchestratorError(
+            ErrorCategory.PROVIDER_UNAVAILABLE,
+            f"no model available for role '{role}' at tier '{complexity}'",
+        )
+
+    def _record(
+        self,
+        role: str,
+        purpose: str,
+        alias: str,
+        error: Optional[OrchestratorError],
+        attempt: int,
+        started: float,
+        response: Optional[ModelResponse] = None,
+    ) -> None:
+        record: Dict[str, Any] = {
+            "role": role,
+            "purpose": purpose,
+            "model_alias": alias,
+            "provider": response.provider if response else _provider_for_alias(alias),
+            "attempt": attempt + 1,
+            "duration_ms": int((time.monotonic() - started) * 1000),
+            "ok": error is None,
+        }
+        if response is not None and response.usage:
+            record["usage"] = {
+                key: response.usage.get(key)
+                for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+                if key in response.usage
+            }
+        if error is not None:
+            record["error"] = error.category.value
+            record["error_message"] = redact(error.message, 300)
+        self.records.append(record)
+
+    def alias_name_for(self, role: str, purpose: str) -> str:
+        """Return the primary alias that would be used (no invocation)."""
+
+        return self.alias_chain(role, infer_complexity(purpose))[0]
+
+
+# ---------------------------------------------------------------------------
+# Structured-output helpers
+# ---------------------------------------------------------------------------
+
+_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL | re.IGNORECASE)
+
+
+def extract_json(text: str) -> Tuple[Optional[Any], Optional[str]]:
+    """Extract the first JSON value from model output.
+
+    Handles fenced blocks, leading prose and truncated output. Returns
+    ``(value, error)`` — exactly one is ``None``.
+    """
+
+    if not isinstance(text, str) or not text.strip():
+        return None, "model returned an empty response"
+
+    candidates: List[str] = []
+    for match in _FENCE_RE.finditer(text):
+        candidates.append(match.group(1).strip())
+    candidates.append(text.strip())
+
+    for candidate in candidates:
+        try:
+            return json.loads(candidate), None
+        except json.JSONDecodeError:
+            pass
+        value = _scan_for_object(candidate)
+        if value is not None:
+            return value, None
+
+    return None, "model output did not contain valid JSON"
+
+
+def _scan_for_object(text: str) -> Optional[Any]:
+    """Find a balanced JSON object/array inside arbitrary text."""
+
+    start = None
+    opener = closer = ""
+    for index, char in enumerate(text):
+        if char in "{[":
+            start = index
+            opener = char
+            closer = "}" if char == "{" else "]"
+            break
+    if start is None:
+        return None
+
+    depth = 0
+    in_string = False
+    escape = False
+    for index in range(start, len(text)):
+        char = text[index]
+        if in_string:
+            if escape:
+                escape = False
+            elif char == "\\":
+                escape = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == opener:
+            depth += 1
+        elif char == closer:
+            depth -= 1
+            if depth == 0:
+                snippet = text[start:index + 1]
+                try:
+                    return json.loads(snippet)
+                except json.JSONDecodeError:
+                    # Truncated or malformed; try to repair a single trailing
+                    # unclosed container is not safe, so report failure.
+                    return None
+    return None
+
+
+@dataclass
+class StructuredResult:
+    payload: Any
+    attempts: int
+    raw_responses: List[str] = field(default_factory=list)
+
+
+def request_structured(
+    router: ModelRouter,
+    *,
+    role: str,
+    purpose: str,
+    system: str,
+    prompt: str,
+    validator: Callable[[Any], List[str]],
+    max_attempts: int,
+    temperature: float = 0.1,
+    max_tokens: int = 4096,
+) -> StructuredResult:
+    """Call the model and validate its JSON output with bounded correction."""
+
+    if max_attempts < 1:
+        raise ConfigurationError("max_attempts must be >= 1")
+
+    current_prompt = prompt
+    errors: List[str] = []
+    raws: List[str] = []
+
+    for attempt in range(max_attempts):
+        response = router.complete(
+            role=role,
+            purpose=purpose,
+            system=system,
+            prompt=current_prompt,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+        raws.append(response.text)
+        payload, parse_error = extract_json(response.text)
+        if payload is None:
+            errors = [parse_error or "invalid JSON"]
+        else:
+            errors = validator(payload)
+
+        if not errors:
+            return StructuredResult(payload=payload, attempts=attempt + 1, raw_responses=raws)
+
+        correction = (
+            "\n\nYour previous response was rejected for these reasons:\n- "
+            + "\n- ".join(errors[:12])
+            + "\nReturn ONLY corrected JSON with no prose and no code fences."
+        )
+        current_prompt = prompt + correction
+
+    raise ModelResponseError(
+        f"model output failed validation after {max_attempts} attempt(s): "
+        + "; ".join(errors[:6]),
+        detail={"errors": errors, "role": role, "purpose": purpose},
+    )

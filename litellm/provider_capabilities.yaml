@@ -1,0 +1,93 @@
+# litellm/provider_capabilities.yaml
+# Provider capability metadata for the reusable multi-agent AI development kit.
+# $0 API budget — free-tier models only. No paid fallbacks. No automatic billing.
+#
+# Verification status legend:
+#   verified        — Free-tier availability confirmed at time of writing.
+#   pending         — Model ID is public but free-tier availability is NOT confirmed.
+#   experimental    — Provider/model is experimental; do not rely on for production tasks.
+#
+# Providers are listed in order of preference for free-tier usage.
+
+providers:
+  - name: google_gemini
+    display_name: Google Gemini
+    api_base: https://generativelanguage.googleapis.com/v1
+    auth_method: api_key
+    env_var: GOOGLE_API_KEY
+    free_tier_available: true
+    free_tier_verified: false
+    rate_limits:
+      requests_per_minute: 15
+      requests_per_day: 1500
+      tokens_per_minute: 32000
+    notes: >
+      Free tier exists but rate limits are low and subject to change.
+      Verify current free-tier quotas before production use.
+    experimental: false
+
+  - name: groq
+    display_name: Groq
+    api_base: https://api.groq.com/openai/v1
+    auth_method: api_key
+    env_var: GROQ_API_KEY
+    free_tier_available: true
+    free_tier_verified: false
+    rate_limits:
+      requests_per_minute: 30
+      requests_per_day: 14400
+      tokens_per_minute: 6000
+    notes: >
+      Free tier offers high token throughput but low RPM.
+      Verify current free-tier quotas before production use.
+    experimental: false
+
+  - name: nvidia_nim
+    display_name: NVIDIA NIM
+    api_base: https://integrate.api.nvidia.com/v1
+    auth_method: api_key
+    env_var: NVIDIA_API_KEY
+    free_tier_available: true
+    free_tier_verified: false
+    rate_limits:
+      requests_per_minute: 10
+      requests_per_day: 100
+      tokens_per_minute: 8000
+    notes: >
+      Free tier via NVIDIA API catalog with daily limits.
+      Verify current free-tier quotas before production use.
+    experimental: false
+
+  - name: cerebras
+    display_name: Cerebras
+    api_base: https://api.cerebras.ai/v1
+    auth_method: api_key
+    env_var: CEREBRAS_API_KEY
+    free_tier_available: false
+    free_tier_verified: false
+    rate_limits:
+      requests_per_minute: 0
+      requests_per_day: 0
+      tokens_per_minute: 0
+    notes: >
+      EXPERIMENTAL — Free-tier availability NOT verified.
+      Do not rely on Cerebras for any task until permanent free access is confirmed.
+      Must remain optional in all routing policies.
+    experimental: true
+
+  - name: opencode
+    display_name: OpenCode
+    api_base: null
+    auth_method: none
+    env_var: null
+    free_tier_available: null
+    free_tier_verified: null
+    rate_limits:
+      requests_per_minute: 0
+      requests_per_day: 0
+      tokens_per_minute: 0
+    notes: >
+      OpenCode is the AGENT EXECUTION PLATFORM, NOT an inference provider.
+      It does not serve models and must never appear in model routing or fallback chains.
+      Use only for task execution, orchestration, and tool use.
+    experimental: false

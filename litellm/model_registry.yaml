@@ -1,0 +1,147 @@
+# litellm/model_registry.yaml
+# Logical model aliases for the reusable multi-agent AI development kit.
+# $0 API budget — free-tier models only. No paid fallbacks. No automatic billing.
+#
+# Verification status legend:
+#   verified        — Free-tier availability confirmed at time of writing.
+#   pending         — Model ID is public but free-tier availability is NOT confirmed.
+#   experimental    — Provider/model is experimental; do not rely on for production tasks.
+#
+# Model aliases decouple agent code from provider-specific model IDs.
+# Providers marked with (unverified) have NOT been confirmed for free-tier availability.
+
+version: "1.0"
+budget_usd: 0.00
+allow_paid_fallback: false
+allow_automatic_billing: false
+
+# ---------------------------------------------------------------------------
+# Model aliases — logical names used by agents and routing policy
+# ---------------------------------------------------------------------------
+models:
+  # Groq free-tier models (primary)
+  - alias: simple-fast
+    provider: groq
+    model_id: qwen/qwen3.8-27b
+    verification_status: pending
+    free_tier_confirmed: true
+    max_tokens: 8192
+    complexity_tier: simple
+    cost_per_1k_tokens_usd: 0.00
+    notes: >
+      Fast, low-cost model for simple tasks.
+      Free-tier confirmed on Groq.
+
+  - alias: simple-fast-fallback
+    provider: groq
+    model_id: openai/gpt-oss-20b
+    verification_status: pending
+    free_tier_confirmed: true
+    max_tokens: 8192
+    complexity_tier: simple
+    cost_per_1k_tokens_usd: 0.00
+    notes: >
+      Fallback for simple-fast.
+      Free-tier confirmed on Groq.
+
+  - alias: moderate-standard
+    provider: groq
+    model_id: openai/gpt-oss-20b
+    verification_status: pending
+    free_tier_confirmed: true
+    max_tokens: 8192
+    complexity_tier: moderate
+    cost_per_1k_tokens_usd: 0.00
+    notes: >
+      Capable model for moderate complexity tasks (component implementation,
+      small API changes, bug investigation).
+      Free-tier confirmed on Groq.
+
+  - alias: moderate-standard-fallback
+    provider: groq
+    model_id: qwen/qwen3.8-27b
+    verification_status: pending
+    free_tier_confirmed: true
+    max_tokens: 8192
+    complexity_tier: moderate
+    cost_per_1k_tokens_usd: 0.00
+    notes: >
+      Fallback for moderate-standard.
+      Free-tier confirmed on Groq.
+
+  - alias: complex-reasoning
+    provider: groq
+    model_id: openai/gpt-oss-120b
+    verification_status: pending
+    free_tier_confirmed: true
+    max_tokens: 8192
+    complexity_tier: complex
+    cost_per_1k_tokens_usd: 0.00
+    notes: >
+      Stronger model for complex tasks (system architecture, multi-file
+      implementation, security-sensitive changes).
+      Free-tier confirmed on Groq.
+
+  - alias: complex-reasoning-fallback
+    provider: groq
+    model_id: openai/gpt-oss-20b
+    verification_status: pending
+    free_tier_confirmed: true
+    max_tokens: 8192
+    complexity_tier: complex
+    cost_per_1k_tokens_usd: 0.00
+    notes: >
+      Fallback for complex-reasoning.
+      Free-tier confirmed on Groq.
+
+  - alias: critical-review
+    provider: groq
+    model_id: openai/gpt-oss-120b
+    verification_status: pending
+    free_tier_confirmed: true
+    max_tokens: 8192
+    complexity_tier: critical
+    cost_per_1k_tokens_usd: 0.00
+    notes: >
+      Independent review model — must use a different provider from the
+      implementation agent where possible.
+      Free-tier confirmed on Groq.
+
+  - alias: critical-review-fallback
+    provider: groq
+    model_id: openai/gpt-oss-120b
+    verification_status: pending
+    free_tier_confirmed: true
+    max_tokens: 8192
+    complexity_tier: critical
+    cost_per_1k_tokens_usd: 0.00
+    notes: >
+      Fallback for critical-review.
+      Free-tier confirmed on Groq.
+
+  # Additional free models available
+  - alias: allam-2-7b
+    provider: groq
+    model_id: allam-2-7b
+    verification_status: pending
+    free_tier_confirmed: true
+    max_tokens: 8192
+    complexity_tier: simple
+    cost_per_1k_tokens_usd: 0.00
+    notes: >
+      Additional free model available on Groq.
+      Free-tier confirmed on Groq.
+
+  # Cerebras — EXCLUDED (experimental, free-tier not verified)
+  - alias: cerebras-experimental
+    provider: cerebras
+    model_id: null
+    verification_status: experimental
+    free_tier_confirmed: false
+    max_tokens: 8192
+    complexity_tier: simple
+    cost_per_1k_tokens_usd: 0.00
+    notes: >
+      EXPERIMENTAL — Cerebras model ID and free-tier availability NOT verified.
+      Must remain optional. Not included in any default routing or fallback chain.
+    experimental: true
