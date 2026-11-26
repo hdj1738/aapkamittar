@@ -1,0 +1,294 @@
+# Multi-Agent Development Kit
+
+A bounded, contract-driven multi-agent orchestration runtime with MCP governance
+and a LiteLLM model gateway. The orchestrator plans work, assigns roles, runs
+workers, verifies through QA and an independent auditor, and writes a report.
+
+## Status
+
+**Verified end-to-end against live models.** A real run of the orchestrator —
+planner → worker → QA → auditor → report, through the LiteLLM gateway — built a
+static website and completed with verdict `verified_success`. See
+[`liverun.md`](liverun.md) for the full monitored report, and
+[`.orchestrator/reports/`](.orchestrator/reports/) for runtime-generated reports.
+
+The offline mock path is also verified. The OpenCode MCP launcher path works
+for the handshake but needs OS provisioning for full process isolation; see
+[Known limitations](#known-limitations). This is a working prototype, not a
+production deployment.
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| `orchestrator/` | Runtime, planner, supervisor, governed tools, state, reports, dashboard |
+| `mcp_governance/` | Permission manifest, interceptor, stdio proxy, trusted launcher |
+| `litellm/` | Gateway aliases, routing policy, validation |
+| `tests/` | Governance, launcher, proxy, orchestrator and dashboard tests |
+| `tools/gateway.sh` | Supervised LiteLLM launcher (`start`/`stop`/`status`/`run`) |
+| `tools/mock_run.py` | Offline 2/3-worker demo |
+| `liverun.md` | Monitored live-run report: findings, fixes, remaining issues |
+| `.orchestrator/` | Runtime database and reports (created on first run) |
+| `src/` | Small demo workspace, not the orchestration core |
+| `src/components/site/` | Website produced by the live test run |
+
+## Requirements
+
+- Python 3.11+ (the checked-in `.venv` uses Python 3.14)
+- Tkinter for the popup dashboard (included with the macOS Python build)
+- Git
+- **Optional:** [Ollama](https://ollama.com) for the local fallback tier
+- **Optional:** a free-tier Groq key for the primary tier
+
+Install runtime dependencies into a virtual environment:
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.txt
+```
+
+## Configuration
+
+Copy the template and fill in local values:
+
+```bash
+cp .env.example .env
+# edit .env
+set -a; source .env; set +a
+```
+
+| Variable | Purpose | Required? |
+|---|---|---|
+| `GROQ_API_KEY` | Provider key for the Groq aliases in `litellm/config.yaml` | For the hosted tier |
+| `LITELLM_MASTER_KEY` | Local LiteLLM gateway authentication | Yes |
+| `LITELLM_API_KEY` | Key the orchestrator sends to LiteLLM; normally equal to the master key | Yes |
+| `ORCHESTRATOR_REQUEST_TIMEOUT` | Per-request timeout in seconds; raise it for local models | No (default 120) |
+
+`LITELLM_MASTER_KEY` and `LITELLM_API_KEY` are two roles for one local secret:
+any non-empty random string works, as long as both sides use the same value.
+No provider account is needed for them.
+
+The orchestrator CLI loads `.env` from the current directory and does not
+override already-exported variables. Never commit `.env`.
+
+### Provider tiers
+
+Every alias has a fallback on the other provider, so the gateway still answers
+when one tier is unavailable:
+
+| Tier | Provider | Credential | Use |
+|---|---|---|---|
+| Primary | Groq free tier | `GROQ_API_KEY` | Hosted reasoning models; more reliable at structured JSON |
+| Fallback | Ollama (`http://127.0.0.1:11434`) | none | Local, no quota, no credits |
+
+```bash
+ollama pull qwen2.5-coder:7b   # installs the local fallback model
+```
+
+Start the gateway with the supervised launcher — it restarts LiteLLM and waits
+for health, so a crashed gateway does not silently end a run:
+
+```bash
+./tools/gateway.sh start
+./tools/gateway.sh status
+./tools/gateway.sh stop
+```
+
+Or run it directly:
+
+```bash
+.venv/bin/litellm --config litellm/config.yaml
+```
+
+Then check connectivity:
+
+```bash
+.venv/bin/python -m orchestrator doctor
+```
+
+## Run a task
+
+```bash
+.venv/bin/python -m orchestrator run "Create a counter component"
+.venv/bin/python -m orchestrator list
+.venv/bin/python -m orchestrator status <run-id-or-suffix>
+.venv/bin/python -m orchestrator show <run-id-or-suffix>
+```
+
+If a run dies mid-flight, `resume` picks it back up from its last persisted
+state without re-running completed stages or re-spending their tokens:
+
+```bash
+.venv/bin/python -m orchestrator resume <run-id-or-suffix>
+.venv/bin/python -m orchestrator cancel <run-id-or-suffix>
+```
+
+`doctor` reports the workspace, manifest, roles, routing aliases, gateway health,
+identity mode and whether the launcher is available.
+
+### Watch a run live
+
+```bash
+.venv/bin/python -m orchestrator dashboard --refresh 1
+```
+
+The dashboard is read-only and answers "which agent is doing what right now,
+and what is it saying?" — a live message feed, a per-agent "Doing now" column,
+per-agent token counts, event age and elapsed run time.
+
+## Offline 2/3-worker testing
+
+No provider key is required. The harness creates a temporary workspace, uses the
+injectable mock backend, and exercises the real supervisor, planner, QA, audit,
+dependency and rework loop.
+
+```bash
+.venv/bin/python tools/mock_run.py --workers 2
+.venv/bin/python tools/mock_run.py --workers 3 --keep
+```
+
+The fixed governance roles (planner, QA, auditor, orchestrator) still run. This
+is intentional: a literal two-role system would remove independent review.
+
+## Dashboard
+
+The dashboard is read-only and refreshes from `.orchestrator/state.db`:
+
+```bash
+.venv/bin/python -m orchestrator dashboard
+.venv/bin/python -m orchestrator dashboard --run latest --refresh 1
+```
+
+It shows:
+
+- each agent's state, current task, attempts, rework and last event
+- a **live message feed** — every runtime event, newest first, colour-coded by
+  level and given a human-readable label
+- a **"Doing now" column** per agent, derived from live state
+- per-agent token counts and event age, plus elapsed run time
+- task ownership, dependencies, scope and allocation warnings
+- recorded model calls, failures and token usage
+- configured run limits and rework remaining
+
+It opens the state database in `mode=ro` and never writes to it.
+
+Provider quota is **not** tracked live in SQLite. The dashboard labels configured
+limits and recorded usage, and points you to the provider/LiteLLM dashboard for
+remaining quota.
+
+## OpenCode MCP integration
+
+The project is already registered as an OpenCode MCP server:
+
+```jsonc title="opencode.json"
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "gov-proxy": {
+        "type": "local",
+        "command": ["/bin/bash", "/Users/jadiya/Downloads/cat/launch_proxy_test.sh"]
+      }
+    }
+  }
+}
+```
+
+Check it with:
+
+```bash
+opencode mcp list   # expect: ✓ gov-proxy  connected
+```
+
+The proxy speaks the MCP stdio transport correctly: it accepts **newline-delimited
+JSON** (what OpenCode sends) and legacy `Content-Length` framing, and always
+replies using the framing the client used.
+
+`launch_proxy_test.sh` runs the proxy in test mode, where the agent role comes
+from `MCP_AGENT_ROLE` (default `frontend_engineer`). The production path
+authenticates against the trusted launcher instead and ignores that variable.
+
+## Tests
+
+```bash
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+Current state: **172 tests, all passing** (~6 s).
+
+Some launcher/proxy tests use a temporary Unix socket and local key material.
+They do not require `/var/run/mcp_governance` or OS service users.
+
+The two validators also gate the gateway and governance configuration:
+
+```bash
+.venv/bin/python validate_manifest.py
+.venv/bin/python litellm/validate_gateway.py
+```
+
+`validate_gateway.py` fails if a provider key is hard-coded, if the
+`${VAR}` interpolation form returns (LiteLLM does **not** substitute it), if an
+`environment_variables:` override block reappears, or if the registry and the
+gateway config disagree about providers.
+
+## Live run evidence
+
+The runtime has been exercised end-to-end against live models. Run
+`TASK-20261126100256-5AD98C` planned a one-task website build, the
+`frontend_engineer` wrote three files under governance, QA returned `ACCEPT`
+and the independent auditor returned `APPROVE`:
+
+| | |
+|---|---|
+| Verdict | `verified_success` |
+| Model calls | 4 |
+| Tokens | 16,864 prompt + 1,930 completion = 18,794 |
+| Rework | 0 |
+| Files written | `src/components/site/{index.html,styles.css,app.js}` |
+
+[`liverun.md`](liverun.md) documents the whole exercise: the delivered
+artifact, the diagnostic ladder for the ten runs that failed before it, the
+provider and infrastructure findings, the dashboard changes, and the remaining
+issues.
+
+## Security model
+
+- Agent identity comes from the trusted orchestration layer, not from request
+  payloads.
+- The manifest is deny-by-default. File create/modify scopes are explicit.
+- Frontend, backend, architect, planner, PM and QA have separate write scopes.
+- File delivery is gated on the **manifest**, not on a hard-coded role list, so
+  a role may deliver files exactly when its manifest scope allows it.
+- Governance files, deletes, secrets and other sensitive actions require human
+  approval through the interceptor's approval channel.
+- The runtime never exposes an unrestricted shell; test commands are
+  allowlisted and executed through the governed tool layer.
+
+## Known limitations
+
+- Real calls depend on provider quota. The Groq free tier limits
+  (approximately 30 RPM / 1K requests/day / **8K TPM**) are tight: the gateway
+  counts *prompt + reserved max_tokens* against the cap, so the runtime keeps
+  the project context under 12,000 characters. The local Ollama tier has no cap
+  and is the fallback.
+- **The `system_architect` may write `src/types/**` under the manifest without a
+  human gate.** A request that merely mentions types can therefore rewrite the
+  shared contract. This is the highest-impact open gap — see
+  [`liverun.md`](liverun.md) §8.
+- **There is no human-escalation path in the run loop.** A product manager that
+  legitimately needs input has no way to ask; it blocks and the pipeline stalls.
+  There is no `orchestrator approve` command or dashboard button yet, even
+  though the interceptor's out-of-band approval channel works.
+- The kernel-verified launcher path requires OS service users, the `mcp_agents`
+  group, `/var/run/mcp_governance` and launchd definitions. The runtime reports
+  this as unavailable and uses trusted orchestration metadata instead. The
+  launcher handshake itself is tested and working; only the OS provisioning is
+  missing.
+- The planner can use a subset of implementation roles, but the role registry
+  still requires all eight manifest roles. A true 2/3-role roster is a separate
+  architectural change.
+- The phase-0 `task_spec.json` is loaded as context but is not yet a hard gate.
+- Run processes are not fully detached: if the parent shell exits, a live run
+  can be killed. `orchestrator resume` recovers it, but the supervisor should
+  detach properly.

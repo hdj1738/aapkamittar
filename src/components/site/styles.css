@@ -1,0 +1,25 @@
+/* Dark background with centered layout and readable contrast */
+body {
+  margin: 0;
+  font-family: Arial, sans-serif;
+  background-color: #121212;
+  color: #f0f0f0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100vh;
+}
+.hero {
+  text-align: center;
+}
+button {
+  margin-top: 1rem;
+  padding: 0.5rem 1rem;
+  font-size: 1rem;
+  cursor: pointer;
+}
+span {
+  display: block;
+  margin-top: 0.5rem;
+  font-weight: bold;
+}

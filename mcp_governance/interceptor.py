@@ -474,7 +474,14 @@ def _agent_requires_approval(
             elif isinstance(entry, (list, tuple, set)):
                 values.extend(entry)
             elif isinstance(entry, dict):
-                values.extend(key_name for key_name, enabled in entry.items() if enabled)
+                # A key that is present requests approval unless it is
+                # explicitly disabled with ``false``. ``null`` previously made
+                # approval requirements silently disappear.
+                values.extend(
+                    key_name
+                    for key_name, enabled in entry.items()
+                    if enabled is not False
+                )
     elif isinstance(required, list):
         values.extend(required)
     hints = {action.lower(), f"{category}.{action}".lower()}

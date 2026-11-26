@@ -16,6 +16,7 @@ from .config import RuntimeConfig
 from .contracts import (
     CODE_AUDITOR,
     HANDOFF_FIELDS,
+    IMPLEMENTATION_ROLES,
     PLAN_ROLES,
     QA_ENGINEER,
     ROLES,
@@ -176,6 +177,23 @@ class AgentRegistry:
             raise ConfigurationError(f"unknown agent role '{role}'")
         return self._specs[role]
 
+    def may_deliver_files(self, role: str) -> bool:
+        """Whether *role* may deliver files as part of its handoff.
+
+        This is derived from the permission manifest rather than hard-coded to
+        the implementation roles: the manifest already says which directories
+        each role may create and modify, and the interceptor enforces those
+        exact paths when the files are applied. A product manager that is
+        scoped to ``docs/`` must therefore be able to deliver its PRD, or the
+        plan and the QA checks can never be satisfied.
+        """
+
+        try:
+            spec = self.spec(role)
+        except ConfigurationError:
+            return False
+        return spec.may_create or spec.may_modify
+
     def roles(self) -> Tuple[str, ...]:
         return tuple(self._specs)
 
@@ -206,6 +224,10 @@ class WorkerBrief:
     feedback: Optional[Dict[str, Any]] = None
     attempt: int = 1
     max_attempts: int = 1
+    #: The original request as the user wrote it. The planned task is a
+    #: paraphrase of it, so without this the worker cannot tell what
+    #: "exactly as specified" refers to.
+    user_task: str = ""
 
 
 class Dispatcher:
@@ -237,6 +259,42 @@ class Dispatcher:
             else "none"
         )
         writable = ", ".join(spec.writable) if spec.writable else "(none)"
+        # Only roles the manifest lets write files may deliver them. Showing the
+        # field to a role that is not allowed to use it makes the model emit it
+        # anyway, which then fails validation and burns a rework attempt.
+        may_write_files = self.registry.may_deliver_files(brief.role)
+        if may_write_files:
+            deliverable_rules = (
+                "Deliverable rules:\n"
+                "- Return one JSON object containing every one of the 12 handoff fields.\n"
+                f"{handoff_fields}\n"
+                '  "file_changes": [{"path": "workspace/relative/path", "content": "full file text"}]\n\n'
+                "Additional rules:\n"
+                "- Set completion_status to 'completed' when you have finished the"
+                " work and supplied your deliverable. Use 'blocked' only when you"
+                " genuinely cannot proceed; 'pending' and 'in_progress' mean you"
+                " did not finish, so they are not an acceptable answer for a"
+                " finished task.\n"
+                "- files_modified must list exactly the paths you supply in file_changes.\n"
+                "- file_changes must contain complete file contents, never diffs or ellipses.\n"
+                "- Only write inside your manifest_writable_paths and the declared_scope.\n"
+            )
+        else:
+            deliverable_rules = (
+                "Deliverable rules:\n"
+                "- Return one JSON object containing every one of the 12 handoff fields.\n"
+                f"{handoff_fields}\n"
+                "Additional rules:\n"
+                "- Set completion_status to 'completed' when you have finished the"
+                " work and supplied your deliverable. Use 'blocked' only when you"
+                " genuinely cannot proceed; 'pending' and 'in_progress' mean you"
+                " did not finish, so they are not an acceptable answer for a"
+                " finished task.\n"
+                "- Your role does NOT write files. Do not include a 'file_changes' key"
+                " at all; put your complete deliverable in 'result' instead.\n"
+                '- "files_modified" is required, but for your role it must be an empty'
+                " list [].\n"
+            )
         return (
             f"<task>\n"
             f"run_id: {brief.run_id}\n"
@@ -250,7 +308,12 @@ class Dispatcher:
             f"can_modify_files: {spec.may_modify}\n"
             f"can_run_tests: {spec.may_test}\n"
             f"</task>\n\n"
-            f"<acceptance_criteria>\n"
+            + (
+                f"<original_request>\n{brief.user_task}\n</original_request>\n\n"
+                if brief.user_task
+                else ""
+            )
+            + f"<acceptance_criteria>\n"
             + "\n".join(f"- {item}" for item in brief.acceptance_criteria)
             + "\n</acceptance_criteria>\n\n"
             f"<expected_output>\n"
@@ -260,15 +323,7 @@ class Dispatcher:
             f"<dependency_results>\n{dependency_block or 'none'}\n</dependency_results>\n\n"
             f"<review_feedback>\n{feedback_block}\n</review_feedback>\n\n"
             f"{context_render}\n\n"
-            "Deliverable rules:\n"
-            "- Return one JSON object containing every one of the 12 handoff fields.\n"
-            f"{handoff_fields}\n"
-            '  "file_changes": [{"path": "workspace/relative/path", "content": "full file text"}]\n\n'
-            "Additional rules:\n"
-            "- completion_status is one of pending, in_progress, completed, blocked.\n"
-            "- files_modified must list exactly the paths you supply in file_changes.\n"
-            "- file_changes must contain complete file contents, never diffs or ellipses.\n"
-            "- Only write inside your manifest_writable_paths and the declared_scope.\n"
+            f"{deliverable_rules}"
             "- If the task cannot be completed, set completion_status to blocked and explain"
             " in acceptance_criteria or test_results; do not invent success.\n"
             "- test_results may only state what is already known; the runtime executes"
@@ -311,6 +366,17 @@ class Dispatcher:
             "- Every dependency must name a task_id present in the plan and must not form a cycle.\n"
             "- Independent tasks may run in parallel only when their scopes do not overlap.\n"
             "- Only frontend_engineer and backend_engineer may deliver file_changes.\n"
+            "- Do not create tasks for the task_planner role: this plan is already the"
+            " planner's deliverable, and a planning task would only repeat it.\n"
+            "- Do not create a system_architect task unless the request genuinely"
+            " needs a new shared contract, interface or schema. A request that can be"
+            " satisfied with the existing contract must not rewrite it.\n"
+            "- Every acceptance criterion must be checkable from the workspace files"
+            " or from recorded test evidence. Do not require a compiler, build, lint"
+            " or test toolchain that this project does not have, and do not require a"
+            " file to compile unless the project has a TypeScript build.\n"
+            "- Prefer criteria about file contents and behaviour over criteria about"
+            " the state of the whole project.\n"
             "- A task scope must contain the paths that task will write. Never use '..'.\n"
             "- Add a QA or review task only if it produces a concrete artifact; QA and code"
             " audit are runtime stages and are not plan targets.\n"

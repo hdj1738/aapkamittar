@@ -2,21 +2,27 @@
 # Derived from model_registry.yaml, routing_policy.yaml, provider_capabilities.yaml
 # LiteLLM handles provider routing/failover. Agent-role x complexity routing
 # is handled by the OpenCode integration layer, not LiteLLM.
-# Updated to use free Groq models available on the account.
+#
+# Primary models run on the Groq free tier: the hosted reasoning models are
+# far more reliable at the structured JSON handoff contract than a small local
+# model. The local Ollama server is the fallback tier — it has no quota, so it
+# still answers when the hosted tier is rate limited.
+#
+# The runtime keeps the project context small enough to stay under Groq's
+# tokens-per-minute cap; see orchestrator/config.py context_char_limit.
 
 model_list:
-  # Groq (env: GROQ_API_KEY) — Free tier models available on this account
-  # Primary models (using available free-tier models)
+  # Groq (env: GROQ_API_KEY) — primary models
   - model_name: simple-fast
     litellm_params:
       model: groq/qwen/qwen3.8-27b
-      api_key: ${GROQ_API_KEY}
-      timeout: 30
+      api_key: os.environ/GROQ_API_KEY
+      timeout: 60
       max_retries: 2
     model_info:
       provider: groq
       complexity_tier: simple
-      verification_status: pending
+      verification_status: verified
       free_tier_confirmed: true
       cost_per_1k_tokens_usd: 0.00
       max_tokens: 8192
@@ -24,13 +30,16 @@ model_list:
   - model_name: moderate-standard
     litellm_params:
       model: groq/openai/gpt-oss-20b
-      api_key: ${GROQ_API_KEY}
-      timeout: 60
+      api_key: os.environ/GROQ_API_KEY
+      # Low reasoning effort keeps the token budget for the actual handoff
+      # payload; these models otherwise spend most of max_tokens thinking.
+      reasoning_effort: low
+      timeout: 120
       max_retries: 3
     model_info:
       provider: groq
       complexity_tier: moderate
-      verification_status: pending
+      verification_status: verified
       free_tier_confirmed: true
       cost_per_1k_tokens_usd: 0.00
       max_tokens: 8192
@@ -38,13 +47,14 @@ model_list:
   - model_name: complex-reasoning
     litellm_params:
       model: groq/openai/gpt-oss-120b
-      api_key: ${GROQ_API_KEY}
-      timeout: 60
+      api_key: os.environ/GROQ_API_KEY
+      reasoning_effort: low
+      timeout: 120
       max_retries: 3
     model_info:
       provider: groq
       complexity_tier: complex
-      verification_status: pending
+      verification_status: verified
       free_tier_confirmed: true
       cost_per_1k_tokens_usd: 0.00
       max_tokens: 8192
@@ -52,70 +62,72 @@ model_list:
   - model_name: critical-review
     litellm_params:
       model: groq/openai/gpt-oss-120b
-      api_key: ${GROQ_API_KEY}
-      timeout: 60
+      api_key: os.environ/GROQ_API_KEY
+      reasoning_effort: low
+      timeout: 120
       max_retries: 3
     model_info:
       provider: groq
       complexity_tier: critical
-      verification_status: pending
+      verification_status: verified
       free_tier_confirmed: true
       cost_per_1k_tokens_usd: 0.00
       max_tokens: 8192
 
-  # Fallback models (same pool, different parameters)
+  # Fallback models — local Ollama, so the gateway still answers when the
+  # hosted tier is rate limited.
   - model_name: simple-fast-fallback
     litellm_params:
-      model: groq/openai/gpt-oss-20b
-      api_key: ${GROQ_API_KEY}
-      timeout: 30
+      model: ollama/qwen2.5-coder:7b
+      api_base: http://127.0.0.1:11434
+      timeout: 180
       max_retries: 2
     model_info:
-      provider: groq
+      provider: ollama
       complexity_tier: simple
-      verification_status: pending
+      verification_status: verified
       free_tier_confirmed: true
       cost_per_1k_tokens_usd: 0.00
       max_tokens: 8192
 
   - model_name: moderate-standard-fallback
     litellm_params:
-      model: groq/qwen/qwen3.8-27b
-      api_key: ${GROQ_API_KEY}
-      timeout: 60
-      max_retries: 3
+      model: ollama/qwen2.5-coder:7b
+      api_base: http://127.0.0.1:11434
+      timeout: 300
+      max_retries: 2
     model_info:
-      provider: groq
+      provider: ollama
       complexity_tier: moderate
-      verification_status: pending
+      verification_status: verified
       free_tier_confirmed: true
       cost_per_1k_tokens_usd: 0.00
       max_tokens: 8192
 
   - model_name: complex-reasoning-fallback
     litellm_params:
-      model: groq/openai/gpt-oss-20b
-      api_key: ${GROQ_API_KEY}
-      timeout: 60
-      max_retries: 3
+      model: ollama/qwen2.5-coder:7b
+      api_base: http://127.0.0.1:11434
+      timeout: 300
+      max_retries: 2
     model_info:
-      provider: groq
+      provider: ollama
       complexity_tier: complex
-      verification_status: pending
+      verification_status: verified
       free_tier_confirmed: true
       cost_per_1k_tokens_usd: 0.00
       max_tokens: 8192
 
   - model_name: critical-review-fallback
     litellm_params:
-      model: groq/openai/gpt-oss-120b
-      api_key: ${GROQ_API_KEY}
-      timeout: 60
-      max_retries: 3
+      model: ollama/qwen2.5-coder:7b
+      api_base: http://127.0.0.1:11434
+      timeout: 300
+      max_retries: 2
     model_info:
-      provider: groq
+      provider: ollama
       complexity_tier: critical
-      verification_status: pending
+      verification_status: verified
       free_tier_confirmed: true
       cost_per_1k_tokens_usd: 0.00
       max_tokens: 8192
@@ -124,7 +136,7 @@ model_list:
   - model_name: allam-2-7b
     litellm_params:
       model: groq/allam-2-7b
-      api_key: ${GROQ_API_KEY}
+      api_key: os.environ/GROQ_API_KEY
       timeout: 30
       max_retries: 2
     model_info:
@@ -181,7 +193,9 @@ budgets:
     max_budget: 0.00
     duration: 1d
 
-environment_variables:
-  GROQ_API_KEY:
-  # CEREBRAS_API_KEY omitted — Cerebras disabled
-  # OpenCode requires no API key (execution platform, not inference provider)
+# NOTE: do NOT add an `environment_variables:` block here.
+# LiteLLM treats a null-valued entry (e.g. `GROQ_API_KEY:`) as an override and
+# replaces the real value already present in the process environment, which
+# silently turns a working provider key into an empty one. Provider keys are
+# read directly from the environment via the `${...}` references in
+# `model_list` above, and documented in `litellm/.env.example`.

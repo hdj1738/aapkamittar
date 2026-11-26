@@ -92,15 +92,22 @@ print()
 # ---------------------------------------------------------------------------
 # 6. All API keys use environment variable references
 # ---------------------------------------------------------------------------
+# LiteLLM resolves `os.environ/NAME` at request time. The `${NAME}` form is
+# NOT substituted by the YAML loader and reaches the provider verbatim, which
+# makes every call fail with an authentication error.
 hardcoded_keys = []
 for m in config.get("model_list", []):
     api_key = m.get("litellm_params", {}).get("api_key", "")
-    if api_key and not api_key.startswith("${"):
+    if not api_key:
+        continue
+    if not api_key.startswith("os.environ/"):
         hardcoded_keys.append((m["model_name"], api_key))
 
 if hardcoded_keys:
-    errors.append(f"Hardcoded API keys found: {hardcoded_keys}")
-    print(f"[FAIL] Hardcoded API keys: {hardcoded_keys}")
+    errors.append(
+        f"API keys must use the 'os.environ/NAME' form: {hardcoded_keys}"
+    )
+    print(f"[FAIL] API keys not using os.environ/ references: {hardcoded_keys}")
 else:
     print(f"[PASS] All API keys use environment variable references")
 print()
@@ -122,17 +129,35 @@ print()
 # ---------------------------------------------------------------------------
 # 8. Environment variables documented
 # ---------------------------------------------------------------------------
-env_vars = config.get("environment_variables", [])
-# Only Groq is used in the current free-tier configuration
+# The config deliberately has no `environment_variables:` block: LiteLLM treats
+# a null-valued entry there as an override that replaces the real value already
+# present in the process environment. Provider keys are therefore documented in
+# `litellm/.env.example` instead.
+if "environment_variables" in config:
+    errors.append(
+        "config.yaml declares environment_variables: — LiteLLM would override "
+        "the process environment and blank out provider keys"
+    )
+    print("[FAIL] environment_variables block present in config.yaml (overrides env)")
+else:
+    print("[PASS] No environment_variables override block in config.yaml")
+
+# Only Groq is used in the current free-tier configuration.
 expected_vars = {"GROQ_API_KEY"}
-missing_vars = expected_vars - set(env_vars)
-if missing_vars:
-    errors.append(f"Missing environment variables: {missing_vars}")
-    print(f"[FAIL] Missing env vars: {missing_vars}")
+env_example_path = "litellm/.env.example"
+try:
+    env_example_text = open(env_example_path, encoding="utf-8").read()
+except OSError:
+    env_example_text = ""
+
+undocumented = {v for v in expected_vars if v not in env_example_text}
+if undocumented:
+    errors.append(f"Missing environment variables: {undocumented}")
+    print(f"[FAIL] Missing env vars: {undocumented}")
 else:
     print(f"[PASS] All expected environment variables documented")
 
-env_example_exists = os.path.exists("litellm/.env.example")
+env_example_exists = os.path.exists(env_example_path)
 print(f"[INFO] .env.example exists: {env_example_exists}")
 print()
 

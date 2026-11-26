@@ -10,6 +10,25 @@
 # Providers are listed in order of preference for free-tier usage.
 
 providers:
+  - name: ollama
+    display_name: Ollama (local)
+    api_base: http://127.0.0.1:11434
+    auth_method: none
+    env_var: null
+    free_tier_available: true
+    free_tier_verified: true
+    rate_limits:
+      requests_per_minute: 0
+      requests_per_day: 0
+      tokens_per_minute: 0
+    notes: >
+      Local inference. No quota, no credits, no network cost, and a context
+      window set by the installed model rather than a provider tier cap.
+      Preferred as the primary provider because hosted free tiers cap tokens
+      per minute well below the size of a real orchestration prompt.
+      Requires the Ollama server to be running with the model pulled.
+    experimental: false
+
   - name: google_gemini
     display_name: Google Gemini
     api_base: https://generativelanguage.googleapis.com/v1

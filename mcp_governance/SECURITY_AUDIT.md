@@ -1,5 +1,16 @@
 # Security Audit Report — MCP Policy Interceptor
 
+> **⚠️ Point-in-time record — 2026-11-17.**
+> This audit describes the interceptor as it stood on that date. The
+> interceptor itself is unchanged in its enforcement rules; the surrounding
+> runtime has since been connected and verified live (a real orchestrator run
+> wrote files through the governed tool layer, each write logged `ALLOW` in
+> `mcp_audit.log`).
+> The test counts below are as recorded at audit time — the suite is now
+> **172 tests**, of which 77 are interceptor tests.
+> **Current state:** [`SECURITY.md`](SECURITY.md), `logbook.md` §B,
+> [`liverun.md`](../liverun.md) §7–8.
+
 Date: 2026-11-17
 Audited artifacts:
 

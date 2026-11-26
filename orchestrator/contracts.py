@@ -41,10 +41,11 @@ ROLES: Tuple[str, ...] = (
 
 #: Roles a plan may assign work to. QA and the auditor are runtime stages, and
 #: the orchestrator is the runtime itself, so none of those are plan targets.
+#: The task planner is excluded for the same reason: the plan is already the
+#: planner's deliverable, so a planning task would only repeat it.
 PLAN_ROLES: Tuple[str, ...] = (
     PRODUCT_MANAGER,
     SYSTEM_ARCHITECT,
-    TASK_PLANNER,
     FRONTEND_ENGINEER,
     BACKEND_ENGINEER,
 )

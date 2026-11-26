@@ -1,8 +1,20 @@
 # F-02 Phase E — Comprehensive MCP Security Bypass Audit
 
+> **⚠️ Point-in-time record — 2026-11-17.**
+> This audit describes the enforcement boundary **as it stood on that date**,
+> with no fixes applied. Several of its findings have since been addressed —
+> most importantly the trusted-launch boundary it identified as absent now
+> exists as `launcher/{daemon,session,credential,keygen}.py`, covered by 29
+> launcher tests plus 7 proxy-auth and 25 agent-identity tests.
+> The residual limitation is unchanged: the launcher still needs OS-level
+> service users for full process isolation, so the runtime falls back to
+> trusted orchestration metadata.
+> **Current state:** `logbook.md` §B and §D, [`SECURITY.md`](SECURITY.md),
+> [`liverun.md`](../liverun.md) §7–8.
+
 **Date:** 2026-11-17  
 **Repository:** `/Users/jadiya/Downloads/cat/`  
-**Status:** Audit complete — no fixes implemented
+**Status:** Audit complete — no fixes implemented (at the time of writing)  
 
 ---
 

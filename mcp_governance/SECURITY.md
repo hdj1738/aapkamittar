@@ -2,11 +2,39 @@
 
 Status: **implemented and tested, not production-ready**
 Scope: `mcp_governance/interceptor.py`, `mcp_governance/manifest.json`
-Not yet connected to: OpenCode, LiteLLM, or any live MCP server.
+Connected to: the OpenCode MCP proxy, the LiteLLM gateway and the orchestrator
+runtime — all three verified live.
 
 This document describes what the interceptor actually enforces today, how to
 operate it, and which risks remain. It does not claim that the system is
 production-ready.
+
+> **Live verification (2026-11-26).** A real orchestrator run wrote three files
+> through the governed tool layer; each write produced a `files.create` → `ALLOW`
+> record in `mcp_audit.log`. A live OpenCode MCP call confirmed that
+> `files.read` is forwarded and `files.delete` is denied by the interceptor.
+> See [`liverun.md`](../liverun.md) §7.
+
+---
+
+## 0. How file delivery is gated
+
+The supervisor decides whether a role's file changes are applied by asking the
+**manifest** (`AgentRegistry.may_deliver_files(role)`), not by comparing the role
+against a hard-coded list of "implementation" roles. Two consequences:
+
+- A role may deliver files exactly when its manifest scope allows it. The
+  `product_manager` may write `docs/**` and `.agent_tasks/**`; the
+  `system_architect` may write `src/types/**`; `frontend_engineer` may write
+  `src/components/**`; `backend_engineer` may write `src/api/**`; `qa_engineer`
+  may write `tests/**`.
+- Every delivered path is still checked against the **task's declared scope**
+  before it is written, and the write is read back and verified afterwards.
+
+> **Open risk.** The `system_architect`'s `src/types/**` scope does **not**
+> require human approval — only `file.delete` does. A request that merely
+> mentions types can therefore rewrite the shared contract unguarded. This is
+> the highest-impact open gap; see [`liverun.md`](../liverun.md) §8.
 
 ---
 
@@ -394,5 +422,11 @@ These are known and are **not** fixed by the current implementation.
     set `MCP_AUDIT_LOG` to an absolute path in deployment.
 18. The fixed method map means adding a tool requires a code change. That is
     deliberate deny-by-default behavior, not an oversight.
-19. This module is not connected to OpenCode or LiteLLM. No claim is made about
-    behavior behind those layers.
+19. The interceptor is reached in production through the MCP proxy, which is
+    registered with OpenCode as `gov-proxy`. LiteLLM sits upstream of the
+    orchestrator and never calls MCP tools directly; the model never supplies
+    the `agent_role` that selects the policy.
+20. The runtime passes trusted role identity to the interceptor directly, so
+    kernel-verified launcher credentials are only required for the OpenCode
+    proxy path. The launcher handshake itself is tested and working; only the
+    OS provisioning is missing.

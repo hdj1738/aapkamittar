@@ -23,7 +23,7 @@ models:
   - alias: simple-fast
     provider: groq
     model_id: qwen/qwen3.8-27b
-    verification_status: pending
+    verification_status: verified
     free_tier_confirmed: true
     max_tokens: 8192
     complexity_tier: simple
@@ -33,21 +33,21 @@ models:
       Free-tier confirmed on Groq.
 
   - alias: simple-fast-fallback
-    provider: groq
-    model_id: openai/gpt-oss-20b
-    verification_status: pending
+    provider: ollama
+    model_id: qwen2.5-coder:7b
+    verification_status: verified
     free_tier_confirmed: true
     max_tokens: 8192
     complexity_tier: simple
     cost_per_1k_tokens_usd: 0.00
     notes: >
-      Fallback for simple-fast.
-      Free-tier confirmed on Groq.
+      Fallback for simple-fast. Local Ollama, so it still answers when the
+      hosted tier is rate limited.
 
   - alias: moderate-standard
     provider: groq
     model_id: openai/gpt-oss-20b
-    verification_status: pending
+    verification_status: verified
     free_tier_confirmed: true
     max_tokens: 8192
     complexity_tier: moderate
@@ -58,66 +58,67 @@ models:
       Free-tier confirmed on Groq.
 
   - alias: moderate-standard-fallback
-    provider: groq
-    model_id: qwen/qwen3.8-27b
-    verification_status: pending
+    provider: ollama
+    model_id: qwen2.5-coder:7b
+    verification_status: verified
     free_tier_confirmed: true
     max_tokens: 8192
     complexity_tier: moderate
     cost_per_1k_tokens_usd: 0.00
     notes: >
-      Fallback for moderate-standard.
-      Free-tier confirmed on Groq.
+      Fallback for moderate-standard. Local Ollama, so it still answers when
+      the hosted tier is rate limited.
 
   - alias: complex-reasoning
     provider: groq
     model_id: openai/gpt-oss-120b
-    verification_status: pending
+    verification_status: verified
     free_tier_confirmed: true
     max_tokens: 8192
     complexity_tier: complex
     cost_per_1k_tokens_usd: 0.00
     notes: >
-      Stronger model for complex tasks (system architecture, multi-file
-      implementation, security-sensitive changes).
-      Free-tier confirmed on Groq.
+      Strongest model for complex tasks (planning, system architecture,
+      multi-file implementation, security-sensitive changes). Runs on the Groq
+      free tier, which caps tokens per minute — the runtime keeps the project
+      context small enough to stay under that cap.
 
   - alias: complex-reasoning-fallback
-    provider: groq
-    model_id: openai/gpt-oss-20b
-    verification_status: pending
+    provider: ollama
+    model_id: qwen2.5-coder:7b
+    verification_status: verified
     free_tier_confirmed: true
     max_tokens: 8192
     complexity_tier: complex
     cost_per_1k_tokens_usd: 0.00
     notes: >
-      Fallback for complex-reasoning.
-      Free-tier confirmed on Groq.
+      Fallback for complex-reasoning. Local, so it still works when the hosted
+      tier is rate limited.
 
   - alias: critical-review
     provider: groq
     model_id: openai/gpt-oss-120b
-    verification_status: pending
+    verification_status: verified
     free_tier_confirmed: true
     max_tokens: 8192
     complexity_tier: critical
     cost_per_1k_tokens_usd: 0.00
     notes: >
-      Independent review model — must use a different provider from the
-      implementation agent where possible.
-      Free-tier confirmed on Groq.
+      Independent review model. The reviewer is a separate runtime stage with
+      its own context, so it reviews from the handoff rather than the
+      implementation conversation.
 
   - alias: critical-review-fallback
-    provider: groq
-    model_id: openai/gpt-oss-120b
-    verification_status: pending
+    provider: ollama
+    model_id: qwen2.5-coder:7b
+    verification_status: verified
     free_tier_confirmed: true
     max_tokens: 8192
     complexity_tier: critical
     cost_per_1k_tokens_usd: 0.00
     notes: >
-      Fallback for critical-review.
-      Free-tier confirmed on Groq.
+      Fallback for critical-review. Local, so it still works when the hosted
+      tier is rate limited.
 
   # Additional free models available
   - alias: allam-2-7b

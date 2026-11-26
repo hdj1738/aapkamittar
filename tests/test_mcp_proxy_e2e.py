@@ -27,8 +27,9 @@ import unittest
 class ProxyProcess:
     """Manages the MCP governance proxy subprocess with an echo server."""
 
-    def __init__(self, agent_role: str = None):
+    def __init__(self, agent_role: str = None, framing: str = "header"):
         self.agent_role = agent_role
+        self.framing = framing
         self.proc: Optional[subprocess.Popen] = None
 
     def start(self) -> None:
@@ -46,17 +47,22 @@ class ProxyProcess:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=env,
+            bufsize=0,
         )
         time.sleep(0.3)  # Give proxy time to start
 
     def send(self, message: Dict[str, Any]) -> None:
-        """Send a framed message to the proxy."""
+        """Send a message to the proxy using the configured framing."""
         if self.proc is None or self.proc.stdin is None:
             return
         payload = json.dumps(message, separators=(",", ":")).encode("utf-8")
-        header = f"Content-Length: {len(payload)}\r\n\r\n".encode("utf-8")
+        if self.framing == "line":
+            # MCP stdio standard: newline-delimited JSON.
+            data = payload + b"\n"
+        else:
+            data = f"Content-Length: {len(payload)}\r\n\r\n".encode("utf-8") + payload
         try:
-            self.proc.stdin.write(header + payload)
+            self.proc.stdin.write(data)
             self.proc.stdin.flush()
         except (BrokenPipeError, OSError):
             pass
@@ -67,7 +73,21 @@ class ProxyProcess:
             return None
 
         deadline = time.monotonic() + timeout
-        
+
+        if self.framing == "line":
+            # Newline-delimited JSON (the MCP stdio standard).
+            while time.monotonic() < deadline:
+                line = self.proc.stdout.readline()
+                if not line:
+                    return None
+                if not line.strip():
+                    continue
+                try:
+                    return json.loads(line.strip().decode("utf-8"))
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    return None
+            return None
+
         length = None
         while time.monotonic() < deadline:
             line = self.proc.stdout.readline()
@@ -150,6 +170,73 @@ class TestFrontendEngineerE2E(unittest.TestCase):
         self.assertIn("files.read", tool_names)
         self.assertIn("files.write", tool_names)
         self.assertIn("files.create", tool_names)
+
+
+class TestNewlineDelimitedFramingE2E(unittest.TestCase):
+    """The MCP stdio transport uses newline-delimited JSON.
+
+    OpenCode sends ``{"jsonrpc": ...}\\n``. The proxy previously expected a
+    ``Content-Length`` header and hung, which surfaced as "Request timed out".
+    These tests pin the newline-delimited behaviour.
+    """
+
+    def setUp(self):
+        self.proxy = ProxyProcess("frontend_engineer", framing="line")
+        self.proxy.start()
+
+    def tearDown(self):
+        if hasattr(self, 'proxy') and self.proxy:
+            self.proxy.close()
+
+    def test_initialize_forwarded_with_newline_framing(self):
+        self.proxy.send({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"protocolVersion": "2025-11-25"},
+        })
+        resp = self.proxy.read_response()
+        self.assertIsNotNone(resp)
+        self.assertIn("result", resp)
+        self.assertEqual(resp["id"], 1)
+        self.assertEqual(resp["result"]["protocolVersion"], "2025-11-25")
+
+    def test_tools_list_forwarded_with_newline_framing(self):
+        self.proxy.send({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+        resp = self.proxy.read_response()
+        self.assertIsNotNone(resp)
+        self.assertIn("result", resp)
+        self.assertGreater(len(resp["result"]["tools"]), 0)
+
+    def test_allowed_operation_with_newline_framing(self):
+        self.proxy.send({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "files.read", "arguments": {"path": "test.txt"}},
+        })
+        resp = self.proxy.read_response()
+        self.assertIsNotNone(resp, f"Allowed operation was denied: {resp}")
+        self.assertIn("result", resp)
+
+    def test_denied_operation_with_newline_framing(self):
+        self.proxy.send({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {"name": "files.write", "arguments": {"path": "test.txt"}},
+        })
+        resp = self.proxy.read_response()
+        self.assertIsNotNone(resp)
+        self.assertIn("error", resp)
+        self.assertEqual(resp["error"]["code"], -32001)
+
+    def test_unknown_method_denied_with_newline_framing(self):
+        self.proxy.send({"jsonrpc": "2.0", "id": 5, "method": "bogus/method", "params": {}})
+        resp = self.proxy.read_response()
+        self.assertIsNotNone(resp)
+        self.assertIn("error", resp)
+        self.assertEqual(resp["error"]["code"], -32601)
 
     def test_allowed_operation_reaches_server(self):
         """A permitted tool call returns the expected result from the underlying server."""

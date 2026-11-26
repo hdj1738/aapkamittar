@@ -517,6 +517,7 @@ class Supervisor:
             feedback=feedback,
             attempt=attempt,
             max_attempts=self.config.max_rework + 1,
+            user_task=self._task_text(run_id),
         )
 
         before = self._model_snapshot()
@@ -544,15 +545,20 @@ class Supervisor:
             return self._handoff_failure(run_id, task, errors, log)
 
         changes = handoff.get("file_changes")
-        if role not in IMPLEMENTATION_ROLES and changes:
-            return self._handoff_failure(
-                run_id,
-                task,
-                [f"role '{role}' must not deliver file_changes; put the deliverable in 'result'"],
-                log,
+        may_write_files = self.registry.may_deliver_files(role)
+        if not may_write_files and changes:
+            # A role the manifest does not let write files may not deliver any.
+            # The changes are discarded (never applied) and the deliverable is
+            # kept in 'result'. Failing the whole handoff here only burns a
+            # rework attempt on a key the model was never supposed to send.
+            log.warn(
+                "file_changes_dropped",
+                f"role '{role}' returned file_changes; discarded (not applied)",
+                role=role,
+                task_id=task_id,
             )
-        if role not in IMPLEMENTATION_ROLES:
             handoff["file_changes"] = []
+            handoff["files_modified"] = []
 
         completion = handoff.get("completion_status")
         if completion == "blocked":
@@ -576,7 +582,7 @@ class Supervisor:
 
         files_written: List[str] = []
         scope_violations: List[str] = []
-        if role in IMPLEMENTATION_ROLES:
+        if may_write_files:
             for index, change in enumerate(changes or []):
                 if not isinstance(change, dict):
                     scope_violations.append(f"file_changes[{index}] is not an object")
@@ -754,6 +760,9 @@ class Supervisor:
             ' "tests_run": [{"command": "...", "passed": true}],\n'
             ' "findings": ["..."]}\n\n'
             "Rules:\n"
+            "- Judge ONLY the criteria listed in <acceptance_criteria> for this task."
+            " Requirements from the original request that are not in that list"
+            " belong to other tasks and must not be used to reject this task.\n"
             "- Mark a test as passed only when runtime_test_evidence contains that exact"
             " command with passed=true. Otherwise report tests_run as [].\n"
             "- A criterion may only be marked met with concrete evidence.\n"

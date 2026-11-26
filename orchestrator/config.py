@@ -87,8 +87,13 @@ class RuntimeConfig:
     max_steps: int = 200
     run_timeout: float = 1800.0
     test_timeout: float = 300.0
-    context_char_limit: int = 24000
-    context_file_limit: int = 8000
+    #: Project context budget. The configured provider is Groq's free tier,
+    #: which allows 8,000 tokens per minute. Groq counts prompt tokens plus
+    #: the reserved max_tokens against that limit, so the context has to stay
+    #: small enough for the largest reserved completion (4096 tokens) to fit:
+    #: 12000 chars is roughly 2700 tokens, leaving headroom under the cap.
+    context_char_limit: int = 12000
+    context_file_limit: int = 4000
     model_backend: str = "gateway"
     allowed_roots: Tuple[str, ...] = ()
     test_commands: Tuple[str, ...] = DEFAULT_TEST_COMMANDS
@@ -247,8 +252,8 @@ class RuntimeConfig:
             if run_timeout is not None
             else _env_float("ORCHESTRATOR_RUN_TIMEOUT", 1800.0, 1.0),
             test_timeout=_env_float("ORCHESTRATOR_TEST_TIMEOUT", 300.0, 1.0),
-            context_char_limit=_env_int("ORCHESTRATOR_CONTEXT_CHARS", 24000, 1000, 200_000),
-            context_file_limit=_env_int("ORCHESTRATOR_CONTEXT_FILE_CHARS", 8000, 500, 100_000),
+            context_char_limit=_env_int("ORCHESTRATOR_CONTEXT_CHARS", 12000, 1000, 200_000),
+            context_file_limit=_env_int("ORCHESTRATOR_CONTEXT_FILE_CHARS", 4000, 500, 100_000),
             model_backend=model_backend
             or os.environ.get("ORCHESTRATOR_MODEL_BACKEND")
             or "gateway",

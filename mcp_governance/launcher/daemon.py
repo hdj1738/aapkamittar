@@ -64,8 +64,8 @@ class TrustedLauncher:
         self.socket_path = socket_path
         self.key_dir = os.path.expanduser(key_dir)
         self.uid_role_map = uid_role_map or {}
-        self.default_ttl = DEFAULT_TTL
-        self.session_registry = SessionRegistry(default_ttl=900)
+        self.default_ttl = default_ttl
+        self.session_registry = SessionRegistry(default_ttl=default_ttl)
         self.credential_manager = None
         self.server_socket: Optional[socket.socket] = None
         self.running = False
@@ -140,7 +140,12 @@ class TrustedLauncher:
         return uid, pid, list(valid_groups)
 
     def handle_connection(self, conn: socket.socket, addr: Any):
-        """Handle a single client connection."""
+        """Handle a client connection.
+
+        The proxy performs a two-step handshake (``issue_credential`` then
+        ``activate``) over a single socket, so the connection is served until
+        the peer disconnects rather than for exactly one request.
+        """
         try:
             # Get peer credentials
             uid, pid, groups = self._get_peer_credentials(conn)
@@ -155,104 +160,20 @@ class TrustedLauncher:
 
             logger.info(f"UID {uid} mapped to role: {role}")
 
-            # Read request
-            request_data = self._receive_message(conn)
-            if request_data is None:
-                logger.warning("Failed to receive request")
-                return
+            while not self._shutdown.is_set():
+                request_data = self._receive_message(conn)
+                if request_data is None:
+                    break
 
-            try:
-                request = cbor2.loads(request_data)
-            except Exception as e:
-                logger.error(f"Failed to parse CBOR request: {e}")
-                self._send_error(conn, "INVALID_REQUEST", "Invalid CBOR")
-                return
-
-            if request.get("type") == "issue_credential":
-                # Generate credential
-                session_id = str(uuid.uuid4())
-                nonce = secrets.token_bytes(32)
-                now = int(time.time())
-                expires_at = now + 900  # 15 minutes
-
-                # Create credential
-                credential = AgentCredential(
-                    role=self.uid_role_map[uid],
-                    uid=uid,
-                    pid=pid,
-                    session_id=session_id,
-                    nonce=nonce,
-                    issued_at=int(time.time()),
-                    expires_at=expires_at,
-                    key_id=self.credential_manager.key_id,
-                    signature=b"",
-                )
-
-                # Sign credential
-                signature = self.credential_manager.sign_credential(credential)
-                credential.signature = signature
-
-                # Store session (using the same session_id as the credential)
-                self.session_registry.create_session(
-                    session_id=session_id,
-                    nonce=nonce,
-                    uid=uid,
-                    pid=pid,
-                    role=self.uid_role_map[uid],
-                    key_id=self.credential_manager.key_id,
-                )
-
-                # Send response with credential
-                response = {
-                    "type": "credential",
-                    "version": 1,
-                    "credential": base64.urlsafe_b64encode(
-                        cbor2.dumps({
-                            "role": credential.role,
-                            "uid": credential.uid,
-                            "pid": credential.pid,
-                            "session_id": credential.session_id,
-                            "nonce": credential.nonce.hex(),
-                            "issued_at": credential.issued_at,
-                            "expires_at": credential.expires_at,
-                            "key_id": credential.key_id,
-                            "signature": credential.signature.hex(),
-                        })
-                    ).decode(),
-                    "key_id": KEY_ID_PREFIX + self._get_key_fingerprint(),
-                }
-
-                self._send_message(conn, response)
-
-            elif request.get("type") == "activate":
-                # Activate session by consuming nonce
-                session_id = request.get("session_id")
-                nonce_hex = request.get("nonce")
-                if not session_id or not nonce_hex:
-                    self._send_error(conn, "INVALID_REQUEST", "Missing session_id or nonce")
-                    return
                 try:
-                    nonce = bytes.fromhex(nonce_hex)
-                except ValueError:
-                    self._send_error(conn, "INVALID_REQUEST", "Invalid nonce format")
-                    return
+                    request = cbor2.loads(request_data)
+                except Exception as e:
+                    logger.error(f"Failed to parse CBOR request: {e}")
+                    self._send_error(conn, "INVALID_REQUEST", "Invalid CBOR")
+                    break
 
-                success, error_msg = self.session_registry.activate_session(
-                    session_id=session_id,
-                    presented_nonce=bytes.fromhex(nonce_hex),
-                    presented_uid=uid,
-                    presented_pid=pid,
-                )
-                if success:
-                    response = {"type": "activated", "version": 1}
-                else:
-                    response = {"type": "error", "version": 1, "code": "ACTIVATION_FAILED", "message": error_msg}
-                self._send_message(conn, response)
-
-            else:
-                self._send_error(conn, "INVALID_REQUEST", "Unknown request type")
-                return
-
+                if not self._handle_request(conn, request, uid, pid, role):
+                    break
         except Exception as e:
             logger.error(f"Error handling connection: {e}")
             try:
@@ -261,6 +182,107 @@ class TrustedLauncher:
                 pass
         finally:
             conn.close()
+
+    def _handle_request(
+        self,
+        conn: socket.socket,
+        request: Dict[str, Any],
+        uid: int,
+        pid: int,
+        role: str,
+    ) -> bool:
+        """Handle one request. Returns False when the connection should close."""
+
+        if request.get("type") == "issue_credential":
+            # Generate credential
+            session_id = str(uuid.uuid4())
+            nonce = secrets.token_bytes(32)
+            now = int(time.time())
+            expires_at = now + self.default_ttl
+
+            # Create credential
+            credential = AgentCredential(
+                role=role,
+                uid=uid,
+                pid=pid,
+                session_id=session_id,
+                nonce=nonce,
+                issued_at=now,
+                expires_at=expires_at,
+                key_id=self.credential_manager.key_id,
+                signature=b"",
+            )
+
+            # Sign credential
+            signature = self.credential_manager.sign_credential(credential)
+            credential.signature = signature
+
+            # Store session (using the same session_id as the credential)
+            self.session_registry.create_session(
+                session_id=session_id,
+                nonce=nonce,
+                uid=uid,
+                pid=pid,
+                role=role,
+                key_id=self.credential_manager.key_id,
+            )
+
+            # Send response with credential
+            response = {
+                "type": "credential",
+                "version": 1,
+                "credential": base64.urlsafe_b64encode(
+                    cbor2.dumps({
+                        "role": credential.role,
+                        "uid": credential.uid,
+                        "pid": credential.pid,
+                        "session_id": credential.session_id,
+                        "nonce": credential.nonce.hex(),
+                        "issued_at": credential.issued_at,
+                        "expires_at": credential.expires_at,
+                        "key_id": credential.key_id,
+                        "signature": credential.signature.hex(),
+                    })
+                ).decode(),
+                "key_id": KEY_ID_PREFIX + self._get_key_fingerprint(),
+            }
+
+            self._send_message(conn, response)
+            return True
+
+        if request.get("type") == "activate":
+            # Activate session by consuming nonce
+            session_id = request.get("session_id")
+            nonce_hex = request.get("nonce")
+            if not session_id or not nonce_hex:
+                self._send_error(conn, "INVALID_REQUEST", "Missing session_id or nonce")
+                return False
+            try:
+                nonce = bytes.fromhex(nonce_hex)
+            except ValueError:
+                self._send_error(conn, "INVALID_REQUEST", "Invalid nonce format")
+                return False
+
+            success, error_msg = self.session_registry.activate_session(
+                session_id=session_id,
+                presented_nonce=nonce,
+                presented_uid=uid,
+                presented_pid=pid,
+            )
+            if success:
+                response = {"type": "activated", "version": 1}
+            else:
+                response = {
+                    "type": "error",
+                    "version": 1,
+                    "code": "ACTIVATION_FAILED",
+                    "message": error_msg,
+                }
+            self._send_message(conn, response)
+            return True
+
+        self._send_error(conn, "INVALID_REQUEST", "Unknown request type")
+        return False
 
     def _get_key_fingerprint(self) -> str:
         """Get SHA-256 fingerprint of public key."""

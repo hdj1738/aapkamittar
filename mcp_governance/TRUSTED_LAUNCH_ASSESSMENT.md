@@ -1,5 +1,19 @@
 # Trusted Launch Architecture Assessment
 
+> **⚠️ Point-in-time assessment.**
+> This document evaluates the trusted-launch security **as it stood when the
+> proxy still read identity exclusively from `MCP_AGENT_ROLE`**. That weakness
+> has since been addressed: the trusted launcher now exists
+> (`launcher/{daemon,session,credential,keygen}.py`, ~1,500 lines) and the
+> proxy authenticates against it through the session/nonce handshake described
+> in [`TRUSTED_IDENTITY_DESIGN.md`](TRUSTED_IDENTITY_DESIGN.md).
+> **The residual risk is unchanged and is still the limiting factor:** the
+> launcher requires 8 macOS service users, the `mcp_agents` group and
+> `/var/run/mcp_governance` for full process isolation. Until those are
+> provisioned, the runtime uses trusted orchestration metadata and the system
+> remains *deployment blocked* rather than production-ready.
+> **Current state:** `logbook.md` §B and §D, [`SECURITY.md`](SECURITY.md).
+
 ## 1. Executive Summary
 
 This assessment evaluates the trusted launch security of the MCP governance proxy implemented in F-02 Phase D.2.

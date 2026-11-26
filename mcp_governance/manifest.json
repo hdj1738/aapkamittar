@@ -102,10 +102,20 @@
       "allowed": {
         "file": {
           "read": null,
-          "create": null
+          "create": [
+            "${WORKSPACE_ROOT}/docs/**",
+            "${WORKSPACE_ROOT}/.agent_tasks/**"
+          ],
+          "write": [
+            "${WORKSPACE_ROOT}/docs/**",
+            "${WORKSPACE_ROOT}/.agent_tasks/**"
+          ]
         },
         "directory": {
-          "access": null
+          "access": [
+            "${WORKSPACE_ROOT}/docs/**",
+            "${WORKSPACE_ROOT}/.agent_tasks/**"
+          ]
         },
         "shell": {},
         "git": {},
@@ -123,7 +133,7 @@
       },
       "requires_approval": {
         "file": {
-          "create": null
+          "delete": null
         }
       }
     },
@@ -132,7 +142,12 @@
       "allowed": {
         "file": {
           "read": null,
-          "create": null
+          "create": [
+            "${WORKSPACE_ROOT}/src/types/**"
+          ],
+          "write": [
+            "${WORKSPACE_ROOT}/src/types/**"
+          ]
         },
         "directory": {
           "access": [
@@ -155,7 +170,7 @@
       },
       "requires_approval": {
         "file": {
-          "create": null
+          "delete": null
         }
       }
     },
@@ -164,7 +179,12 @@
       "allowed": {
         "file": {
           "read": null,
-          "create": null
+          "create": [
+            "${WORKSPACE_ROOT}/.agent_tasks/**"
+          ],
+          "write": [
+            "${WORKSPACE_ROOT}/.agent_tasks/**"
+          ]
         },
         "directory": {
           "access": [
@@ -188,7 +208,7 @@
       },
       "requires_approval": {
         "file": {
-          "create": null
+          "delete": null
         }
       }
     },
@@ -198,18 +218,15 @@
         "file": {
           "read": null,
           "create": [
-            "${WORKSPACE_ROOT}/src/components/**",
-            "${WORKSPACE_ROOT}/src/types/**"
+            "${WORKSPACE_ROOT}/src/components/**"
           ],
           "write": [
-            "${WORKSPACE_ROOT}/src/components/**",
-            "${WORKSPACE_ROOT}/src/types/**"
+            "${WORKSPACE_ROOT}/src/components/**"
           ]
         },
         "directory": {
           "access": [
-            "${WORKSPACE_ROOT}/src/components/**",
-            "${WORKSPACE_ROOT}/src/types/**"
+            "${WORKSPACE_ROOT}/src/components/**"
           ]
         },
         "shell": {
@@ -245,15 +262,15 @@
         "file": {
           "read": null,
           "create": [
-            "${WORKSPACE_ROOT}/src/types/**"
+            "${WORKSPACE_ROOT}/src/api/**"
           ],
           "write": [
-            "${WORKSPACE_ROOT}/src/types/**"
+            "${WORKSPACE_ROOT}/src/api/**"
           ]
         },
         "directory": {
           "access": [
-            "${WORKSPACE_ROOT}/src/types/**"
+            "${WORKSPACE_ROOT}/src/api/**"
           ]
         },
         "shell": {
@@ -288,11 +305,17 @@
       "allowed": {
         "file": {
           "read": null,
-          "create": null,
-          "modify": null
+          "create": [
+            "${WORKSPACE_ROOT}/tests/**"
+          ],
+          "modify": [
+            "${WORKSPACE_ROOT}/tests/**"
+          ]
         },
         "directory": {
-          "access": null
+          "access": [
+            "${WORKSPACE_ROOT}/tests/**"
+          ]
         },
         "shell": {
           "execute": null

@@ -27,53 +27,92 @@ from interceptor import _intercept, _load_manifest  # noqa: E402
 from proxy.auth import authenticate_proxy  # noqa: E402
 
 
-def _read_framed_message() -> Optional[bytes]:
-    """Read one Content-Length-framed message from stdin, returning the complete framed message (header + body)."""
-    length = None
-    header_lines = []
+#: MCP stdio transport framing.
+#:
+#: The MCP specification frames stdio messages as newline-delimited JSON. Some
+#: older clients and tooling use the LSP-style ``Content-Length`` header
+#: framing instead. The proxy accepts both and always replies using the same
+#: framing the client used, so either client style interoperates.
+FRAMING_LINE = "line"
+FRAMING_HEADER = "header"
+
+
+def _read_message(stream: Any) -> Optional[Tuple[bytes, str]]:
+    """Read one MCP message from a binary stream.
+
+    Returns ``(body, framing)`` or ``None`` at end of stream. ``framing`` is
+    :data:`FRAMING_LINE` for newline-delimited JSON and :data:`FRAMING_HEADER`
+    for ``Content-Length`` framing.
+    """
+
     while True:
-        line = sys.stdin.buffer.readline()
+        line = stream.readline()
         if not line:
             return None
-        header_lines.append(line)
-        line_stripped = line.strip()
-        if not line_stripped:
-            break
-        if line_stripped.lower().startswith(b"content-length:"):
-            try:
-                length = int(line_stripped.split(b":", 1)[1].strip())
-            except (ValueError, IndexError):
-                continue
-    if length is None or length <= 0:
-        return None
-    body = sys.stdin.buffer.read(length)
-    if len(body) < length:
-        return None
-    # Reconstruct full framed message: header + body
-    header = b"".join(header_lines)
-    return header + body
+        if not line.strip():
+            # Blank separator line - ignore and keep reading.
+            continue
+        if not line.lower().startswith(b"content-length:"):
+            # Newline-delimited JSON (the MCP stdio standard).
+            return line.rstrip(b"\r\n"), FRAMING_LINE
+
+        # Content-Length framing: collect headers, then read exactly N bytes.
+        length = int(line.split(b":", 1)[1].strip())
+        while True:
+            header = stream.readline()
+            if not header or not header.strip():
+                break
+            if header.lower().startswith(b"content-length:"):
+                length = int(header.split(b":", 1)[1].strip())
+        body = stream.read(length)
+        if len(body) != length:
+            return None
+        return body, FRAMING_HEADER
+
+
+def _encode_message(body: bytes, framing: str) -> bytes:
+    """Encode a message body using the requested framing."""
+
+    if framing == FRAMING_HEADER:
+        return (
+            b"Content-Length: "
+            + str(len(body)).encode("ascii")
+            + b"\r\n\r\n"
+            + body
+        )
+    return body + b"\n"
+
+
+def _write_message(stream: Any, body: bytes, framing: str) -> None:
+    """Write one encoded message to a binary stream and flush."""
+
+    stream.write(_encode_message(body, framing))
+    stream.flush()
+
+
+def _write_message_obj(stream: Any, message: Dict[str, Any], framing: str) -> None:
+    body = json.dumps(message, separators=(",", ":")).encode("utf-8")
+    _write_message(stream, body, framing)
+
+
+def _read_framed_message() -> Optional[bytes]:
+    """Backwards-compatible helper: read one message body from stdin."""
+
+    message = _read_message(sys.stdin.buffer)
+    return message[0] if message is not None else None
 
 
 def _read_content_length_message() -> Optional[bytes]:
-    """Read one Content-Length-framed message from stdin, returning only the body (for backward compatibility)."""
-    framed = _read_framed_message()
-    if framed is None:
-        return None
-    # Find the end of headers (double CRLF)
-    header_end = framed.find(b"\r\n\r\n")
-    if header_end == -1:
-        header_end = framed.find(b"\n\n")
-    if header_end == -1:
-        return None
-    return framed[header_end + 4:]  # Skip header + \r\n\r\n
+    """Backwards-compatible helper: read one message body from stdin."""
+
+    return _read_framed_message()
 
 
 def _write_content_length_message(message: Dict[str, Any]) -> None:
-    """Write one Content-Length-framed JSON-RPC message to stdout."""
-    payload = json.dumps(message, separators=(",", ":")).encode("utf-8")
-    header = f"Content-Length: {len(payload)}\r\n\r\n".encode("utf-8")
-    sys.stdout.buffer.write(header + payload)
-    sys.stdout.buffer.flush()
+    """Backwards-compatible helper: write a Content-Length framed message."""
+
+    body = json.dumps(message, separators=(",", ":")).encode("utf-8")
+    _write_message(sys.stdout.buffer, body, FRAMING_HEADER)
 
 
 def _log(message: str) -> None:
@@ -174,51 +213,51 @@ class ServerProcess:
             stderr=sys.stderr,
         )
 
-    def send(self, message_bytes: bytes) -> None:
-        """Send a framed message to the underlying server's stdin."""
+    def send(self, body: bytes, framing: str = FRAMING_HEADER) -> None:
+        """Send a message to the underlying server's stdin."""
         if self.proc is None or self.proc.stdin is None:
             return
         try:
-            self.proc.stdin.write(message_bytes)
+            self.proc.stdin.write(_encode_message(body, framing))
             self.proc.stdin.flush()
         except (BrokenPipeError, OSError):
             pass
 
-    def read_response(self, timeout: float = 10.0) -> Optional[bytes]:
+    def read_response(self, timeout: float = 10.0) -> Optional[Tuple[bytes, str]]:
         """Read one framed response from the underlying server's stdout."""
         if self.proc is None or self.proc.stdout is None:
             return None
         import threading
         import queue
 
-        result_queue: queue.Queue[Optional[bytes]] = queue.Queue()
+        result_queue: "queue.Queue[Optional[Tuple[bytes, str]]]" = queue.Queue()
 
         def reader() -> None:
             try:
-                # Read headers
-                length = None
                 while True:
                     line = self.proc.stdout.readline()
                     if not line:
                         result_queue.put(None)
                         return
-                    line_stripped = line.strip()
-                    if not line_stripped:
-                        break
-                    if line_stripped.lower().startswith(b"content-length:"):
-                        try:
-                            length = int(line_stripped.split(b":", 1)[1].strip())
-                        except (ValueError, IndexError):
-                            continue
-                if length is None or length <= 0:
-                    result_queue.put(None)
+                    stripped = line.strip()
+                    if not stripped:
+                        continue
+                    if stripped.lower().startswith(b"content-length:"):
+                        length = int(stripped.split(b":", 1)[1].strip())
+                        while True:
+                            header = self.proc.stdout.readline()
+                            if not header or not header.strip():
+                                break
+                            if header.lower().startswith(b"content-length:"):
+                                length = int(header.split(b":", 1)[1].strip())
+                        body = self.proc.stdout.read(length)
+                        if len(body) != length:
+                            result_queue.put(None)
+                            return
+                        result_queue.put((body, FRAMING_HEADER))
+                        return
+                    result_queue.put((stripped, FRAMING_LINE))
                     return
-                # Read body
-                body = self.proc.stdout.read(length)
-                if len(body) < length:
-                    result_queue.put(None)
-                    return
-                result_queue.put(body)
             except Exception:
                 result_queue.put(None)
 
@@ -257,29 +296,39 @@ def _build_server_command(manifest: Dict[str, Any]) -> list[str]:
 _ECHO_SERVER_CODE = '''
 import json, sys, os
 
+FRAMING_LINE = "line"
+FRAMING_HEADER = "header"
+
 def read_msg():
-    length = None
+    """Read one MCP message. Accepts newline-delimited JSON and Content-Length framing."""
     while True:
         line = sys.stdin.buffer.readline()
         if not line:
             return None
-        line = line.strip()
-        if not line:
-            break
-        if line.lower().startswith(b"content-length:"):
-            try:
-                length = int(line.split(b":", 1)[1].strip())
-            except (ValueError, IndexError):
-                continue
-    if length is None or length <= 0:
-        return None
-    body = sys.stdin.buffer.read(length)
-    return body if len(body) == length else None
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if not stripped.lower().startswith(b"content-length:"):
+            return stripped, FRAMING_LINE
+        length = int(stripped.split(b":", 1)[1].strip())
+        while True:
+            header = sys.stdin.buffer.readline()
+            if not header or not header.strip():
+                break
+            if header.lower().startswith(b"content-length:"):
+                length = int(header.split(b":", 1)[1].strip())
+        body = sys.stdin.buffer.read(length)
+        if len(body) != length:
+            return None
+        return body, FRAMING_HEADER
 
-def write_msg(msg):
-    payload = json.dumps(msg).encode("utf-8")
-    header = "Content-Length: {}\\r\\n\\r\\n".format(len(payload)).encode("utf-8")
-    sys.stdout.buffer.write(header + payload)
+def write_msg(msg, framing):
+    payload = json.dumps(msg, separators=(",", ":")).encode("utf-8")
+    if framing == FRAMING_HEADER:
+        out = b"Content-Length: " + str(len(payload)).encode("ascii") + b"\\r\\n\\r\\n" + payload
+    else:
+        out = payload + b"\\n"
+    sys.stdout.buffer.write(out)
     sys.stdout.buffer.flush()
 
 tools = [
@@ -292,9 +341,10 @@ tools = [
 ]
 
 while True:
-    raw = read_msg()
-    if raw is None:
+    message = read_msg()
+    if message is None:
         break
+    raw, framing = message
     try:
         req = json.loads(raw.decode("utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError):
@@ -303,15 +353,19 @@ while True:
     req_id = req.get("id")
 
     if method == "initialize":
+        params = req.get("params") or {}
+        requested = params.get("protocolVersion") or "2024-11-05"
+        supported = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+        negotiated = requested if requested in supported else "2024-11-05"
         write_msg({
             "jsonrpc": "2.0",
             "id": req_id,
             "result": {
-                "protocolVersion": "2024-11-05",
+                "protocolVersion": negotiated,
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "echo-server", "version": "1.0.0"},
             },
-        })
+        }, framing)
     elif method == "notifications/initialized":
         pass
     elif method == "tools/list":
@@ -319,7 +373,7 @@ while True:
             "jsonrpc": "2.0",
             "id": req_id,
             "result": {"tools": tools},
-        })
+        }, framing)
     elif method == "tools/call":
         params = req.get("params", {}) or {}
         tool_name = params.get("name", "unknown")
@@ -331,13 +385,13 @@ while True:
                     {"type": "text", "text": "echo: {} executed".format(tool_name)}
                 ]
             },
-        })
+        }, framing)
     else:
         write_msg({
             "jsonrpc": "2.0",
             "id": req_id,
             "error": {"code": -32601, "message": "Method not found: {}".format(method)},
-        })
+        }, framing)
 '''
 
 
@@ -416,88 +470,76 @@ def _run_proxy() -> int:
     _log("Proxy ready — reading MCP messages from stdin")
 
     while True:
-        framed = _read_framed_message()
-        if framed is None:
+        message = _read_message(sys.stdin.buffer)
+        if message is None:
             _log("Client stdin EOF — shutting down")
             break
-
-        # Extract body for parsing
-        header_end = framed.find(b"\r\n\r\n")
-        if header_end == -1:
-            header_end = framed.find(b"\n\n")
-        if header_end == -1:
-            _log("Received malformed framed message — sending error")
-            error_msg = {
-                "jsonrpc": "2.0",
-                "id": None,
-                "error": {
-                    "code": -32700,
-                    "message": "Parse error",
-                },
-            }
-            _write_content_length_message(error_msg)
-            continue
-        raw = framed[header_end + 4:]
+        raw, framing = message
 
         try:
             request = json.loads(raw.decode("utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError):
             _log("Received invalid JSON-RPC message — sending error")
-            error_msg = {
-                "jsonrpc": "2.0",
-                "id": None,
-                "error": {
-                    "code": -32700,
-                    "message": "Parse error",
+            _write_message_obj(
+                sys.stdout.buffer,
+                {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {
+                        "code": -32700,
+                        "message": "Parse error",
+                    },
                 },
-            }
-            _write_content_length_message(error_msg)
+                framing,
+            )
             continue
 
         if not isinstance(request, dict):
             _log("Received non-object JSON-RPC message — denying")
-            error_msg = {
-                "jsonrpc": "2.0",
-                "id": None,
-                "error": {
-                    "code": -32600,
-                    "message": "Invalid Request",
+            _write_message_obj(
+                sys.stdout.buffer,
+                {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {
+                        "code": -32600,
+                        "message": "Invalid Request",
+                    },
                 },
-            }
-            _write_content_length_message(error_msg)
+                framing,
+            )
             continue
 
         method = request.get("method", "")
         req_id = request.get("id")
 
+        def forward() -> None:
+            """Forward the request and relay the response using one framing."""
+            server.send(raw, framing)
+            response = server.read_response()
+            if response is None:
+                return
+            response_body, _response_framing = response
+            try:
+                payload = json.loads(response_body.decode("utf-8"))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                return
+            _write_message_obj(sys.stdout.buffer, payload, framing)
+
         # Handle MCP lifecycle messages — always forward, never block.
         if method == "initialize":
             _log("Forwarding initialize to underlying server")
-            server.send(framed)
-            response_bytes = server.read_response()
-            if response_bytes is not None:
-                try:
-                    response = json.loads(response_bytes.decode("utf-8"))
-                    _write_content_length_message(response)
-                except (json.JSONDecodeError, UnicodeDecodeError):
-                    _write_content_length_message(framed)
+            forward()
             continue
 
         if method == "notifications/initialized":
             _log("Forwarding initialized notification to underlying server")
-            server.send(framed)
+            server.send(raw, framing)
             continue
 
         if method == "tools/list":
             _log("Forwarding tools/list to underlying server")
-            server.send(framed)
-            response_bytes = server.read_response()
-            if response_bytes is not None:
-                try:
-                    response = json.loads(response_bytes.decode("utf-8"))
-                    _write_content_length_message(response)
-                except (json.JSONDecodeError, UnicodeDecodeError):
-                    _write_content_length_message(framed)
+            forward()
             continue
 
         if method == "tools/call":
@@ -514,35 +556,36 @@ def _run_proxy() -> int:
 
             if not allowed:
                 _log(f"DENIED: tools/call {tool_name} for {agent_role}")
-                _write_content_length_message(error_response or {
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "error": {"code": -32001, "message": "permission denied"},
-                })
+                _write_message_obj(
+                    sys.stdout.buffer,
+                    error_response or {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "error": {"code": -32001, "message": "permission denied"},
+                    },
+                    framing,
+                )
                 continue
 
             _log(f"ALLOWED: tools/call {tool_name} for {agent_role}")
-            server.send(framed)
-            response_bytes = server.read_response()
-            if response_bytes is not None:
-                try:
-                    response = json.loads(response_bytes.decode("utf-8"))
-                    _write_content_length_message(response)
-                except (json.JSONDecodeError, UnicodeDecodeError):
-                    _write_content_length_message(framed)
+            forward()
             continue
 
         # Unknown or unhandled methods — deny by default (fail-closed).
         _log(f"DENIED: unknown method {method} for {agent_role}")
-        _write_content_length_message({
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "error": {
-                "code": -32601,
-                "message": f"Method not found or not permitted: {method}",
-                "data": {"agent_role": agent_role, "method": method},
+        _write_message_obj(
+            sys.stdout.buffer,
+            {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {
+                    "code": -32601,
+                    "message": f"Method not found or not permitted: {method}",
+                    "data": {"agent_role": agent_role, "method": method},
+                },
             },
-        })
+            framing,
+        )
 
     server.close()
     _log("Proxy shutdown complete")

@@ -2,9 +2,13 @@
 
 ## A. Overall Status
 
-**STATUS: FUNCTIONALLY COMPLETE — DEPLOYMENT BLOCKED**
+**STATUS: FUNCTIONALLY COMPLETE — VERIFIED LIVE — DEPLOYMENT BLOCKED**
 
-The system is functionally complete with all code implemented, compiled, and tested. however, production deployment is blocked by missing OS-level prerequisites. The project demonstrates the complete architectural vision across all three pillars (governed orchestration, multi-model routing, MCP governance) but cannot be deployed as production-ready without privileged system access.
+The system is functionally complete with all code implemented, compiled, and tested, **and verified end-to-end against live models**. A live run (`TASK-20261126100256-5AD98C`) completed with verdict `verified_success`: the planner produced a one-task plan, the worker wrote three governed files, QA returned `ACCEPT` and the independent auditor returned `APPROVE`.
+
+Production deployment remains blocked by missing OS-level prerequisites. The project demonstrates the complete architectural vision across all three pillars (governed orchestration, multi-model routing, MCP governance) but cannot be deployed as production-ready without privileged system access.
+
+See [`liverun.md`](liverun.md) for the full monitored live-run report.
 
 ---
 
@@ -14,21 +18,26 @@ The system is functionally complete with all code implemented, compiled, and tes
 |-------|--------|--------------|----------------|-----------|-------------------|
 | E.2.1 — Trusted Authentication | ✅ Complete | 5 files (launcher/ + tests/) | 52 tests | 52/52 PASS | 8 macOS service users, shared group, socket dir, launchd |
 | E.3 — Process Isolation | ✅ Complete | 3 files (launcher/ + tests/) | 20+ tests | 20/20 PASS | OS service users required for full isolation |
-| L.1 — LiteLLM Gateway | ✅ Complete | 5 files (litellm/ + validate_gateway.py) | 10 validation checks | 10/10 PASS | API keys require external accounts |
-| L.2 — Connect LiteLLM to Agents | ✅ Complete | 1 file (litellm/routing.py) | Role-routing verified | 8/8 roles configured | Free-tier API key availability |
-| E.4 — OpenCode/Cline Integration | ⚠️ Partial | 2 files (proxy/auth.py, opencode.json) | OpenCode tested | 1/2 tools verified | Cline not installed in this environment |
-| F-02 E2E Verification | ✅ Complete | 2 files (test_mcp_proxy_e2e.py, mcp_proxy.py test mode) | 10 E2E tests | 10/10 PASS | Mock server + proxy test mode |
-| O.1 — Orchestration Runtime | ✅ Complete | 17 files (orchestrator/) | 130+ tests | 130/130 PASS | Gateway unavailable (no API keys) |
+| L.1 — LiteLLM Gateway | ✅ Complete **+ live** | 5 files (litellm/ + validate_gateway.py) | 10 validation checks | 10/10 PASS + live calls | None — Groq free tier + local Ollama fallback both verified |
+| L.2 — Connect LiteLLM to Agents | ✅ Complete **+ live** | 1 file (litellm/routing.py) | Role-routing verified live | 8/8 roles configured | None |
+| E.4 — OpenCode/Cline Integration | ⚠️ Partial | 2 files (proxy/auth.py, opencode.json) | OpenCode tested live | 1/2 tools verified | Cline not installed in this environment |
+| F-02 E2E Verification | ✅ Complete | 2 files (test_mcp_proxy_e2e.py, mcp_proxy.py test mode) | 15 E2E tests | 15/15 PASS | Mock server + proxy test mode |
+| O.1 — Orchestration Runtime | ✅ Complete **+ live** | 17 files (orchestrator/) | 172 tests | 172/172 PASS | None for the runtime itself |
 | O.2 — Project Onboarding | ⏳ Pending | 0 files | 0 tests | 0/0 — not started | Requires project examples |
-| S.1 — Security Review | ⏳ Pending | 0 files | 0 tests | 0/0 — not started | Pending after implementation |
-| S.2 — Reliability/Observability | ✅ Complete | Part of orchestrator/ | 130+ tests | 130/130 PASS | Gateway unavailable |
-| T.1 — End-to-End Acceptance | ✅ Complete (mock) | orchestrator/ | Mock E2E tests | PASS | Real provider not verified |
-| T.2 — Documentation | ✅ Complete | logbook.md, communication.md | 0 tests | 0/0 — updated | Matches actual implementation |
+| S.1 — Security Review | ✅ Complete | `mcp_governance/SECURITY*.md` | Audit suites | PASS | OS isolation still optional |
+| S.2 — Reliability/Observability | ✅ Complete | Part of orchestrator/ | 172 tests | 172/172 PASS | None — dashboard + audit log live |
+| T.1 — End-to-End Acceptance | ✅ Complete **(mock + live)** | orchestrator/ | Mock E2E + live run | PASS | **Real provider verified** |
+| T.2 — Documentation | ✅ Complete | logbook.md, communication.md, README.md, CHECKLIST.md, liverun.md | 0 tests | 0/0 — updated | Matches actual implementation |
 | T.3 — Repository Review | ⏳ Pending | 0 files | 0 tests | 0/0 — not started | After all other phases |
 
 ---
 
 ## Sprint 2026-11-18 — F-02 + OpenCode Integration (60-min)
+
+> **ℹ️ Historical sprint record.** Preserved as written, including the test
+> counts and the OpenCode connection state **at that time**. The
+> OpenCode connection issue it records was resolved — `opencode mcp list` now
+> reports `✓ gov-proxy connected` and a live MCP call has been verified.
 
 **Objective**: Verify current implementation, install missing deps, run regression tests, integrate OpenCode.
 
@@ -92,7 +101,7 @@ The system is functionally complete with all code implemented, compiled, and tes
    - UID-to-role mapping via kernel-verified peer credentials
    - Proxy authentication handshake (session-based, nonce-bound)
    - Interceptor default-deny permission enforcement
-   - 74 F-01 default-deny tests pass
+   - 77 F-01 default-deny tests pass
 
 **Call Flow:**
 ```
@@ -115,7 +124,7 @@ Client (OpenCode/Cline)
 - Ed25519 credential signatures bind identity to key
 - PID binding in credential verification (credential.pid != os.getpid → reject)
 - Thread-safe session registry with lock-protected operations
-- Interceptor default-deny permission enforcement (74 tests pass)
+- Interceptor default-deny permission enforcement (77 tests pass)
 - Credential expiry and revocation mechanisms
 - Kernel-verified peer UID/PID via LOCAL_PEERCRED/LOCAL_PEERPID
 
@@ -127,6 +136,8 @@ Client (OpenCode/Cline)
 - Environment variable `MCP_AGENT_ROLE` read by `_resolve_agent_identity()` for backward compatibility but NOT the authoritative security path
 - Workers sharing the same OS account can read launcher configuration
 - System must be classified as "deployment blocked" until OS privileges are provisioned
+- **The `system_architect` may write `src/types/**` under the manifest without a human gate.** Since file delivery is now manifest-derived, a request that merely mentions types can rewrite the shared contract unguarded. This is the highest-impact open gap — see [`liverun.md`](liverun.md) §8
+- **No human-escalation path in the run loop.** A product manager that legitimately needs input has no way to ask; it blocks and the pipeline stalls. The interceptor's out-of-band approval channel works, but there is no `orchestrator approve` command or dashboard button to drive it
 
 **Critical Security Finding**: The current shared-user execution model provides UID-validated authentication but not full process isolation. Security boundary relies on OS-level process isolation via separate service users, which requires privileged provisioning.
 
@@ -134,40 +145,51 @@ Client (OpenCode/Cline)
 
 ## E. Model Routing
 
-**Verified Free-Tier Configuration:**
-- All models marked `free_tier_confirmed: false`, `verification_status: pending`
+**Verified Free-Tier Configuration (live):**
 - No paid model indicators found (gpt-4, claude, text-davinci, o1-, text-embedding excluded)
-- All API keys use environment variable references (`${GOOGLE_API_KEY}`, `${GROQ_API_KEY}`, `${NVIDIA_API_KEY}`)
+- All API keys use environment variable references in the form `os.environ/NAME` — **not** `${NAME}`, which LiteLLM's YAML loader does **not** substitute
 - Budget: $0.00 across 8 budget entries
 - `allow_paid_fallback: false`, `allow_automatic_billing: false`
+- Primary tier verified live on the Groq free tier; local Ollama tier verified live as the zero-quota fallback
+- `reasoning_effort: low` on the gpt-oss models — reasoning tokens dropped from 36 to 8, so the output budget goes to the handoff payload
 
-**Role-to-Model Mapping** (all 8 roles have identical chains):
-- simple→simple-fast (provider: google_gemini, env var: GOOGLE_API_KEY)
-- moderate→moderate-standard (provider: groq, env var: GROQ_API_KEY)
-- complex→complex-reasoning (provider: google_gemini, env var: GOOGLE_API_KEY)
-- critical→critical-review (provider: google_gemini, env var: GOOGLE_API_KEY)
-- Fallback chains: 2 aliases per tier (primary + fallback)
+**Role-to-Model Mapping** (all 8 roles share the same complexity→alias chain):
+- simple → `simple-fast` (groq) → fallback `simple-fast-fallback` (ollama)
+- moderate → `moderate-standard` (groq) → fallback `moderate-standard-fallback` (ollama)
+- complex → `complex-reasoning` (groq) → fallback `complex-reasoning-fallback` (ollama)
+- critical → `critical-review` (groq) → fallback `critical-review-fallback` (ollama)
+
+Every alias falls back to the **other** provider, so the gateway still answers when one tier is unavailable or rate limited.
+
+**Provider Keys:**
+
+| Provider | Aliases | Credential | Status |
+|---|---|---|---|
+| Groq (free tier) | primary | `GROQ_API_KEY` | Verified live |
+| Ollama (local) | fallback | none | Verified live |
+| NVIDIA | — | — | Tested and **does not authenticate** — returns a response byte-identical to a bogus key. Not used, not stored |
 
 **Routing Layer** (`litellm/routing.py`):
 - `route_model(role, complexity)` — returns primary alias + provider + env var + fallbacks
 - `route_for_task(agent_role, task_description)` — infers complexity from keywords
 - `resolve_model_with_fallback()` — tries each alias, fails safely when exhausted
 - Never routes to paid model — fails safely instead
+- `ENV_VAR_MAP` maps the local `ollama` provider to `None` — it needs no credential
 
-**Environmental Note**: No API keys configured in repository. Routing module correctly fails safe without paid fallback when $0 budget and no env vars set.
+**Environmental Note**: `GROQ_API_KEY` lives only in `.env` (mode `0600`, gitignored). `.env.example` is placeholder-only. The gateway still boots and serves the local tier with no hosted key at all.
 
 ---
 
 ## F. Integrations
 
-**OpenCode Integration**: ✅ PARTIAL
+**OpenCode Integration**: ✅ CONNECTED — verified live
 - OpenCode v2.3.0 inspected and MCP configuration format identified
-- `opencode mcp add gov-proxy -- /Users/jadiya/Downloads/cat/mcp_governance/proxy/auth.py` created `opencode.json`
 - MCP server config stored in project-local `opencode.json` (not global)
-- Modified `mcp_governance/proxy/auth.py` to support `MCP_LAUNCHER_SOCKET` environment variable
-- Core authentication path verified: OpenCode → MCP config → Proxy → Launcher → UID validation
-- OpenCode can discover and list MCP server configuration
-- Limitation: Full end-to-end path not tested due to launcher socket access restrictions (cannot write to /var/run/)
+- `opencode mcp list` → **✓ `gov-proxy connected`** (6 governed tools)
+- The proxy speaks the MCP stdio transport correctly: it accepts **newline-delimited JSON** (what OpenCode sends) and legacy `Content-Length` framing, and always replies in the framing the client used
+- `launch_proxy_test.sh` runs the proxy in test mode, where the agent role comes from `MCP_AGENT_ROLE`; the production path authenticates against the trusted launcher and ignores that variable
+- **Live verified**: a real MCP call from OpenCode forwarded `files.read` and **denied** `files.delete` at the interceptor
+- Limitation: the kernel-verified launcher path still needs OS provisioning for full process isolation, so the runtime falls back to trusted orchestration metadata
 
 **Cline Integration**: ❌ BLOCKED
 - Cline not installed in this execution environment
@@ -176,13 +198,13 @@ Client (OpenCode/Cline)
 - Documentation will be prepared once Cline is available for inspection
 
 **What Works**:
-- OpenCode MCP server configuration via `opencode mcp add` command
-- Project-local `opencode.json` with `{"mcp": {"servers": {"gov-proxy": {"type": "local", "command": ["/path/to/proxy/auth.py"]}}}}`
+- OpenCode MCP server configuration via project-local `opencode.json`
 - Proxy reads `MCP_LAUNCHER_SOCKET` env var to connect to trusted launcher
 - Launcher validates peer UID/PID via kernel credentials (authoritative path)
+- Both MCP framings handled; live forwarding and live denial both confirmed
 
 **What Doesn't Work Yet**:
-- Full end-to-end: OpenCode → Proxy → Launcher (socket path access restriction)
+- Full process isolation: OpenCode → Proxy → Launcher on the production socket path (needs OS service users)
 - Cline integration (tool not installed)
 
 ---
@@ -248,7 +270,7 @@ python3 -m unittest tests.test_mcp_proxy_e2e -v
 3. **Create socket directory**: `/var/run/mcp_governance` (mode 0750, ownership `mcp_orchestrator:mcp_agents`)
 4. **Deploy launchd service definitions** for each agent role
 5. **Distribute Ed25519 public keys** to each agent user's `~/.mcp_governance/launcher.pub`
-6. **Confirm free-tier API key availability** for LiteLLM models (GOOGLE_API_KEY, GROQ_API_KEY, NVIDIA_API_KEY)
+6. **Decide the human-approval UX** — an `orchestrator approve` command, a dashboard button, or both. This is what will gate writes to `src/types/**` and let a blocked agent escalate instead of stalling.
 
 **Do NOT perform without approval**:
 - Creating OS users or groups
@@ -265,30 +287,90 @@ python3 -m unittest tests.test_mcp_proxy_e2e -v
 
 **Submit a request for privileged system administration approval** to provision the 8 macOS service users, shared group, and socket directory required for E.2.1 full deployment and E.3 process isolation. Without these prerequisites, the system remains functionally complete but deployment-blocked.
 
-**Alternative immediate action** (no approval required): 
-Review and validate the documentation in `logbook.md`, run the test suite `python3 -m unittest tests.test_launcher_credential tests.test_launcher_session tests.test_proxy_auth tests.test_agent_identity -v` to confirm all 56 tests pass, and evaluate the LiteLLM routing configuration in `litellm/routing.py` and `litellm/routing_policy.yaml`.
+**Alternative immediate action** (no approval required):
+Run the test suite `python3 -m unittest discover -s tests -v` to confirm all 172 tests pass, then review the four-part commit split proposed in [`liverun.md`](liverun.md) §10.2.
+
+**Higher-priority action** (no approval required, closes the top open gap):
+**Add the human-approval channel** — an `orchestrator approve` command plus a dashboard button, and require human approval before any write to `src/types/**`. `AGENTS.md` requires human approval for contract changes, but the `system_architect` can currently rewrite the shared contract unguarded, and a product manager that legitimately needs input has no way to ask.
 
 ---
 
 ## J. Git Status
 
-**Git Status**: Not a git repository (directory at `/Users/jadiya/Downloads/cat` has no `.git` folder)
+**Git Status**: This **is** a git repository. Branch `main`, `ahead 1` of `origin/main` — that single commit (`4bce5c0 "first framework"`) is pre-existing and unrelated to this work; it has not been pushed.
 
 **Uncommitted Work Preserved**:
-- All newly created/modified files remain in working directory
+- All work described in this report remains **uncommitted and unstaged** in the working tree, awaiting review
 - `logbook.md` tracks all changes made during this development cycle
-- `mcp_audit.log` contains F-01 default-deny audit events
-- No changes have been committed, pushed, or discarded
+- `liverun.md` is the detailed monitored live-run report
+- `mcp_audit.log` contains F-01 default-deny audit events, including the live run's file writes
+- No changes have been committed, pushed, merged or discarded
 - All user data and original repository structure preserved
 
-**File Changes Summary** (relative to original repository state):
-- Created: `logbook.md`, `litellm/routing.py`, `opencode.json` (via opencode command)
-- Modified: `mcp_governance/launcher/daemon.py` (fixed duplicate credential), `mcp_governance/proxy/auth.py` (added MCP_LAUNCHER_SOCKET env var support)
-- Created: `tests/test_launcher_credential.py`, `tests/test_launcher_session.py` (updated), `tests/test_launcher_daemon.py` (fixed), `tests/test_proxy_auth.py`, `tests/test_agent_identity.py`
-- Modified: `litellm/config.yaml`, `litellm/model_registry.yaml`, `litellm/routing_policy.yaml` (pre-existing, verified)
-- Created: `litellm/routing.py` (model routing layer)
+**File Changes Summary** (2026-11-26 live-run cycle, relative to the repository state at its start):
+
+*Modified (25 source):* `CHECKLIST.md`, `launch_proxy_test.sh`, `validate_manifest.py`, `opencode.json`; `orchestrator/agents.py`, `cli.py`, `config.py`, `contracts.py`, `planner.py`, `supervisor.py`; `mcp_governance/interceptor.py`, `launcher/daemon.py`, `manifest.json`, `mcp_proxy.py`, `proxy/auth.py`; `litellm/config.yaml`, `model_registry.yaml`, `provider_capabilities.yaml`, `routing.py`, `validate_gateway.py`, `.env.example`; `tests/test_interceptor.py`, `test_launcher_daemon.py`, `test_mcp_proxy_e2e.py`, `test_mcp_proxy_smoke.py`
+
+*Created (13):* `orchestrator/dashboard.py`, `orchestrator/env.py`, `tests/test_dashboard.py`, `tests/test_manifest_security.py`, `tests/test_orchestrator_e2e.py`, `tools/gateway.sh`, `tools/mock_run.py`, `README.md`, `requirements.txt`, `.env.example`, `.gitignore`, `liverun.md`, and `src/components/site/{index.html,styles.css,app.js}`
+
+*Staged (33):* `__pycache__/*.pyc` **deletions only** — files kept on disk; housekeeping, not source
+
+*Runtime artefacts (not source):* `.orchestrator/state.db`, `communication.md`, `mcp_audit.log`, 11 generated reports in `.orchestrator/reports/`
+
+*Secrets:* `.env` (mode `0600`, gitignored) holds the real `GROQ_API_KEY`; `.env.example` is placeholder-only. Repo-wide scan confirms no `gsk_`/`sk-` credential in any file.
 
 ---
-**Report Generated**: 2026-11-18
-**System Status**: FUNCTIONALLY COMPLETE — DEPLOYMENT BLOCKED
-**Overall Verdict**: Implementation complete, deployment blocked by OS-level prerequisites
+
+## Sprint 2026-11-26 — Live Run, Runtime Hardening and Dashboard (full day)
+
+**Objective**: Exercise the orchestrator end-to-end against live models, fix every defect the exercise exposed, and build an informative read-only dashboard.
+
+### Outcome
+
+**Live run `TASK-20261126100256-5AD98C` → `COMPLETED` / `verified_success`.** 4 model calls, 18,794 tokens, 0 rework, QA `ACCEPT`, auditor `APPROVE`, 3 files written and audit-logged `ALLOW`.
+
+### Changes Made
+
+| Area | Change |
+|---|---|
+| `orchestrator/agents.py` | Role-aware worker prompt; `<original_request>` block; `completion_status` wording; `AgentRegistry.may_deliver_files()`; planning rules (no planner task, no needless contract task, checkable criteria) |
+| `orchestrator/supervisor.py` | File changes applied per **manifest**, not hard-coded role list; stray `file_changes` discarded instead of fatal; QA prompt scoped to the task's criteria |
+| `orchestrator/planner.py` | Scope and `may_create` validation extended to every file-capable role |
+| `orchestrator/contracts.py` | `TASK_PLANNER` removed from `PLAN_ROLES` |
+| `orchestrator/config.py` | `context_char_limit` 24,000 → 12,000 to fit Groq's 8,000 TPM cap |
+| `orchestrator/dashboard.py` | **New.** Live message feed, per-agent "Doing now" column, per-agent token counts, event age, elapsed run time |
+| `orchestrator/env.py` | **New.** `.env` auto-loading that never overrides already-exported variables |
+| `litellm/config.yaml` | `api_key: os.environ/...` (was `${...}`, which LiteLLM does **not** substitute); removed the `environment_variables:` null block that blanked the key; `reasoning_effort: low`; Ollama fallback tier |
+| `litellm/model_registry.yaml`, `provider_capabilities.yaml`, `routing.py` | Provider mapping updated to match the config; `ollama` provider added with no credential |
+| `litellm/validate_gateway.py` | Enforces `os.environ/NAME`; fails if an `environment_variables:` override block is present; checks env vars are documented |
+| `tools/gateway.sh` | **New.** Supervised launcher (`start`/`stop`/`status`/`run`) that restarts LiteLLM and waits for health |
+| `tools/mock_run.py` | Offline 2/3-worker harness |
+| `tests/` | `test_dashboard.py`, `test_manifest_security.py`, `test_orchestrator_e2e.py` added; existing suites extended |
+
+### Test Results
+
+| Suite | Tests | Result |
+|---|---|---|
+| Full suite (`unittest discover -s tests`) | 172 | **172/172 PASS** (~6.0 s) |
+| `validate_manifest.py` | — | ALL ACCEPTANCE CRITERIA PASSED |
+| `litellm/validate_gateway.py` | — | ALL VALIDATION CHECKS PASSED |
+| `compileall` | — | COMPILE OK |
+| `opencode mcp list` | — | ✓ `gov-proxy connected` (6 tools) |
+
+### Key Findings
+
+- **The LiteLLM API-key syntax bug broke every live run.** `${GROQ_API_KEY}` is not substituted by LiteLLM's YAML loader, and a null `environment_variables:` entry blanked the real key. Both fixed; `validate_gateway.py` now fails the build on either regression.
+- **File delivery was gated on a hard-coded role list**, not the manifest, so the product manager's PRD and the architect's contract were silently dropped. Now manifest-derived.
+- **The NVIDIA API key does not authenticate** — it returns a response byte-identical to a fabricated key. It was not used and not stored anywhere.
+- **The local Ollama tier removes the quota ceiling entirely** and is now the fallback for every alias.
+- The run process died when the parent shell exited; `orchestrator resume` recovered it without redoing completed stages — genuine evidence the resumability path works.
+
+### Detailed Report
+
+See [`liverun.md`](liverun.md) — the full diagnostic ladder for the ten failed runs, the provider and infrastructure findings, the dashboard changes, and the remaining issues.
+
+---
+
+**Report Generated**: 2026-11-18 · **Updated**: 2026-11-26
+**System Status**: FUNCTIONALLY COMPLETE — VERIFIED LIVE — DEPLOYMENT BLOCKED
+**Overall Verdict**: Implementation complete and verified against live models; deployment blocked by OS-level prerequisites

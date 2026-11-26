@@ -1,36 +1,31 @@
 #!/usr/bin/env python3
 """Tests for the MCP governance proxy launcher daemon.
 
-Tests the launcher's ability to:
-- Accept connections over Unix domain socket
-- Read peer credentials via LOCAL_PEERCRED/LOCAL_PEERPID
-- Issue signed credentials to authenticated agents
-- Validate caller identity via UID allowlist
-- Handle spoofing attempts gracefully
-
-Tests use temporary Unix sockets and temporary key material.
-No system-level privileges or OS user configuration required.
+The launcher uses macOS peer credentials (LOCAL_PEERCRED/LOCAL_PEERPID) and
+temporary key material. These tests need no system service users.
 """
 
 import base64
-import cbor2
-import json
 import os
-import secrets
 import socket
 import struct
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "mcp_governance", "launcher"))
-from daemon import TrustedLauncher
-from credential import generate_keypair, write_keys
+import cbor2
+
+sys.path.insert(
+    0, os.path.join(os.path.dirname(__file__), "..", "mcp_governance", "launcher")
+)
+from daemon import TrustedLauncher  # noqa: E402
+from credential import generate_keypair, write_keys  # noqa: E402
 
 
 class TestLauncherDaemon(unittest.TestCase):
-    """Test the trusted launch daemon."""
+    """Exercise the trusted launcher over a temporary Unix socket."""
 
     def setUp(self):
         self.tmpdir = tempfile.TemporaryDirectory()
@@ -38,267 +33,137 @@ class TestLauncherDaemon(unittest.TestCase):
         self.key_dir = os.path.join(self.tmpdir.name, "mcp_governance")
         os.makedirs(self.key_dir, exist_ok=True)
 
-        # Generate test keypair
         private_bytes, public_bytes = generate_keypair()
         write_keys(self.key_dir, private_bytes, public_bytes)
-
-        # UID->role mapping for test workers
-        self.uid_role_map = {
-            501: "orchestrator",
-            502: "frontend_engineer",
-            503: "qa_engineer",
-        }
 
         self.launcher = TrustedLauncher(
             socket_path=self.socket_path,
             key_dir=self.key_dir,
-            uid_role_map=self.uid_role_map,
+            uid_role_map={os.getuid(): "orchestrator"},
             default_ttl=900,
         )
-        # Start launcher in a daemon thread (run() calls setup_socket internally)
-        self.launcher_thread = threading.Thread(target=self.launcher.run, daemon=True)
+        self.launcher_thread = threading.Thread(
+            target=self.launcher.run, daemon=True
+        )
         self.launcher_thread.start()
-        import time
-        time.sleep(0.2)  # Give the launcher thread time to start accepting
+
+        deadline = time.time() + 3
+        while not os.path.exists(self.socket_path) and time.time() < deadline:
+            time.sleep(0.02)
+        if not os.path.exists(self.socket_path):
+            self.fail("launcher socket did not appear")
 
     def tearDown(self):
         self.launcher.stop()
+        self.launcher_thread.join(timeout=2)
         self.tmpdir.cleanup()
 
+    def _connect(self):
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        client.settimeout(3)
+        client.connect(self.socket_path)
+        return client
+
+    def _send(self, client, message):
+        payload = cbor2.dumps(message)
+        client.sendall(struct.pack(">H", len(payload)) + payload)
+
+    def _recv(self, client):
+        length_bytes = client.recv(2)
+        self.assertEqual(len(length_bytes), 2)
+        length = struct.unpack(">H", length_bytes)[0]
+        body = b""
+        while len(body) < length:
+            chunk = client.recv(length - len(body))
+            if not chunk:
+                break
+            body += chunk
+        self.assertEqual(len(body), length)
+        return cbor2.loads(body)
+
+    def _credential(self):
+        client = self._connect()
+        try:
+            self._send(client, {"type": "issue_credential", "version": 1})
+            response = self._recv(client)
+            self.assertEqual(response["type"], "credential")
+            self.assertEqual(response["version"], 1)
+            self.assertIn("key_id", response)
+
+            encoded = response["credential"]
+            padding = 4 - (len(encoded) % 4)
+            if padding != 4:
+                encoded += "=" * padding
+            credential = cbor2.loads(base64.urlsafe_b64decode(encoded))
+            return credential
+        finally:
+            client.close()
+
     def test_launcher_starts_and_listens(self):
-        """Test that the launcher starts and listens on the socket."""
         self.assertTrue(os.path.exists(self.socket_path))
-        import stat
         mode = os.stat(self.socket_path).st_mode & 0o777
         self.assertEqual(mode, 0o660)
 
     def test_launcher_issues_credential(self):
-        """Test that the launcher issues a credential to a connecting client."""
-        client_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        client_sock.connect(self.socket_path)
-
-        import cbor2
-        request = cbor2.dumps({"type": "issue_credential", "version": 1})
-        header = struct.pack(">H", len(payload))
-        client_sock.sendall(header + payload)
-
-        length_bytes = client_sock.recv(2)
-        self.assertTrue(length_bytes)
-        length = struct.unpack(">H", length_bytes)[0]
-        response_data = b""
-        while len(response_data) < length:
-            chunk = client_sock.recv(length - len(response_data))
-            if not chunk:
-                break
-            response_data += chunk
-        response = cbor2.loads(response_data)
-
-        self.assertEqual(response["type"], "credential")
-        self.assertEqual(response["version"], 1)
-        self.assertIn("credential", response)
-        self.assertIn("key_id", response)
-
-        # Verify credential contents
-        cred_b64 = response["credential"]
-        padding = 4 - (len(cred_b64) % 4)
-        if padding != 4:
-            cred_b64 += "=" * padding
-        cred_data = base64.urlsafe_b64decode(cred_b64)
-        cred = cbor2.loads(cbor_data)
-
-        self.assertEqual(cred["role"], "orchestrator")
-        self.assertEqual(cred["uid"], 501)
-        self.assertEqual(cred["pid"], client_sock.getsockopt(socket.SOL_LOCAL, 2, 4)[0])
-        self.assertEqual(len(cred["signature"]), 64)
-
-        client_sock.close()
-
-    def test_launcher_rejects_unknown_uid(self):
-        """Test that the launcher rejects connections from unknown UIDs."""
-        self.launcher.setup_socket()
-        self.launcher.server_socket.listen(1)
-
-        client_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        client_sock.connect(self.socket_path)
-
-        import cbor2
-        payload = cbor2.dumps({"type": "issue_credential", "version": 1})
-        header = struct.pack(">H", len(payload))
-        client_sock.sendall(header + payload)
-
-        length_bytes = client_sock.recv(2)
-        length = struct.unpack(">H", length_bytes)[0]
-        response_data = b""
-        while len(response_data) < length:
-            chunk = client_sock.recv(length - len(response_data))
-            if not chunk:
-                break
-            response_data += chunk
-        response = cbor2.loads(response_data)
-
-        self.assertEqual(response["type"], "error")
-        self.assertEqual(response["code"], "UNAUTHORIZED")
-
-        client_sock.close()
+        credential = self._credential()
+        self.assertEqual(credential["role"], "orchestrator")
+        self.assertEqual(credential["uid"], os.getuid())
+        self.assertEqual(credential["pid"], os.getpid())
+        self.assertEqual(len(bytes.fromhex(credential["signature"])), 64)
 
     def test_launcher_activates_session(self):
-        """Test that the launcher activates a session after credential issuance."""
-        self.launcher.setup_socket()
-        self.launcher.server_socket.listen(1)
-
-        client_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        client_sock.connect(self.socket_path)
-
-        import cbor2
-        import base64
-
-        # Request credential
-        payload = cbor2.dumps({"type": "issue_credential", "version": 1})
-        header = struct.pack(">H", len(payload))
-        client_sock.sendall(header + payload)
-
-        length_bytes = client_sock.recv(2)
-        length = struct.unpack(">H", length_bytes)[0]
-        response_data = b""
-        while len(response_data) < length:
-            chunk = client_sock.recv(length - len(response_data))
-            if not chunk:
-                break
-            response_data += chunk
-        response = cbor2.loads(response_data)
-        self.assertEqual(response["type"], "credential")
-
-        cred_b64 = response["credential"]
-        padding = 4 - (len(cred_b64) % 4)
-        if padding != 4:
-            cred_b64 += "=" * padding
-        cred_data = base64.urlsafe_b64decode(cred_b64)
-        cred = cbor2.loads(cbor_data)
-
-        # Activate session
-        activate_request = {
-            "type": "activate",
-            "version": 1,
-            "session_id": cred["session_id"],
-            "nonce": cred["nonce"],
-        }
-        activate_payload = cbor2.dumps(activate_request)
-        activate_header = struct.pack(">H", len(activate_payload))
-        client_sock.sendall(activate_header + activate_payload)
-
-        length_bytes = client_sock.recv(2)
-        length = struct.unpack(">H", length_bytes)[0]
-        resp_data = b""
-        while len(resp_data) < length:
-            chunk = client_sock.recv(length - len(resp_data))
-            if not chunk:
-                break
-            resp_data += chunk
-        resp = cbor2.loads(resp_data)
-
-        self.assertEqual(resp["type"], "activated")
-
-        client_sock.close()
+        credential = self._credential()
+        client = self._connect()
+        try:
+            self._send(
+                client,
+                {
+                    "type": "activate",
+                    "version": 1,
+                    "session_id": credential["session_id"],
+                    "nonce": credential["nonce"],
+                },
+            )
+            response = self._recv(client)
+            self.assertEqual(response["type"], "activated")
+        finally:
+            client.close()
 
     def test_launcher_rejects_replay_activation(self):
-        """Test that the launcher rejects replayed activation attempts."""
-        self.launcher.setup_socket()
-        self.launcher.server_socket.listen(1)
-
-        client_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        client_sock.connect(self.socket_path)
-
-        import cbor2
-        import base64
-
-        # Issue credential
-        payload = cbor2.dumps({"type": "issue_credential", "version": 1})
-        header = struct.pack(">H", len(payload))
-        client_sock.sendall(header + payload)
-
-        length_bytes = client_sock.recv(2)
-        length = struct.unpack(">H", length_bytes)[0]
-        response_data = b""
-        while len(response_data) < length:
-            chunk = client_sock.recv(length - len(response_data))
-            if not chunk:
-                break
-            response_data += chunk
-        response = cbor2.loads(response_data)
-        self.assertEqual(response["type"], "credential")
-
-        cred_b64 = response["credential"]
-        padding = 4 - (len(cred_b64) % 4)
-        if padding != 4:
-            cred_b64 += "=" * padding
-        cbor_data = base64.urlsafe_b64decode(cred_b64)
-        cred = cbor2.loads(cbor_data)
-
-        # First activation should succeed
-        activate_request = {
+        credential = self._credential()
+        activation = {
             "type": "activate",
             "version": 1,
-            "session_id": cred["session_id"],
-            "nonce": cred["nonce"],
+            "session_id": credential["session_id"],
+            "nonce": credential["nonce"],
         }
-        activate_payload = cbor2.dumps(activate_request)
-        activate_header = struct.pack(">H", len(activate_payload))
-        client_sock.sendall(activate_header + activate_payload)
 
-        length_bytes = client_sock.recv(2)
-        length = struct.unpack(">H", length_bytes)[0]
-        resp_data = b""
-        while len(resp_data) < length:
-            chunk = client_sock.recv(length - len(resp_data))
-            if not chunk:
-                break
-            resp_data += chunk
-        resp = cbor2.loads(resp_data)
-        self.assertEqual(resp["type"], "activated")
+        first = self._connect()
+        try:
+            self._send(first, activation)
+            self.assertEqual(self._recv(first)["type"], "activated")
+        finally:
+            first.close()
 
-        # Second activation with same nonce should fail
-        client_sock.sendall(activate_header + activate_payload)
-        length_bytes = client_sock.recv(2)
-        length = struct.unpack(">H", length_bytes)[0]
-        resp_data = b""
-        while len(resp_data) < length:
-            chunk = client_sock.recv(length - len(resp_data))
-            if not chunk:
-                break
-            resp_data += chunk
-        resp = cbor2.loads(resp_data)
-        self.assertEqual(resp["type"], "error")
-        self.assertEqual(resp["code"], "ACTIVATION_FAILED")
-
-        client_sock.close()
+        second = self._connect()
+        try:
+            self._send(second, activation)
+            response = self._recv(second)
+            self.assertEqual(response["type"], "error")
+            self.assertEqual(response["code"], "ACTIVATION_FAILED")
+        finally:
+            second.close()
 
     def test_launcher_rejects_unknown_uid(self):
-        """Test that the launcher rejects connections from unknown UIDs."""
-        self.launcher.setup_socket()
-        self.launcher.server_socket.listen(1)
-
-        client_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        client_sock.connect(self.socket_path)
-
-        import cbor2
-        payload = cbor2.dumps({"type": "issue_credential", "version": 1})
-        header = struct.pack(">H", len(payload))
-        client_sock.sendall(header + payload)
-
-        length_bytes = client_sock.recv(2)
-        length = struct.unpack(">H", length_bytes)[0]
-        response_data = b""
-        while len(response_data) < length:
-            chunk = client_sock.recv(length - len(response_data))
-            if not chunk:
-                break
-            response_data += chunk
-        response = cbor2.loads(response_data)
-
-        self.assertEqual(response["type"], "error")
-        self.assertEqual(response["code"], "UNAUTHORIZED")
-
-        client_sock.close()
+        self.launcher.uid_role_map = {}
+        client = self._connect()
+        try:
+            self._send(client, {"type": "issue_credential", "version": 1})
+            response = self._recv(client)
+            self.assertEqual(response["type"], "error")
+            self.assertEqual(response["code"], "UNAUTHORIZED")
+        finally:
+            client.close()
 
 
 if __name__ == "__main__":

@@ -135,21 +135,25 @@ def validate_plan_roles(plan: Plan, registry: AgentRegistry, test_commands: Sequ
         except ConfigurationError as exc:
             errors.append(f"task '{task.task_id}': {exc.message}")
             continue
-        if task.role in IMPLEMENTATION_ROLES:
+        spec = registry.spec(task.role)
+        # Every role that may write files has its scope checked against the
+        # manifest, not just the implementation roles: a product manager scoped
+        # to docs/ must not be able to plan a write outside it.
+        if registry.may_deliver_files(task.role):
             if not task.scope:
                 errors.append(
                     f"task '{task.task_id}': role '{task.role}' must declare a non-empty scope"
                 )
                 continue
-            writable = registry.spec(task.role).writable
+            writable = spec.writable
             for problem in scope_within_writable(task.scope, writable):
                 errors.append(f"task '{task.task_id}': {problem}")
-            if not registry.spec(task.role).may_create:
+            if not spec.may_create:
                 errors.append(
                     f"task '{task.task_id}': role '{task.role}' cannot create files under"
                     " the current permission manifest"
                 )
-        if task.run_tests and not registry.spec(task.role).may_test:
+        if task.run_tests and not spec.may_test:
             errors.append(
                 f"task '{task.task_id}': role '{task.role}' may not run tests under the"
                 " current permission manifest"

@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from . import __version__
 from .config import RuntimeConfig
+from .env import load_dotenv
 from .errors import OrchestratorError
 from .identity import identity_report
 from .models import configured_aliases, routing_module
@@ -195,6 +196,25 @@ def _cmd_cancel(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_dashboard(args: argparse.Namespace) -> int:
+    from .dashboard import limits_from_config, run_dashboard
+
+    try:
+        config = RuntimeConfig.build(
+            args.workspace,
+            state_dir=args.state_dir,
+            manifest_path=args.manifest_path,
+        )
+    except OrchestratorError as exc:
+        return _print_error(exc.message)
+    return run_dashboard(
+        str(config.db_path()),
+        run_id=args.run,
+        refresh=args.refresh,
+        limits=limits_from_config(config),
+    )
+
+
 def _cmd_doctor(args: argparse.Namespace) -> int:
     try:
         config = RuntimeConfig.build(
@@ -297,6 +317,16 @@ def _parser() -> argparse.ArgumentParser:
     _add_target_options(cancel)
     cancel.set_defaults(func=_cmd_cancel)
 
+    dashboard = subparsers.add_parser(
+        "dashboard", help="open the read-only live dashboard"
+    )
+    _add_target_options(dashboard)
+    dashboard.add_argument("--run", default="latest", help="run id or unique suffix")
+    dashboard.add_argument(
+        "--refresh", type=float, default=1.5, help="refresh interval in seconds"
+    )
+    dashboard.set_defaults(func=_cmd_dashboard)
+
     doctor = subparsers.add_parser("doctor", help="check runtime configuration and connectivity")
     _add_target_options(doctor)
     doctor.set_defaults(func=_cmd_doctor)
@@ -305,6 +335,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    load_dotenv()
     parser = _parser()
     args = parser.parse_args(argv)
     try:

@@ -859,9 +859,21 @@ class PopulatedManifestTests(InterceptorTestBase):
         )
         self.assert_allowed(result)
         result = interceptor._intercept(
-            self.make_request("files.create", target="PRD.md"), "product_manager", self.root, self.real_manifest
+            self.make_request("files.create", target="docs/PRD.md"), "product_manager", self.root, self.real_manifest
         )
         self.assert_allowed(result)
+
+    def test_product_manager_cannot_create_outside_its_scope(self) -> None:
+        """The product manager may only create documentation and task specs."""
+        result = interceptor._intercept(
+            self.make_request("files.create", target="PRD.md"), "product_manager", self.root, self.real_manifest
+        )
+        self.assert_denied(result)
+        result = interceptor._intercept(
+            self.make_request("files.create", target="src/components/Button.tsx"),
+            "product_manager", self.root, self.real_manifest,
+        )
+        self.assert_denied(result)
 
     def test_system_architect_can_read_and_create_architecture_files(self) -> None:
         result = interceptor._intercept(
@@ -900,7 +912,7 @@ class PopulatedManifestTests(InterceptorTestBase):
 
     def test_backend_engineer_can_create_in_scope(self) -> None:
         result = interceptor._intercept(
-            self.make_request("files.create", target="src/types/api.ts"),
+            self.make_request("files.create", target="src/api/api.ts"),
             "backend_engineer", self.root, self.real_manifest,
         )
         self.assert_allowed(result)
@@ -908,10 +920,18 @@ class PopulatedManifestTests(InterceptorTestBase):
     def test_backend_engineer_can_write_in_scope(self) -> None:
         """files.write maps to action 'modify', which is allowed for backend_engineer in scope."""
         result = interceptor._intercept(
-            self.make_request("files.write", target="src/types/api.ts"),
+            self.make_request("files.write", target="src/api/api.ts"),
             "backend_engineer", self.root, self.real_manifest,
         )
         self.assert_allowed(result)
+
+    def test_backend_engineer_cannot_write_shared_contract(self) -> None:
+        """The shared contract is owned by the system architect."""
+        result = interceptor._intercept(
+            self.make_request("files.write", target="src/types/api.ts"),
+            "backend_engineer", self.root, self.real_manifest,
+        )
+        self.assert_denied(result)
 
     def test_qa_engineer_can_read_create_and_modify(self) -> None:
         result = interceptor._intercept(
@@ -919,13 +939,23 @@ class PopulatedManifestTests(InterceptorTestBase):
         )
         self.assert_allowed(result)
         result = interceptor._intercept(
-            self.make_request("files.create", target="test_new.py"), "qa_engineer", self.root, self.real_manifest
+            self.make_request("files.create", target="tests/test_new.py"), "qa_engineer", self.root, self.real_manifest
         )
         self.assert_allowed(result)
         result = interceptor._intercept(
-            self.make_request("files.write", target="test_existing.py"), "qa_engineer", self.root, self.real_manifest
+            self.make_request("files.write", target="tests/test_existing.py"), "qa_engineer", self.root, self.real_manifest
         )
         self.assert_allowed(result)
+
+    def test_qa_engineer_cannot_modify_implementation_files(self) -> None:
+        """QA may write tests only, never implementation or contract files."""
+        for target in ("src/components/Button.tsx", "src/types/index.ts", "test_new.py"):
+            with self.subTest(target=target):
+                result = interceptor._intercept(
+                    self.make_request("files.write", target=target),
+                    "qa_engineer", self.root, self.real_manifest,
+                )
+                self.assert_denied(result)
 
     def test_code_auditor_can_read_files(self) -> None:
         result = interceptor._intercept(

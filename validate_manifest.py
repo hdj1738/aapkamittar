@@ -86,6 +86,15 @@ for aid in expected_agents:
     for cat, cat_perms in allowed.items():
         if isinstance(cat_perms, dict):
             for perm, paths in cat_perms.items():
+                if perm in ("create", "modify", "write"):
+                    if paths is None:
+                        errors.append(
+                            f"{aid}: unscoped {cat}.{perm} (use an explicit path list)"
+                        )
+                        print(f"[FAIL] {aid}: unscoped {cat}.{perm}")
+                    elif isinstance(paths, list) and not paths:
+                        errors.append(f"{aid}: empty scope for {cat}.{perm}")
+                        print(f"[FAIL] {aid}: empty scope for {cat}.{perm}")
                 if isinstance(paths, list):
                     for p in paths:
                         if p == "${WORKSPACE_ROOT}/**" and perm in ("create", "modify", "delete"):

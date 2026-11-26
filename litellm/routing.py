@@ -13,6 +13,25 @@ from typing import Any, Dict, List, Optional, Tuple
 # Add parent directory to path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+
+def litellm_completion(**params: Any) -> Any:
+    """Call the LiteLLM SDK lazily.
+
+    The routing helper is importable without LiteLLM installed (for config
+    inspection), and only requires the SDK when a caller actually asks for a
+    completion. This avoids both a hard import-time dependency and the previous
+    NameError in the fallback path.
+    """
+
+    try:
+        from litellm import completion
+    except ImportError as exc:  # pragma: no cover - depends on environment
+        raise RuntimeError(
+            "litellm is not installed; install requirements.txt before making model calls"
+        ) from exc
+    return completion(**params)
+
+
 # Model alias constants
 SIMPLE_FAST = "simple-fast"
 SIMPLE_FAST_FALLBACK = "simple-fast-fallback"
@@ -76,23 +95,27 @@ ROUTING_TABLE = {
 }
 
 
-# Provider mapping per alias (all Groq free-tier models)
+# Provider mapping per alias. Primary aliases use the Groq free tier, whose
+# hosted reasoning models are far more reliable at the structured JSON handoff
+# contract. Every alias falls back to the local Ollama server, which has no
+# quota and so still answers when the hosted tier is rate limited.
 PROVIDER_MAP = {
     SIMPLE_FAST: "groq",
-    SIMPLE_FAST_FALLBACK: "groq",
+    SIMPLE_FAST_FALLBACK: "ollama",
     MODERATE_STANDARD: "groq",
-    MODERATE_STANDARD_FALLBACK: "groq",
+    MODERATE_STANDARD_FALLBACK: "ollama",
     COMPLEX_REASONING: "groq",
-    COMPLEX_REASONING_FALLBACK: "groq",
+    COMPLEX_REASONING_FALLBACK: "ollama",
     CRITICAL_REVIEW: "groq",
-    CRITICAL_REVIEW_FALLBACK: "groq",
+    CRITICAL_REVIEW_FALLBACK: "ollama",
     "allam-2-7b": "groq",
 }
 
 
-# Environment variable map (only Groq needed)
+# Environment variable map. The local Ollama provider needs no credentials.
 ENV_VAR_MAP = {
     "groq": "GROQ_API_KEY",
+    "ollama": None,
 }
 
 

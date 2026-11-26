@@ -1,8 +1,20 @@
 # F-02 Phase E.2 — Trusted Agent Identity Architecture Design
 
+> **⚠️ Point-in-time design record — 2026-11-17.**
+> This design was written as a specification, before implementation. **It has
+> since been implemented**: `launcher/{keygen,session,credential,daemon}.py`
+> and `proxy/auth.py` now exist and are covered by 29 launcher tests, 7
+> proxy-auth tests and 25 agent-identity tests. The nonce atomicity, session
+> binding, credential signing and PID/UID checks described here are live.
+> **What is still outstanding** is the OS provisioning the design assumes —
+> the 8 service users, the shared group and the socket directory — so the
+> runtime still falls back to trusted orchestration metadata.
+> **Current state:** `logbook.md` §B and §D, [`SECURITY.md`](SECURITY.md),
+> [`liverun.md`](../liverun.md) §7–8.
+
 **Date:** 2026-11-17  
 **Repository:** `/Users/jadiya/Downloads/cat/`  
-**Status:** Design complete — no implementation
+**Status:** Design complete — since implemented (see banner above)  
 
 ---
 

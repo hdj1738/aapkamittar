@@ -1,0 +1,6 @@
+# Runtime dependencies for the multi-agent development kit.
+# Tkinter is part of the Python standard library on macOS/Homebrew builds.
+litellm==1.110.0
+PyYAML>=6.0
+cryptography>=42.0
+cbor2>=5.6

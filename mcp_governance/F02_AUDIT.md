@@ -1,5 +1,17 @@
 # F-02 Audit Report — MCP Runtime Integration
 
+> **⚠️ Point-in-time record — 2026-11-17.**
+> This is a pre-implementation audit. It describes the system **as it was
+> before** the F-02 work landed. The trusted launcher, proxy authentication and
+> the proxy's MCP framing are all implemented now, and the interceptor is
+> connected to the live runtime.
+> **Current state:** `logbook.md` §B, [`SECURITY.md`](SECURITY.md),
+> [`liverun.md`](../liverun.md) §7.
+> **What changed since:** the launcher exists
+> (`launcher/{daemon,session,credential,keygen}.py`, 29 tests), the proxy speaks
+> both MCP framings, and a live run wrote files through the governed tool layer
+> with `ALLOW` decisions in `mcp_audit.log`.
+
 **Date:** 2026-11-17  
 **Repository:** `/Users/jadiya/Downloads/cat/`  
 **Status:** Pre-implementation audit  

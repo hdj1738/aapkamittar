@@ -89,9 +89,9 @@ class ProxyAuth:
         self.launcher_socket = launcher_socket or os.environ.get(
             "MCP_LAUNCHER_SOCKET", "/var/run/mcp_governance/launcher.sock"
         )
-        self.public_key_path = public_key_path or os.path.expanduser(
-            "~/.mcp_governance/launcher.pub"
-        )
+        self.public_key_path = public_key_path or os.environ.get(
+            "MCP_LAUNCHER_PUBLIC_KEY"
+        ) or os.path.expanduser("~/.mcp_governance/launcher.pub")
         self.credential: Optional[AgentCredential] = None
         self.session_id: Optional[str] = None
         self.role: Optional[str] = None
@@ -186,7 +186,7 @@ class ProxyAuth:
         """Validate all aspects of the credential."""
         # Check key_id matches our trusted key
         import hashlib
-        with open(os.path.expanduser("~/.mcp_governance/launcher.pub"), "rb") as f:
+        with open(self.public_key_path, "rb") as f:
             pub_bytes = f.read()
         expected_key_id = "sha256:" + hashlib.sha256(pub_bytes).hexdigest()
 
@@ -290,7 +290,7 @@ class ProxyAuth:
         pass
 
 
-def authenticate_proxy(launcher_socket: str = "/var/run/mcp_governance/launcher.sock",
+def authenticate_proxy(launcher_socket: Optional[str] = None,
                        public_key_path: Optional[str] = None) -> tuple[str, str]:
     """
     Convenience function to authenticate a proxy and return (role, session_id).
