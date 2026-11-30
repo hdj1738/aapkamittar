@@ -28,7 +28,10 @@ production deployment.
 | `orchestrator/hitl/` | Human-in-the-loop approval control plane (requests, decisions, pause/resume gate) |
 | `orchestrator/conflict_detection/` | File ownership registry, conflict detector, integration gate |
 | `orchestrator/dashboard_report.py` | Per-agent moment-by-moment activity and the Markdown replay report |
-| `orchestrator/dashboard_ui.py` | Pink-themed replay tab: filters, activity tree, navigation, export |
+| `orchestrator/dashboard_ui.py` | Pink-themed replay tab: filters, debugger, activity tree, export |
+| `orchestrator/dashboard_debugger.py` | Playback, search, jump-to-event and state reconstruction logic |
+| `orchestrator/dashboard_hitl.py` | Read-only approval snapshot + decisions through the HITL subsystem |
+| `orchestrator/dashboard_hitl_ui.py` | The dashboard's human-in-the-loop tab |
 | `mcp_governance/` | Permission manifest, interceptor, stdio proxy, trusted launcher |
 | `litellm/` | Gateway aliases, routing policy, validation |
 | `tests/` | Governance, launcher, proxy, orchestrator, dashboard, HITL and conflict tests |
@@ -194,7 +197,7 @@ The window has two tabs, both pink and cat-supervised
 - recorded model calls, failures and token usage
 - configured run limits and rework remaining
 
-**Replay / Timeline**:
+**Replay / Timeline** (an interactive execution debugger):
 
 - run selector, agent / category / errors-only filters, payload and detail-level
   (`metadata` / `redacted` / `full`) switches
@@ -205,11 +208,38 @@ The window has two tabs, both pink and cat-supervised
 - **what each agent was doing, moment by moment** — one row per agent, expanded
   into every event that agent produced, with per-agent roll-ups (moment count,
   failures, recorded duration, first/last seen)
+- **reconstructed state** — the agents and tasks exactly as they stood at the
+  moment being inspected (state, current task, model/tool calls, permissions
+  allowed vs denied, failures, last action)
+- **execution playback** — play/pause/stop, previous/next, speeds 0.25x to 4x, a
+  progress readout (`n / total (%)` plus the current sequence number),
+  progressive highlighting of played rows and a live cursor, all driven by
+  cancellable `after` callbacks so the window never blocks
+- **timeline search** — case-insensitive partial matching across event name,
+  category, agent, task, status, message and payload, with a match count and
+  next/previous navigation that scrolls to and highlights each match
+- **jump-to-event** — by sequence number (`452`) or event id (`EVT-…`);
+  invalid targets show a friendly message instead of failing
 - navigation: first / prev / next / last, next failure, next checkpoint
 - **Export report…** — writes the same run as a Markdown report or a JSON bundle
   (including the agent-by-agent activity), so it can be sent to another AI agent
   for review. Exports carry no credentials: payloads are redacted before
   persistence.
+
+Playback, search, jump and reconstruction all read the events that were actually
+persisted — nothing is re-executed and no model is called.
+
+**Human in the loop** — the merged approval control plane, surfaced in the same
+window:
+
+- pending approvals with risk, time left, requesting agent, requested action and
+  the escalation policy that required them
+- the selected approval's context and its append-only audit trail
+- the decision history (kind, actor, time, reason)
+- **Approve / Reject / Request changes / Cancel** buttons that route the decision
+  through `ApprovalService`, so idempotency, self-approval refusal, expiry and
+  the audit trail behave exactly as in `python -m orchestrator hitl`
+- this is the only tab that can write; Live and Replay stay read-only
 
 Provider quota is **not** tracked live in SQLite. The dashboard labels configured
 limits and recorded usage, and points you to the provider/LiteLLM dashboard for
@@ -311,9 +341,9 @@ authenticates against the trusted launcher instead and ignores that variable.
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Current state: **367 tests, all passing** (~30 s) — 172 runtime/governance,
-35 Phase 1 observability, 17 dashboard replay/export, and 143 HITL/conflict
-detection tests.
+Current state: **434 tests, all passing** (~36 s) — 172 runtime/governance,
+35 Phase 1 observability, 17 dashboard replay/export, 51 dashboard debugger,
+16 dashboard human-in-the-loop, and 143 HITL/conflict-detection tests.
 
 Some launcher/proxy tests use a temporary Unix socket and local key material.
 They do not require `/var/run/mcp_governance` or OS service users.

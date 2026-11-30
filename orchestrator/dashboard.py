@@ -570,6 +570,61 @@ def read_snapshot(
     }
 
 
+#: Field colour for the "at a glance" strip, matching the replay tab's fields.
+_PINK_BG = "#ffffff"
+
+
+def _glance_lines(snapshot: Dict[str, Any]) -> List[str]:
+    """A compact digest of the run: state, progress, and who is doing what."""
+
+    run = snapshot.get("run") or {}
+    usage = snapshot.get("usage") or {}
+    limits = snapshot.get("limits") or {}
+    agents = snapshot.get("agents") or []
+    warnings = snapshot.get("warnings") or []
+
+    lines = [
+        f"Run: {run.get('run_id', 'unknown')}  [{run.get('state', '?')}]  "
+        f"{str(run.get('task') or '')[:100]}",
+        f"Elapsed: {_human_age(snapshot.get('elapsed_s'))}   "
+        f"Updated: {str(run.get('updated_at') or '-')[:19]}   "
+        f"Backend: {run.get('model_backend', '-')}",
+        f"Tasks: {usage.get('tasks_completed', 0)}/{usage.get('tasks_total', 0)}"
+        f" completed, {usage.get('tasks_failed', 0)} failed,"
+        f" {usage.get('tasks_blocked', 0)} blocked"
+        f"   Attempts: {usage.get('attempts_total', 0)}"
+        f"   Rework: {usage.get('rework_used', 0)}"
+        f"/{limits.get('max_rework', 'not set')}",
+        f"Models: {usage.get('model_calls', 0)} call(s),"
+        f" {usage.get('failures', 0)} failed,"
+        f" {usage.get('total_tokens', 0)} tokens,"
+        f" {snapshot.get('usage', {}).get('duration_ms', 0):.0f} ms observed"
+        f"   Events observed: {usage.get('events_observed', 0)}",
+    ]
+
+    doing = [
+        agent for agent in agents
+        if agent.get("state") in ("RUNNING", "REVIEW", "REWORK", "BLOCKED", "FAILED")
+    ]
+    if doing:
+        lines.append("Doing now:")
+        for agent in doing:
+            detail = agent.get("activity") or "…"
+            task = (agent.get("current_task") or {}).get("task_id")
+            lines.append(
+                f"  · {agent['role']:<18} {agent['state']:<9}"
+                f" task={task or '-':<8} {str(detail)[:120]}"
+            )
+    else:
+        lines.append("Doing now: everything idle — the last recorded work is finished.")
+
+    if warnings:
+        lines.append("")
+        lines.append(f"Warnings ({len(warnings)}):")
+        lines.extend(f"  ! {warning}" for warning in warnings[-6:])
+    return lines
+
+
 def _limit_lines(snapshot: Dict[str, Any]) -> List[str]:
     limits = snapshot.get("limits") or {}
     usage = snapshot.get("usage") or {}
@@ -648,8 +703,10 @@ def run_dashboard(
     notebook = ttk.Notebook(root)
     live_frame = ttk.Frame(notebook)
     replay_frame = ttk.Frame(notebook)
+    hitl_frame = ttk.Frame(notebook)
     notebook.add(live_frame, text="(=^･ω･^=) Live")
     notebook.add(replay_frame, text="(ฅ^•ﻌ•^ฅ) Replay / Timeline")
+    notebook.add(hitl_frame, text="(· ᴥ ·) Human in the loop")
     notebook.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
 
     top = ttk.Frame(live_frame, padding=(8, 8, 8, 4))
@@ -666,6 +723,13 @@ def run_dashboard(
         top, text="Auto-refresh", variable=auto_refresh
     ).pack(side=tk.LEFT, padx=(12, 0))
     ttk.Label(top, textvariable=status).pack(side=tk.RIGHT)
+
+    glance_frame = ttk.LabelFrame(live_frame, text="At a glance — who is doing what, right now")
+    glance_frame.pack(fill=tk.X, padx=8, pady=(0, 4))
+    glance_text = tk.Text(
+        glance_frame, height=6, wrap=tk.WORD, state=tk.DISABLED, background=_PINK_BG
+    )
+    glance_text.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
 
     panes = ttk.PanedWindow(live_frame, orient=tk.HORIZONTAL)
     panes.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
@@ -830,6 +894,7 @@ def run_dashboard(
                 for item in tree.get_children():
                     tree.delete(item)
             set_text(limits_text, snapshot["error"])
+            set_text(glance_text, "No run data available.")
             set_text(warnings_text, "No snapshot available.")
         else:
             run = snapshot["run"]
@@ -925,6 +990,7 @@ def run_dashboard(
                 )
 
             set_text(limits_text, "\n".join(_limit_lines(snapshot)))
+            set_text(glance_text, "\n".join(_glance_lines(snapshot)))
             set_text(
                 warnings_text,
                 "\n".join(snapshot["warnings"])
@@ -955,6 +1021,12 @@ def run_dashboard(
         build_replay_tab(replay_frame, db_path)
     except Exception as exc:  # noqa: BLE001 - live view must still open
         status.set(f"replay tab failed to start: {type(exc).__name__}: {exc}")
+    try:
+        from .dashboard_hitl_ui import build_hitl_tab
+
+        build_hitl_tab(hitl_frame, db_path)
+    except Exception as exc:  # noqa: BLE001 - live view must still open
+        status.set(f"human-in-the-loop tab failed to start: {type(exc).__name__}: {exc}")
     refresh_view()
     root.mainloop()
     return 0

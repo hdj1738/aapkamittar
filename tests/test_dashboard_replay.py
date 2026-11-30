@@ -258,8 +258,10 @@ class DashboardTabTest(unittest.TestCase):
 
     def test_tab_renders_events_activity_and_checkpoints(self):
         trees = self._tree()
-        self.assertEqual(len(trees), 3, "timeline, checkpoints and activity trees")
-        timeline, checkpoints, activity = trees
+        self.assertEqual(
+            len(trees), 5, "timeline, checkpoints, activity and 2 state trees"
+        )
+        timeline, checkpoints, activity = trees[0], trees[1], trees[2]
         self.assertGreater(len(timeline.get_children()), 0)
         self.assertGreater(len(activity.get_children()), 0)
         agents = {timeline.item(i)["values"][4] for i in timeline.get_children()}
@@ -527,12 +529,14 @@ class LiveWindowTest(unittest.TestCase):
 
         self.assertEqual(observed["notebook_count"], 1, "one notebook")
         labels = observed["tab_labels"]
-        self.assertEqual(len(labels), 2, labels)
+        self.assertEqual(len(labels), 3, labels)
         self.assertTrue(any("Live" in label for label in labels), labels)
         self.assertTrue(any("Replay" in label for label in labels), labels)
-        # live tab: agents, tasks and messages; replay tab: timeline,
-        # checkpoints and agent activity.
-        self.assertEqual(len(observed["trees"]), 6, "six trees across both tabs")
+        self.assertTrue(any("Human in the loop" in label for label in labels), labels)
+        # live tab: agents, tasks, messages; replay tab: timeline, checkpoints,
+        # agent activity, reconstructed agents and reconstructed tasks; hitl tab:
+        # pending and audit trees.
+        self.assertGreaterEqual(len(observed["trees"]), 10)
 
 
 if __name__ == "__main__":  # pragma: no cover

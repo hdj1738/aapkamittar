@@ -6,12 +6,12 @@ The observability core is implemented and verified: structured events, additive
 schema migration, read-only replay, read-only HTTP API, CLI replay commands,
 credential redaction, detail levels, and a pink, cat-supervised dashboard with
 a "Replay / Timeline" tab that exports a report for another AI agent. Full
-suite: **367 tests, all passing**.
+suite: **434 tests, all passing**.
 
 ## Verified Functionality
 
 - **172 original tests pass** unchanged; **35 new tests** cover replay, the API
-  and observability. Full suite: **367 tests, all passing**.
+  and observability. Full suite: **434 tests, all passing**.
 - **Read-only replay service**: opens SQLite in `mode=ro`, never mutates
   orchestrator state, never re-executes tools and never calls a model.
 - **Read-only HTTP API**: stdlib `ThreadingHTTPServer` bound to `127.0.0.1`,
@@ -40,7 +40,9 @@ suite: **367 tests, all passing**.
 | `tests/test_api.py` | 12 | PASS |
 | `tests/test_observability.py` | 3 | PASS |
 | `tests/test_dashboard_replay.py` | 17 | PASS |
-| **Full suite** | **367** | **OK** |
+| `tests/test_dashboard_debugger.py` | 51 | PASS |
+| `tests/test_dashboard_hitl.py` | 16 | PASS |
+| **Full suite** | **434** | **OK** |
 
 Command: `.venv/bin/python -m unittest discover -s tests -p "test_*.py"`.
 
@@ -75,6 +77,10 @@ path problems.
 - `orchestrator/dashboard_ui.py` — pink replay tab (theme, filters, activity
   tree, navigation, export).
 - `tests/test_dashboard_replay.py` — 17 tests, including a real Tk build.
+- `tests/test_dashboard_debugger.py` — 51 tests (playback, search, jump, state
+  reconstruction, plus the real tab).
+- `tests/test_dashboard_hitl.py` — 16 tests (read-only snapshot, decisions
+  through the subsystem, the real tab).
 
 ## Known Gaps / Limitations
 
@@ -91,10 +97,11 @@ path problems.
 
 1. Baseline: 172 original tests pass.
 2. After each change: targeted suites re-run; no regressions.
-3. Full suite: 367 tests, all passing.
+3. Full suite: 434 tests, all passing.
 4. Real v1 database (`.orchestrator/state.db`, 23 runs) replayed read-only:
    timeline, event detail, stats and bundle all work; DB size and mtime unchanged.
-5. Dashboard: the full window (live tab + replay tab) builds, filters, navigates
-   and exports Markdown/JSON; the state database is unchanged afterwards.
-5. CLI smoke tests against the real database: `history`, `timeline`, `events`,
+5. Dashboard: the full window (live + replay/debugger + human-in-the-loop tabs)
+   builds; playback, search, jump, state reconstruction and a HITL decision were
+   all driven through the real UI; the state database is unchanged afterwards.
+6. CLI smoke tests against the real database: `history`, `timeline`, `events`,
    `replay`, `report` (JSON/Markdown/file) and `serve --help` all work.

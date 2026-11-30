@@ -11,7 +11,7 @@ read-only HTTP replay API, CLI `history/timeline/events/replay/report/serve`
 commands, credential redaction before persistence, and detail-level filtering
 (`metadata`/`redacted`/`full`) with JSON/Markdown export bundles.
 
-The full test suite passes: **367 tests (172 original + 52 new + 143 HITL)**
+The full test suite passes: **434 tests (172 original + 119 new + 143 HITL)**
 (20 replay, 12 API, 3 observability, 17 dashboard; 107 HITL, 33 conflict).
 
 The pink, cat-themed dashboard "Replay / Timeline" tab — which the first draft
@@ -165,13 +165,13 @@ another AI agent, and is covered by 17 tests.
   plus a real Tk build of the tab and the whole window — filters, navigation,
   Markdown and JSON export, empty-database handling, database-unmodified
   assertion
-- Full suite: 367 tests OK
+- Full suite: 434 tests OK
 
 #### J. Documentation (`README.md` — modified)
 - Layout table includes `eventtypes.py`, `replay.py`, `api.py`
 - "Observability and replay (Phase 1)" section documents the CLI commands,
   detail levels and HTTP API
-- Test count corrected to **367 tests, all passing**
+- Test count corrected to **434 tests, all passing**
 - This report and `FINAL_SUMMARY.md` no longer claim the dashboard replay tab
 
 ---
@@ -180,8 +180,8 @@ another AI agent, and is covered by 17 tests.
 
 1. **Baseline**: 172 original tests pass.
 2. **After each change**: targeted suites re-run; no regressions.
-3. **Full suite**: 367 tests (172 original + 35 observability + 17 dashboard
-   + 143 HITL/conflict), all OK.
+3. **Full suite**: 434 tests, all OK (172 runtime + 35 observability + 84
+   dashboard + 143 HITL/conflict).
 4. **Replay against the real v1 DB**: `.orchestrator/state.db` (23 runs) —
    timeline, event detail, stats and bundle work read-only; DB size and mtime
    unchanged.
@@ -204,7 +204,7 @@ another AI agent, and is covered by 17 tests.
 | F. CLI commands | COMPLETE | `history/timeline/events/replay/report/serve` |
 | G. Model/tool event emission | COMPLETE | Supervisor + tool sink |
 | H. Observability / redaction | COMPLETE | Redaction, detail levels, bounds |
-| I. Tests | COMPLETE | 52 new + 172 original = 367 OK |
+| I. Tests | COMPLETE | 119 new + 172 original = 291 runtime/observability; 434 with HITL |
 | J. Documentation | COMPLETE | README and reports match code |
 
 ---

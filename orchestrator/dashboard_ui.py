@@ -1,4 +1,4 @@
-"""The dashboard's "Replay / Timeline" tab.
+"""The dashboard's "Replay / Timeline" tab, as an execution debugger.
 
 All database access goes through :class:`orchestrator.replay.ReplayService`,
 which opens SQLite in ``mode=ro``. The tab therefore cannot mutate orchestrator
@@ -7,9 +7,19 @@ state, re-execute a tool or call a model, and neither can its export button.
 What this tab adds over the CLI and the HTTP API:
 
 * a per-agent, moment-by-moment tree (what each agent did, and when);
+* execution playback: play/pause/stop, previous/next, 0.25x-4x speed, progress,
+  progressive highlighting and live reconstructed agent/task state;
+* timeline search across event name, category, agent, task, status, message and
+  payload, with match counts and next/previous navigation;
+* jump-to-event by sequence number or event id, synchronising the timeline,
+  the detail panel, playback and the reconstructed state;
 * navigation (first / prev / next / last, next failure, next checkpoint);
 * one-click export of the same run as JSON or Markdown, so the report can be
   handed to another AI agent.
+
+All playback/search/jump/reconstruction logic lives in
+:mod:`orchestrator.dashboard_debugger`; this module only renders it, and drives
+it with cancellable ``after`` callbacks so the UI never blocks.
 """
 
 from __future__ import annotations
@@ -18,7 +28,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
-from . import dashboard_report
+from . import dashboard_debugger, dashboard_report
 from .eventtypes import CATEGORIES
 from .replay import DEFAULT_PAGE_SIZE, DETAIL_LEVELS, ReplayService
 
@@ -38,6 +48,10 @@ _TAG_COLOURS = {
 }
 
 _FAILURE_STATUSES = ("failed", "denied", "error", "blocked")
+_FAILED_STATES = ("FAILED", "BLOCKED", "REJECTED")
+
+#: How often the playback controller is advanced, in milliseconds.
+_TICK_MS = 80
 
 
 def _short_time(value: Any) -> str:
@@ -170,6 +184,11 @@ def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
         "activity": [],
         "run": None,
         "stats": {},
+        "matches": [],
+        "match_position": -1,
+        "after_ids": [],
+        "playback": dashboard_debugger.PlaybackController(),
+        "last_tick": 0.0,
     }
 
     # ------------------------------------------------------------- toolbar row
@@ -222,6 +241,62 @@ def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
     banner = ttk.Frame(parent, style="Panel.TFrame", padding=(8, 0, 8, 6))
     banner.pack(fill=tk.X, padx=6)
     ttk.Label(banner, text=dashboard_report.CAT_BANNER, style="Cat.TLabel").pack(side=tk.LEFT)
+
+    # ------------------------------------------- execution playback controls
+    playback_bar = ttk.Frame(parent, padding=(6, 0, 6, 4))
+    playback_bar.pack(fill=tk.X)
+    play_button = ttk.Button(playback_bar, text="▶ Play", width=9)
+    play_button.pack(side=tk.LEFT, padx=(0, 4))
+    ttk.Button(playback_bar, text="⏹ Stop", width=8, command=lambda: stop_playback()).pack(
+        side=tk.LEFT, padx=4
+    )
+    ttk.Button(playback_bar, text="◀ Prev", width=8, command=lambda: step(-1)).pack(
+        side=tk.LEFT, padx=4
+    )
+    ttk.Button(playback_bar, text="Next ▶", width=8, command=lambda: step(1)).pack(
+        side=tk.LEFT, padx=4
+    )
+    speed_var = tk.StringVar(value="1x")
+    ttk.Combobox(
+        playback_bar,
+        textvariable=speed_var,
+        width=5,
+        state="readonly",
+        values=tuple(f"{speed:g}x" for speed in dashboard_debugger.PLAYBACK_SPEEDS),
+    ).pack(side=tk.LEFT, padx=(8, 4))
+    playback_progress = tk.StringVar(value="0 / 0")
+    ttk.Label(playback_bar, textvariable=playback_progress, style="Title.TLabel").pack(
+        side=tk.LEFT, padx=6
+    )
+    playback_state = tk.StringVar(value="idle")
+    ttk.Label(playback_bar, textvariable=playback_state).pack(side=tk.LEFT)
+
+    # ------------------------------------------------------ timeline search
+    search_var = tk.StringVar()
+    ttk.Label(playback_bar, text="Search:").pack(side=tk.LEFT, padx=(16, 2))
+    ttk.Entry(playback_bar, textvariable=search_var, width=22).pack(side=tk.LEFT)
+    search_count = tk.StringVar(value="")
+    ttk.Label(playback_bar, textvariable=search_count, width=9).pack(side=tk.LEFT, padx=4)
+    ttk.Button(
+        playback_bar, text="↑", width=3, command=lambda: cycle_match(-1)
+    ).pack(side=tk.LEFT)
+    ttk.Button(
+        playback_bar, text="↓", width=3, command=lambda: cycle_match(1)
+    ).pack(side=tk.LEFT, padx=(2, 4))
+    ttk.Button(playback_bar, text="Clear", command=lambda: clear_search()).pack(side=tk.LEFT)
+
+    # ------------------------------------------------------- jump-to-event
+    jump_var = tk.StringVar()
+    ttk.Label(playback_bar, text="Jump:").pack(side=tk.LEFT, padx=(16, 2))
+    ttk.Entry(playback_bar, textvariable=jump_var, width=16).pack(side=tk.LEFT)
+    ttk.Button(
+        playback_bar,
+        text="Go",
+        command=lambda: jump_to_event(),
+        style="Accent.TButton",
+    ).pack(side=tk.LEFT, padx=4)
+    error_var = tk.StringVar(value="")
+    ttk.Label(playback_bar, textvariable=error_var, width=34).pack(side=tk.LEFT, padx=4)
 
     # ----------------------------------------------------------------- body
     body = ttk.PanedWindow(parent, orient=tk.VERTICAL)
@@ -307,6 +382,49 @@ def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
     activity_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
     activity_scroll.pack(side=tk.RIGHT, fill=tk.Y)
 
+    # -------------------------------------- reconstructed state (debugger)
+    state_frame = ttk.LabelFrame(
+        body, text="Reconstructed state as the run unfolds — who is doing what right now  ฅ^•ﻌ•^ฅ"
+    )
+    body.add(state_frame, weight=2)
+    agents_state_tree = ttk.Treeview(
+        state_frame,
+        columns=("agent", "state", "current", "calls", "models", "tools", "allowed", "denied", "failures", "last"),
+        show="headings",
+        height=5,
+    )
+    for column, label, width in (
+        ("agent", "agent", 140),
+        ("state", "state", 96),
+        ("current", "current task", 90),
+        ("calls", "events", 56),
+        ("models", "model calls", 78),
+        ("tools", "tool calls", 68),
+        ("allowed", "allowed", 62),
+        ("denied", "denied", 62),
+        ("failures", "failures", 62),
+        ("last", "last action", 300),
+    ):
+        agents_state_tree.heading(column, text=label)
+        agents_state_tree.column(column, width=width, stretch=column == "last")
+    agents_state_tree.pack(fill=tk.X, padx=4, pady=(4, 2))
+    tasks_state_tree = ttk.Treeview(
+        state_frame,
+        columns=("task", "agent", "state", "decision", "last_event"),
+        show="headings",
+        height=5,
+    )
+    for column, label, width in (
+        ("task", "task", 90),
+        ("agent", "agent", 150),
+        ("state", "state", 110),
+        ("decision", "decision", 96),
+        ("last_event", "last event", 300),
+    ):
+        tasks_state_tree.heading(column, text=label)
+        tasks_state_tree.column(column, width=width, stretch=column == "last_event")
+    tasks_state_tree.pack(fill=tk.X, padx=4, pady=(2, 4))
+
     # ----------------------------------------------------------- navigation bar
     nav = ttk.Frame(parent, padding=(6, 0, 6, 6))
     nav.pack(fill=tk.X)
@@ -326,13 +444,35 @@ def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
         events_tree.tag_configure(name, foreground=colour)
     activity_tree.tag_configure("failed", foreground=dashboard_report.PINK_THEME["failed"])
     activity_tree.tag_configure("ok", foreground=dashboard_report.PINK_THEME["completed"])
+    # progressive playback: everything already played gets a pink wash, the
+    # current event gets the strong accent, search matches get a yellow band.
+    events_tree.tag_configure(
+        "played", background=dashboard_report.PINK_THEME["accent_soft"]
+    )
+    events_tree.tag_configure(
+        "cursor",
+        background=dashboard_report.PINK_THEME["accent"],
+        foreground="#ffffff",
+    )
+    events_tree.tag_configure("match", background="#ffe9a8")
+    agents_state_tree.tag_configure(
+        "failed", foreground=dashboard_report.PINK_THEME["failed"]
+    )
+    agents_state_tree.tag_configure(
+        "running", foreground=dashboard_report.PINK_THEME["started"]
+    )
+    agents_state_tree.tag_configure(
+        "completed", foreground=dashboard_report.PINK_THEME["completed"]
+    )
 
     # ------------------------------------------------------------- behaviours
     def set_status(text: str) -> None:
         status_var.set(text)
 
     def clear_all() -> None:
-        for tree in (events_tree, activity_tree, checkpoints_tree):
+        cancel_tick()
+        for tree in (events_tree, activity_tree, checkpoints_tree,
+                     agents_state_tree, tasks_state_tree):
             for item in tree.get_children():
                 tree.delete(item)
         detail_text.configure(state=tk.NORMAL)
@@ -342,6 +482,13 @@ def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
         state["activity"] = []
         state["checkpoints"] = []
         state["run"] = None
+        state["matches"] = []
+        state["match_position"] = -1
+        search_count.set("")
+        error_var.set("")
+        state["playback"].stop()
+        playback_progress.set("0 / 0")
+        playback_state.set("idle")
 
     def refresh() -> None:
         run_key = run_combo.get() or "latest"
@@ -382,11 +529,25 @@ def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
                 "stats": stats,
             }
         )
+        cancel_tick()
+        state["playback"].stop()
+        state["playback"].set_count(len(events))
         run_combo.configure(values=runs)
         fill_events()
         fill_checkpoints()
         fill_activity()
-        select(0)
+        error_var.set("")
+        state["matches"] = []
+        state["match_position"] = -1
+        search_count.set("")
+        if events:
+            select(0)
+        else:
+            playback_progress.set("0 / 0")
+            playback_state.set("empty run")
+            set_status(f"{run['run_id']} · {run['state']} · no events recorded")
+            return
+        update_playback_ui()
         set_status(
             f"{run['run_id']} · {run['state']} · {len(events)} event(s) · "
             f"{len(checkpoints)} checkpoint(s) · {detail_var.get()} detail"
@@ -485,7 +646,234 @@ def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
         )
         detail_text.configure(state=tk.DISABLED)
 
-    def select(index: int) -> None:
+    def retag() -> None:
+        """Colour rows: played history, the playback cursor, and matches."""
+
+        playback = state["playback"]
+        cursor = playback.index if playback.playing or playback.index >= 0 else -1
+        matches = set(state["matches"])
+        for index, event in enumerate(state["events"]):
+            tags = list(_tags(event))
+            if cursor >= 0 and index <= cursor:
+                tags.append("played")
+            if index == cursor:
+                tags.append("cursor")
+            if index in matches:
+                tags.append("match")
+            item = str(index)
+            if events_tree.exists(item):
+                events_tree.item(item, tags=tags)
+
+    def fill_state(reconstructed: Optional[Dict[str, Any]] = None) -> None:
+        """Render the reconstructed agent/task state at the current position."""
+
+        for tree in (agents_state_tree, tasks_state_tree):
+            for item in tree.get_children():
+                tree.delete(item)
+        if reconstructed is None:
+            index = state["playback"].index
+            reconstructed = dashboard_debugger.state_at(state["events"], index)
+        for entry in reconstructed["agents"].values():
+            tags = ["failed"] if entry["failures"] else []
+            if entry["state"] == "RUNNING":
+                tags.append("running")
+            elif entry["state"] == "COMPLETED":
+                tags.append("completed")
+            agents_state_tree.insert(
+                "",
+                tk.END,
+                values=(
+                    entry["agent"],
+                    entry["state"],
+                    entry["current_task"] or "-",
+                    entry["moments"],
+                    entry["model_calls"],
+                    entry["tool_calls"],
+                    entry["allowed"],
+                    entry["denied"],
+                    entry["failures"],
+                    entry["last_action"] or "-",
+                ),
+                tags=tags,
+            )
+        for task in reconstructed["tasks"].values():
+            tasks_state_tree.insert(
+                "",
+                tk.END,
+                values=(
+                    task["task_id"],
+                    task["agent"] or "-",
+                    task["state"],
+                    task["decision"] or "-",
+                    task["last_event"] or "-",
+                ),
+                tags=("failed",) if task["state"] in _FAILED_STATES else (),
+            )
+
+    def update_playback_ui() -> None:
+        playback = state["playback"]
+        playback_progress.set(
+            f"{playback.progress}  ·  at event "
+            f"{state['events'][playback.index].get('sequence') if 0 <= playback.index < len(state['events']) else '-'}"
+        )
+        if playback.playing:
+            playback_state.set(f"playing {playback.speed:g}x")
+            play_button.configure(text="⏸ Pause")
+        elif playback.index < 0:
+            playback_state.set("idle")
+            play_button.configure(text="▶ Play")
+        elif playback.finished:
+            playback_state.set("end of run")
+            play_button.configure(text="▶ Play again")
+        else:
+            playback_state.set("paused")
+            play_button.configure(text="▶ Play")
+        retag()
+
+    def cancel_tick() -> None:
+        for after_id in state["after_ids"]:
+            try:
+                parent.after_cancel(after_id)
+            except Exception:  # pragma: no cover - already-fired callback
+                pass
+        state["after_ids"] = []
+
+    def playback_tick() -> None:
+        """One non-blocking step of playback, rescheduled while playing."""
+
+        import time
+
+        now = time.monotonic()
+        previous = state.get("last_tick") or now
+        elapsed = (now - previous) * 1000.0
+        state["last_tick"] = now
+        moved = state["playback"].advance(elapsed)
+        if moved is not None:
+            select(moved, from_playback=True)
+        update_playback_ui()
+        if state["playback"].playing:
+            state["after_ids"].append(parent.after(_TICK_MS, playback_tick))
+        else:
+            state["after_ids"] = []
+            update_playback_ui()
+
+    def toggle_play() -> None:
+        if not state["events"]:
+            set_status("no events to play — select a run first")
+            return
+        playing = state["playback"].toggle()
+        if playing:
+            state["last_tick"] = 0.0
+            if state["playback"].index < 0:
+                select(0, from_playback=True)
+            state["after_ids"].append(parent.after(_TICK_MS, playback_tick))
+        else:
+            cancel_tick()
+        update_playback_ui()
+        set_status(
+            f"playback {'resumed' if playing else 'paused'} at "
+            f"{state['playback'].progress}"
+        )
+
+    def stop_playback() -> None:
+        cancel_tick()
+        state["playback"].stop()
+        playback_progress.set("0 / 0")
+        playback_state.set("idle")
+        play_button.configure(text="▶ Play")
+        for item in events_tree.get_children():
+            events_tree.item(item, tags=tuple(_tags(state["events"][int(item)])))
+        fill_state(dashboard_debugger.reconstruct_state([]))
+        set_status("playback stopped — timeline reset")
+
+    def step(delta: int) -> None:
+        if not state["events"]:
+            set_status("no events to step through — select a run first")
+            return
+        cancel_tick()
+        playback = state["playback"]
+        index = playback.index if playback.index >= 0 else -1
+        index = index + delta
+        playback.seek(index if index >= 0 else 0)
+        select(playback.index, from_playback=True)
+        playback.finished = playback.index >= playback.count - 1
+        update_playback_ui()
+        set_status(f"stepped to {playback.progress}")
+
+    def jump_to_event() -> None:
+        if not state["events"]:
+            error_var.set("no events in this run")
+            return
+        try:
+            index = dashboard_debugger.resolve_jump(
+                jump_var.get(), state["events"],
+                sequences=[event.get("sequence") for event in state["events"]],
+            )
+        except dashboard_debugger.JumpError as exc:
+            error_var.set(str(exc)[:80])
+            return
+        error_var.set("")
+        cancel_tick()
+        state["playback"].seek(index)
+        select(index, from_playback=True)
+        update_playback_ui()
+        fill_state(dashboard_debugger.state_at(state["events"], index))
+        target = state["events"][index]
+        set_status(
+            f"jumped to {target.get('sequence')} · {target.get('event')} "
+            f"({target.get('agent_id') or 'orchestrator'})"
+        )
+
+    def run_search(*_args: Any) -> None:
+        query = search_var.get()
+        state["matches"] = dashboard_debugger.search_events(state["events"], query)
+        if not state["matches"]:
+            state["match_position"] = -1
+            search_count.set("0" if query.strip() else "")
+            retag()
+            return
+        state["match_position"] = 0
+        search_count.set(f"1/{len(state['matches'])}")
+        cancel_tick()
+        index = state["matches"][0]
+        state["playback"].seek(index)
+        select(index, from_playback=True)
+        update_playback_ui()
+        fill_state(dashboard_debugger.state_at(state["events"], index))
+
+    def cycle_match(delta: int) -> None:
+        matches = state["matches"]
+        if not matches:
+            run_search()
+            return
+        position = state["match_position"]
+        if position < 0:
+            position = 0 if delta > 0 else len(matches) - 1
+        else:
+            position = (position + delta) % len(matches)
+        state["match_position"] = position
+        search_count.set(f"{position + 1}/{len(matches)}")
+        index = matches[position]
+        cancel_tick()
+        state["playback"].seek(index)
+        select(index, from_playback=True)
+        update_playback_ui()
+        fill_state(dashboard_debugger.state_at(state["events"], index))
+        target = state["events"][index]
+        set_status(
+            f"match {position + 1} of {len(matches)} · {target.get('sequence')} · "
+            f"{target.get('event')}"
+        )
+
+    def clear_search() -> None:
+        search_var.set("")
+        state["matches"] = []
+        state["match_position"] = -1
+        search_count.set("")
+        error_var.set("")
+        retag()
+
+    def select(index: int, *, from_playback: bool = False) -> None:
         if not state["events"]:
             return
         index = max(0, min(index, len(state["events"]) - 1))
@@ -495,6 +883,12 @@ def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
             events_tree.focus(item)
             events_tree.see(item)
         show_detail(state["events"][index])
+        if not from_playback:
+            # A manual selection parks playback on that event.
+            cancel_tick()
+            state["playback"].seek(index)
+            update_playback_ui()
+        fill_state(dashboard_debugger.state_at(state["events"], index))
 
     def navigate(mode: str) -> None:
         selection = events_tree.selection()
@@ -594,8 +988,60 @@ def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
             pass
     agent_var.trace_add("write", lambda *_a: parent.after_idle(refresh))
 
+    def _on_speed_changed(*_args: Any) -> None:
+        """Adopt the selected playback speed (e.g. '4x' → 4.0)."""
+
+        text = speed_var.get().strip().rstrip("xX")
+        try:
+            speed = float(text)
+        except ValueError:
+            return
+        state["playback"].set_speed(speed)
+        if state["playback"].playing:
+            playback_state.set(f"playing {state['playback'].speed:g}x")
+
+    try:
+        speed_var.trace_add("write", lambda *_a: _on_speed_changed())
+    except Exception:  # pragma: no cover - Tk variable plumbing
+        pass
+
+    # debugger bindings
+    play_button.configure(command=lambda: toggle_play())
+    try:
+        search_var.trace_add("write", lambda *_a: parent.after_idle(run_search))
+    except Exception:  # pragma: no cover - Tk variable plumbing
+        search_entry = [
+            w for w in _walk_entries(parent) if str(w["textvariable"]) == str(search_var)
+        ]
+        for entry in search_entry:  # pragma: no cover - fallback path
+            entry.bind("<Return>", lambda _e: run_search())
+    for widget in _walk_entries(parent):
+        if widget.cget("textvariable") == str(jump_var):
+            widget.bind("<Return>", lambda _e: jump_to_event())
+    parent.bind("<Escape>", lambda _e: clear_search())
+
     refresh()
-    return {"run_combo": run_combo, "refresh": refresh, "export": export_report}
+    return {
+        "run_combo": run_combo,
+        "refresh": refresh,
+        "export": export_report,
+        "playback": state["playback"],
+        "search": run_search,
+        "jump": jump_to_event,
+    }
+
+
+def _walk_entries(parent: Any) -> List[Any]:
+    """All Tk Entry widgets below *parent* (helper for late bindings)."""
+
+    from tkinter import ttk
+
+    found: List[Any] = []
+    for child in parent.winfo_children():
+        if child.winfo_class() == "TEntry":
+            found.append(child)
+        found.extend(_walk_entries(child))
+    return found
 
 
 __all__ = ["apply_pink_theme", "build_replay_tab"]
