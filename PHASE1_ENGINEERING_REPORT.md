@@ -1,8 +1,9 @@
 # Phase 1 Observability — Engineering Report
 
 **Overall verdict (current): CORE COMPLETE — VERIFIED.**
-Full suite: **207 tests, all passing**. One claimed deliverable — the dashboard
-"Replay / Timeline" tab — was never implemented and is documented as a gap.
+Full suite: **367 tests, all passing**. The dashboard "Replay / Timeline" tab
+that earlier revisions of this report listed as missing is now implemented,
+themed pink, made exportable, and covered by 17 tests.
 
 > **Post-fix addendum (Mon Nov 30 2026).** This report supersedes the earlier
 > "PARTIALLY COMPLETE / 168 pass + 2 fail + 27 errors" draft. Every blocker in
@@ -18,9 +19,10 @@ Full suite: **207 tests, all passing**. One claimed deliverable — the dashboar
 > - `metadata` exports no longer leak payloads (`errors`/`models`/`tools` honour
 >   `include_payload`).
 > - The CLI replay commands exist and are smoke-tested against the real DB.
-> - Current result: `Ran 207 tests ... OK` (172 original + 35 new).
+> - Current result: `Ran 367 tests ... OK` (172 original + 52 observability/dashboard + 143 HITL/conflict).
 >
-> The only remaining gap is the dashboard replay tab (see below).
+> The dashboard replay tab and its export were added after that addendum; see
+> "Dashboard replay tab — implemented" below.
 
 ---
 
@@ -76,12 +78,15 @@ Full suite: **207 tests, all passing**. One claimed deliverable — the dashboar
 - **`orchestrator/cli.py`** — `history`, `timeline`, `events`, `replay`,
   `report`, `serve`.
 - **`orchestrator/models.py`** — redaction-pattern ordering only.
-- **`README.md`** — Phase 1 replay docs; test count corrected to 207.
+- **`README.md`** — Phase 1 replay docs; test count corrected to 367.
 
 ### Not modified
 
-- **`orchestrator/dashboard.py`** — no Replay/Timeline tab. The earlier claim
-  that it had one was false. The dashboard remains the live-only read-only view.
+- **`orchestrator/dashboard.py`** — restructured into a two-tab window; the live
+  view is preserved and reparented, the replay tab is new.
+- **`orchestrator/dashboard_ui.py` / `dashboard_report.py`** — pink theme and
+  cats, replay tab, per-agent activity, navigation and export.
+- **`tests/test_dashboard_replay.py`** — 17 tests, including a real Tk build.
 
 ---
 
@@ -94,9 +99,9 @@ Full suite: **207 tests, all passing**. One claimed deliverable — the dashboar
 | 3 | Additive schema v2 migration | ✅ VERIFIED | `SCHEMA_VERSION = "2"`, `_migrate_events()`, back-fill on init |
 | 4 | Read-only replay service | ✅ VERIFIED | `mode=ro`; real v1 DB replayed; size/mtime unchanged |
 | 5 | Read-only HTTP API | ✅ VERIFIED | `create_server`, bearer auth, all `GET`, 12 API tests |
-| 6 | Test count | ✅ CORRECTED | 207 tests (172 original + 35 new), all OK |
+| 6 | Test count | ✅ CORRECTED | 367 tests (172 original + 52 new + 143 HITL/conflict), all OK |
 | 7 | Model/tool event emission | ✅ VERIFIED | Supervisor `_capture_models`; `GovernedTools.event_sink` |
-| 8 | Dashboard Replay/Timeline tab | ❌ NOT IMPLEMENTED | `dashboard.py` unchanged; no Notebook/replay code |
+| 8 | Dashboard Replay/Timeline tab | ✅ IMPLEMENTED | `dashboard_ui.py` notebook tab with filters, activity tree, navigation, export; 17 tests |
 | 9 | CLI replay commands | ✅ VERIFIED | Commands exist; smoke-tested against real DB |
 | 10 | Credential redaction | ✅ VERIFIED | Redaction before persistence; `metadata` exports carry no payloads |
 | 11 | v1 DB compatibility | ✅ VERIFIED | v1 fallback in replay; additive migration preserves rows |
@@ -112,7 +117,9 @@ Full suite: **207 tests, all passing**. One claimed deliverable — the dashboar
 | `tests/test_replay.py` | 20 | PASS |
 | `tests/test_api.py` | 12 | PASS |
 | `tests/test_observability.py` | 3 | PASS |
-| **Full suite** | **207** | **OK** |
+| `tests/test_dashboard_replay.py` | 17 | PASS |
+| `tests/test_hitl_*.py` + `tests/test_conflict_detection.py` | 143 | PASS |
+| **Full suite** | **367** | **OK** |
 
 Command: `.venv/bin/python -m unittest discover -s tests -p "test_*.py"`.
 
@@ -122,21 +129,33 @@ mock handler; the errors were import/schema issues fixed during remediation.
 
 ---
 
-## Remaining Gap
+## Remaining Gaps
 
-### Dashboard Replay/Timeline tab — NOT IMPLEMENTED
-**Severity:** Medium (feature gap, not a correctness defect)
-**Impact:** Users cannot browse replay inside the Tkinter dashboard.
-**Mitigation:** Replay is fully available via `python -m orchestrator history/
-timeline/events/replay/report` and `serve` (HTTP API).
-**Why not implemented here:** Tkinter UI code cannot be exercised in this
-headless test environment, so shipping it would be unverified. Implementing and
-verifying it needs a display.
+**None open.**
+
+### Dashboard Replay/Timeline tab — implemented
+**Status:** resolved. `orchestrator/dashboard_ui.py` builds the tab on a
+`ttk.Notebook`, themed pink with cats. `orchestrator/dashboard_report.py`
+supplies the per-agent moment-by-moment activity and the Markdown report used by
+the export button. Tk turned out to be constructible headless in this
+environment, so the UI is verified rather than assumed: 17 tests cover the pure
+helpers plus a real window/tab build, filtering, navigation and both export
+formats, and assert the state database is unchanged.
 
 ---
 
 ## Final Recommendation
 
-**Phase 1 core is complete and verified.** Mark the observability/replay core as
-done. Track the dashboard replay tab as a separate, explicitly-scoped UI task
-rather than claiming it as complete.
+**Phase 1 is complete and verified**, including the dashboard replay tab. What
+was implemented after the earlier drafts:
+
+* `orchestrator/dashboard_ui.py` — pink, cat-themed replay tab (theme, filters,
+  activity tree, navigation, export) built on a `ttk.Notebook`.
+* `orchestrator/dashboard_report.py` — per-agent moment-by-moment activity and
+  the exportable Markdown report.
+* `tests/test_dashboard_replay.py` — 17 tests, including a real Tk window build.
+
+Remaining known limitations are documented, not open work: read-only aggregation
+is Python-side for v1 compatibility, `mcp_audit.log` accumulates test-run noise,
+and `approver_token` remains a shared secret that production should put behind
+real SSO/OIDC.

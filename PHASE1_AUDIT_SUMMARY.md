@@ -28,8 +28,8 @@ is **RESOLVED** and the full suite passes.
 | 15. `sanitize_payload` key redaction/limits | ✅ Resolved | Sensitive-key redaction, depth/item/string bounds |
 | 16. Store exposed partial Phase 1 API | ✅ Resolved | `record_event`, `events`, `query_events`, `count_events`, `checkpoints`, `next_sequence` |
 
-**Current test result:** `Ran 207 tests ... OK` (172 original + 35 new:
-20 replay, 12 API, 3 observability). The earlier "212 / 40 new" claim was
+**Current test result:** `Ran 367 tests ... OK` (172 original + 35 new
+observability + 17 dashboard + 143 HITL/conflict). The earlier "212 / 40 new" claim was
 inaccurate and has been corrected in the reports.
 
 ## Original Overall Verdict (historical, pre-fix)
@@ -90,7 +90,7 @@ inaccurate and has been corrected in the reports.
 | `orchestrator/observability.py` | ✅ `record()`/`checkpoint()` with failure counting; `sanitize_payload()` key-name redaction (post-fix) |
 | `orchestrator/store.py` | ✅ Full Phase 1 API: category/status/correlation_id/event_id params, query_events, count_events, next_sequence (post-fix) |
 | `orchestrator/models.py` | ✅ `_REDACT_PATTERNS` reordered; model events are emitted by `supervisor._capture_models` |
-| `orchestrator/dashboard.py` | ❌ Replay/Timeline tab **NOT implemented**; LIVE tab verified (7 tests pass) |
+| `orchestrator/dashboard.py` | ✅ Replay/Timeline tab implemented (`dashboard_ui.py`, pink theme + cats, agent activity, navigation, export); LIVE tab verified (7 tests pass) |
 | `orchestrator/tools.py` | ✅ event_sink, task_id plumbing; permission check/denied events |
 
 ## Test Results (pre-fix snapshot — historical)
@@ -104,7 +104,7 @@ inaccurate and has been corrected in the reports.
 
 **Claimed at the time**: 212 passing (172 original + 40 new) — **False**  
 **Pre-fix actual**: 168 passed + 2 failed + 27 errors = 207 total  
-**Current**: 207 passed, 0 failed, 0 errors (172 original + 35 new).
+**Current**: 367 passed, 0 failed, 0 errors.
 
 ## Recommended Next Steps
 
@@ -116,4 +116,8 @@ inaccurate and has been corrected in the reports.
 6. **Fix Minor 15**: Restore key-name-based redaction in `sanitize_payload()` + `value[:limit]` + `_MAX_DEPTH` enforcement.
 7. **Fix Minor 16**: Complete the store API or keep the API and store in sync before shipping.
 
-**Phase 1 is functionally complete for its core observability goals** (event taxonomy, schema, replay service architecture, credential redaction pattern, CLI/HTTP replay), with the dashboard Replay/Timeline tab still unimplemented.
+**Phase 1 is complete.** The dashboard "Replay / Timeline" tab, recorded as
+unimplemented in the pre-fix table above, was implemented afterwards in
+`orchestrator/dashboard_ui.py` (pink, cat-themed, per-agent activity tree,
+navigation, Markdown/JSON export) and covered by 17 tests in
+`tests/test_dashboard_replay.py`. Current suite: **367 tests, all passing**.

@@ -157,7 +157,7 @@ The `tools/orchestrator-approvals` launcher already delegates to `python -m orch
 
 | ✅ | Item |
 |---|---|
-| ✅ | All 282 tests pass (`python3 -m unittest discover -s tests`) |
+| ✅ | All 367 tests pass on `main` (`python3 -m unittest discover -s tests`); 282 was the count before Phase 1 observability and the dashboard work merged |
 | ✅ | `git diff` shows modifications only in new paths: `orchestrator/hitl/`, `frontend/src/features/approvals/`, `docs/hitl/`, `tests/test_hitl_*.py`, `tests/hitl_test_support.py`, `tools/orchestrator-approvals` |
 | ✅ | No shared contract (`src/types/`) modified |
 | ✅ | No `mcp_governance/`, `litellm/`, `.agent_tasks/`, `.orchestrator/` Phase 1 files touched |
@@ -175,7 +175,7 @@ The `tools/orchestrator-approvals` launcher already delegates to `python -m orch
 ## 6. Merge procedure (high-level)
 
 1. **Create a merge commit** on `feature/hitl-control-plane` that includes only the new paths listed above.
-2. **Run the full test suite** on the target branch: `python3 -m unittest discover -s tests` → must yield `282 tests OK`.
+2. **Run the full test suite** on the target branch: `python3 -m unittest discover -s tests` → must yield `367 tests OK` (172 runtime/governance, 35 observability, 17 dashboard, 107 HITL, 33 conflict).
 3. **Apply the migration**: `sqlite3 .orchestrator/state.db < orchestrator/hitl/migrations/001_approvals.sql`.
 4. **Optionally apply the CLI patch** if native `orchestrator approvals ...` integration is desired.
 5. **Verify the adapter contract**: ensure the native orchestrator has (or will provide) an `OrchestratorControlAdapter` implementation.

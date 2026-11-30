@@ -635,13 +635,24 @@ def run_dashboard(
     root.geometry("1180x760")
     root.minsize(900, 600)
 
+    from .dashboard_ui import apply_pink_theme, build_replay_tab
+
+    apply_pink_theme(root)
+
     selected_run = tk.StringVar(value=run_id or "latest")
     status = tk.StringVar(value="loading…")
     auto_refresh = tk.BooleanVar(value=True)
     after_id: List[Optional[str]] = [None]
     closed = [False]
 
-    top = ttk.Frame(root, padding=(8, 8, 8, 4))
+    notebook = ttk.Notebook(root)
+    live_frame = ttk.Frame(notebook)
+    replay_frame = ttk.Frame(notebook)
+    notebook.add(live_frame, text="(=^･ω･^=) Live")
+    notebook.add(replay_frame, text="(ฅ^•ﻌ•^ฅ) Replay / Timeline")
+    notebook.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
+
+    top = ttk.Frame(live_frame, padding=(8, 8, 8, 4))
     top.pack(fill=tk.X)
     ttk.Label(top, text="Run:").pack(side=tk.LEFT)
     run_combo = ttk.Combobox(top, textvariable=selected_run, width=48)
@@ -656,7 +667,7 @@ def run_dashboard(
     ).pack(side=tk.LEFT, padx=(12, 0))
     ttk.Label(top, textvariable=status).pack(side=tk.RIGHT)
 
-    panes = ttk.PanedWindow(root, orient=tk.HORIZONTAL)
+    panes = ttk.PanedWindow(live_frame, orient=tk.HORIZONTAL)
     panes.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
 
     agents_frame = ttk.LabelFrame(panes, text="Agents")
@@ -743,7 +754,7 @@ def run_dashboard(
     task_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
     task_scroll.pack(side=tk.RIGHT, fill=tk.Y)
 
-    bottom = ttk.PanedWindow(root, orient=tk.HORIZONTAL)
+    bottom = ttk.PanedWindow(live_frame, orient=tk.HORIZONTAL)
     bottom.pack(fill=tk.BOTH, expand=True, padx=8, pady=(4, 8))
     messages_frame = ttk.LabelFrame(bottom, text="Live messages (newest first)")
     side_frame = ttk.Frame(bottom)
@@ -940,6 +951,10 @@ def run_dashboard(
 
     run_combo.bind("<<ComboboxSelected>>", on_run_selected)
     root.protocol("WM_DELETE_WINDOW", on_close)
+    try:
+        build_replay_tab(replay_frame, db_path)
+    except Exception as exc:  # noqa: BLE001 - live view must still open
+        status.set(f"replay tab failed to start: {type(exc).__name__}: {exc}")
     refresh_view()
     root.mainloop()
     return 0

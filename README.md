@@ -27,6 +27,8 @@ production deployment.
 | `orchestrator/api.py` | Read-only HTTP replay API (standard library only) |
 | `orchestrator/hitl/` | Human-in-the-loop approval control plane (requests, decisions, pause/resume gate) |
 | `orchestrator/conflict_detection/` | File ownership registry, conflict detector, integration gate |
+| `orchestrator/dashboard_report.py` | Per-agent moment-by-moment activity and the Markdown replay report |
+| `orchestrator/dashboard_ui.py` | Pink-themed replay tab: filters, activity tree, navigation, export |
 | `mcp_governance/` | Permission manifest, interceptor, stdio proxy, trusted launcher |
 | `litellm/` | Gateway aliases, routing policy, validation |
 | `tests/` | Governance, launcher, proxy, orchestrator, dashboard, HITL and conflict tests |
@@ -178,6 +180,37 @@ It shows:
 
 It opens the state database in `mode=ro` and never writes to it.
 
+The window has two tabs, both pink and cat-supervised
+(`(=^･ω･^=) Live` and `(ฅ^•ﻌ•^ฅ) Replay / Timeline`):
+
+**Live** (the original view, restyled):
+
+- each agent's state, current task, attempts, rework and last event
+- a **live message feed** — every runtime event, newest first, colour-coded by
+  level and given a human-readable label
+- a **"Doing now" column** per agent, derived from live state
+- per-agent token counts and event age, plus elapsed run time
+- task ownership, dependencies, scope and allocation warnings
+- recorded model calls, failures and token usage
+- configured run limits and rework remaining
+
+**Replay / Timeline**:
+
+- run selector, agent / category / errors-only filters, payload and detail-level
+  (`metadata` / `redacted` / `full`) switches
+- the ordered timeline with sequence, time, category, event, agent, task, status
+  and duration, colour-coded by status
+- an event detail panel with the full structured record
+- the checkpoint list
+- **what each agent was doing, moment by moment** — one row per agent, expanded
+  into every event that agent produced, with per-agent roll-ups (moment count,
+  failures, recorded duration, first/last seen)
+- navigation: first / prev / next / last, next failure, next checkpoint
+- **Export report…** — writes the same run as a Markdown report or a JSON bundle
+  (including the agent-by-agent activity), so it can be sent to another AI agent
+  for review. Exports carry no credentials: payloads are redacted before
+  persistence.
+
 Provider quota is **not** tracked live in SQLite. The dashboard labels configured
 limits and recorded usage, and points you to the provider/LiteLLM dashboard for
 remaining quota.
@@ -215,22 +248,25 @@ Phase 1 event tables.
 
 ```bash
 # Human-in-the-loop approval control plane
-.venv/bin/python -m orchestrator hitl pending
-.venv/bin/python -m orchestrator hitl create --agent system_architect \
-    --type shared_contract_change --risk high \
-    --target src/types/index.ts --run-id TASK-1 --task-id T1
-.venv/bin/python -m orchestrator hitl approve <approval-id>
+# (Identity flags come before the subcommand; --actor/--role build the Principal.)
+.venv/bin/python -m orchestrator hitl --actor system_architect --role agent create \
+    --run-id TASK-20261130000000-ABCDEF --task-id T1 --agent system_architect \
+    --type file_modification --description "Change shared contract" \
+    --action file.modify --target src/types/index.ts --category file --risk high
+.venv/bin/python -m orchestrator hitl --actor alice --role approver pending
+.venv/bin/python -m orchestrator hitl --actor alice --role approver approve <approval-id>
 
 # File conflict detection and integration gate
 .venv/bin/python -m orchestrator conflicts --repo . branch --agent alice:feature/alice:/tmp/wt-alice
-.venv/bin/python -m orchestrator conflicts conflicts status
+.venv/bin/python -m orchestrator conflicts --repo . conflicts status
 ```
 
 An approval pauses a run at a safe checkpoint, waits for a human decision
 (`approve`, `reject`, `request-changes`, `cancel`) and only then resumes or
 aborts through the orchestrator's own execution path. Approvals expire, and an
 expired request can never be approved. Decisions are durable and idempotent:
-two humans answering at once produce exactly one winner.
+two humans answering at once produce exactly one winner. An agent can only
+request approvals for itself and can never approve its own request.
 
 `HITL_DB_PATH` overrides the standalone approval database; otherwise it follows
 the runtime state directory. Design notes: [`docs/hitl/`](docs/hitl/) and
@@ -275,8 +311,9 @@ authenticates against the trusted launcher instead and ignores that variable.
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Current state: **350 tests, all passing** (~27 s) — 172 runtime/governance,
-35 Phase 1 observability and 143 HITL/conflict-detection tests.
+Current state: **367 tests, all passing** (~30 s) — 172 runtime/governance,
+35 Phase 1 observability, 17 dashboard replay/export, and 143 HITL/conflict
+detection tests.
 
 Some launcher/proxy tests use a temporary Unix socket and local key material.
 They do not require `/var/run/mcp_governance` or OS service users.

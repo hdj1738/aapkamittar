@@ -1,0 +1,601 @@
+"""The dashboard's "Replay / Timeline" tab.
+
+All database access goes through :class:`orchestrator.replay.ReplayService`,
+which opens SQLite in ``mode=ro``. The tab therefore cannot mutate orchestrator
+state, re-execute a tool or call a model, and neither can its export button.
+
+What this tab adds over the CLI and the HTTP API:
+
+* a per-agent, moment-by-moment tree (what each agent did, and when);
+* navigation (first / prev / next / last, next failure, next checkpoint);
+* one-click export of the same run as JSON or Markdown, so the report can be
+  handed to another AI agent.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence
+
+from . import dashboard_report
+from .eventtypes import CATEGORIES
+from .replay import DEFAULT_PAGE_SIZE, DETAIL_LEVELS, ReplayService
+
+_TAG_COLOURS = {
+    "failed": "#b0004e",
+    "denied": "#b0004e",
+    "error": "#b0004e",
+    "blocked": "#b0004e",
+    "warning": "#b26a00",
+    "cancelled": "#b26a00",
+    "started": "#0b6b8a",
+    "completed": "#7b1fa2",
+    "lifecycle": "#7b1fa2",
+    "model": "#0b6b8a",
+    "tool": "#00695c",
+    "governance": "#b0004e",
+}
+
+_FAILURE_STATUSES = ("failed", "denied", "error", "blocked")
+
+
+def _short_time(value: Any) -> str:
+    """Keep the clock time readable in a narrow tree column."""
+
+    text = str(value or "")
+    if len(text) >= 19:
+        return text[11:19]
+    return text or "-"
+
+
+def _format_ms(value: Any) -> str:
+    if value is None or value == "":
+        return "-"
+    try:
+        return f"{int(value)}ms"
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def _tags(event: Dict[str, Any]) -> Sequence[str]:
+    tags: List[str] = []
+    for key in ("status", "category"):
+        value = event.get(key)
+        if value in _TAG_COLOURS and value not in tags:
+            tags.append(value)
+    return tags
+
+
+def apply_pink_theme(root: Any) -> None:
+    """Apply the pink theme to a Tk root/notebook.
+
+    Safe to call more than once: style names are registered once and only
+    recoloured afterwards.
+    """
+
+    from tkinter import ttk
+
+    theme = dashboard_report.PINK_THEME
+    root.configure(background=theme["bg"])
+    style = ttk.Style(root)
+    try:
+        style.theme_use("clam")
+    except Exception:  # pragma: no cover - platform dependent
+        pass
+    style.configure(
+        ".",
+        background=theme["bg"],
+        foreground=theme["text"],
+        fieldBackground=theme["field"],
+        insertcolor=theme["text"],
+        bordercolor=theme["border"],
+        lightcolor=theme["panel"],
+        darkcolor=theme["accent_soft"],
+        selectbackground=theme["accent_soft"],
+        selectforeground=theme["text"],
+    )
+    style.configure("TFrame", background=theme["bg"])
+    style.configure("Panel.TFrame", background=theme["panel"])
+    style.configure("TLabel", background=theme["bg"], foreground=theme["text"])
+    style.configure(
+        "Title.TLabel",
+        background=theme["panel"],
+        foreground=theme["accent_alt"],
+        font=("Helvetica Neue", 11, "bold"),
+    )
+    style.configure(
+        "Cat.TLabel",
+        background=theme["panel"],
+        foreground=theme["accent"],
+        font=("Menlo", 10),
+    )
+    style.configure(
+        "TButton",
+        background=theme["accent_soft"],
+        foreground=theme["accent_alt"],
+    )
+    style.map(
+        "TButton",
+        background=[("active", theme["accent"]), ("pressed", theme["accent_alt"])],
+        foreground=[("active", "#ffffff"), ("pressed", "#ffffff")],
+    )
+    style.configure(
+        "Accent.TButton",
+        background=theme["accent"],
+        foreground="#ffffff",
+        font=("Helvetica Neue", 10, "bold"),
+    )
+    style.map(
+        "Accent.TButton",
+        background=[("active", theme["accent_alt"]), ("pressed", theme["accent_alt"])],
+    )
+    style.configure("TCheckbutton", background=theme["bg"], foreground=theme["text"])
+    style.configure("TCombobox", fieldbackground=theme["field"])
+    style.configure(
+        "Treeview",
+        background=theme["field"],
+        foreground=theme["text"],
+        rowheight=22,
+        fieldbackground=theme["field"],
+    )
+    style.configure(
+        "Treeview.Heading",
+        background=theme["accent_soft"],
+        foreground=theme["accent_alt"],
+        font=("Helvetica Neue", 10, "bold"),
+    )
+    style.configure("TPanedwindow", background=theme["bg"])
+    style.configure("TNotebook", background=theme["bg"])
+    style.configure(
+        "TNotebook.Tab", background=theme["panel"], foreground=theme["text"], padding=(14, 6)
+    )
+    style.map(
+        "TNotebook.Tab",
+        background=[("selected", theme["accent_soft"])],
+        foreground=[("selected", theme["accent_alt"])],
+    )
+
+
+def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
+    """Build the read-only replay tab inside *parent*; returns widget handles."""
+
+    import tkinter as tk
+    from tkinter import ttk
+
+    state: Dict[str, Any] = {
+        "db_path": db_path,
+        "events": [],
+        "checkpoints": [],
+        "activity": [],
+        "run": None,
+        "stats": {},
+    }
+
+    # ------------------------------------------------------------- toolbar row
+    header = ttk.Frame(parent, style="Panel.TFrame", padding=(8, 8, 8, 4))
+    header.pack(fill=tk.X, padx=6, pady=(6, 2))
+    ttk.Label(header, text="Run:").pack(side=tk.LEFT)
+    run_combo = ttk.Combobox(header, width=42, state="readonly")
+    run_combo.pack(side=tk.LEFT, padx=(4, 10))
+
+    ttk.Label(header, text="Agent:").pack(side=tk.LEFT)
+    agent_var = tk.StringVar()
+    ttk.Entry(header, textvariable=agent_var, width=16).pack(side=tk.LEFT, padx=(4, 10))
+
+    ttk.Label(header, text="Category:").pack(side=tk.LEFT)
+    category_var = tk.StringVar(value="all")
+    ttk.Combobox(
+        header,
+        textvariable=category_var,
+        width=12,
+        state="readonly",
+        values=("all",) + tuple(CATEGORIES),
+    ).pack(side=tk.LEFT, padx=(4, 10))
+
+    errors_only = tk.BooleanVar(value=False)
+    include_payloads = tk.BooleanVar(value=False)
+    ttk.Checkbutton(header, text="errors only", variable=errors_only).pack(side=tk.LEFT)
+    ttk.Checkbutton(header, text="payloads", variable=include_payloads).pack(
+        side=tk.LEFT, padx=(8, 0)
+    )
+
+    ttk.Label(header, text="Detail:").pack(side=tk.LEFT, padx=(10, 2))
+    detail_var = tk.StringVar(value="redacted")
+    ttk.Combobox(
+        header,
+        textvariable=detail_var,
+        width=11,
+        state="readonly",
+        values=tuple(DETAIL_LEVELS),
+    ).pack(side=tk.LEFT)
+
+    ttk.Button(header, text="Refresh", command=lambda: refresh()).pack(side=tk.LEFT, padx=(12, 0))
+    ttk.Label(header, text=dashboard_report.CAT_NOTE, style="Cat.TLabel").pack(
+        side=tk.RIGHT, fill=tk.X, expand=True
+    )
+    ttk.Button(
+        header, text="Export report…", command=lambda: export_report(), style="Accent.TButton"
+    ).pack(side=tk.RIGHT, padx=(8, 0))
+
+    # -------------------------------------------------------------- cat banner
+    banner = ttk.Frame(parent, style="Panel.TFrame", padding=(8, 0, 8, 6))
+    banner.pack(fill=tk.X, padx=6)
+    ttk.Label(banner, text=dashboard_report.CAT_BANNER, style="Cat.TLabel").pack(side=tk.LEFT)
+
+    # ----------------------------------------------------------------- body
+    body = ttk.PanedWindow(parent, orient=tk.VERTICAL)
+    body.pack(fill=tk.BOTH, expand=True, padx=6, pady=(2, 4))
+
+    top = ttk.PanedWindow(body, orient=tk.HORIZONTAL)
+    events_frame = ttk.LabelFrame(top, text="Timeline")
+    detail_frame = ttk.LabelFrame(top, text="Event detail and checkpoints")
+    top.add(events_frame, weight=4)
+    top.add(detail_frame, weight=2)
+    body.add(top, weight=3)
+
+    events_columns = (
+        "seq", "time", "category", "event", "agent", "task", "status", "ms", "message",
+    )
+    events_tree = ttk.Treeview(events_frame, columns=events_columns, show="headings", height=16)
+    for column, label, width, anchor in (
+        ("seq", "#", 42, tk.E),
+        ("time", "time", 150, tk.W),
+        ("category", "category", 82, tk.W),
+        ("event", "event", 190, tk.W),
+        ("agent", "agent", 130, tk.W),
+        ("task", "task", 62, tk.W),
+        ("status", "status", 78, tk.W),
+        ("ms", "ms", 62, tk.E),
+        ("message", "what happened", 460, tk.W),
+    ):
+        events_tree.heading(column, text=label)
+        events_tree.column(
+            column, width=width, anchor=anchor, stretch=column == "message"
+        )
+    events_scroll = ttk.Scrollbar(events_frame, orient=tk.VERTICAL, command=events_tree.yview)
+    events_tree.configure(yscrollcommand=events_scroll.set)
+    events_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+    events_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+
+    detail_text = tk.Text(detail_frame, height=16, wrap=tk.WORD, state=tk.DISABLED)
+    detail_text.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
+    checkpoints_tree = ttk.Treeview(
+        detail_frame,
+        columns=("seq", "state", "agent", "task", "label"),
+        show="headings",
+        height=6,
+    )
+    for column, label, width in (
+        ("seq", "#", 42),
+        ("state", "state", 96),
+        ("agent", "agent", 110),
+        ("task", "task", 60),
+        ("label", "checkpoint", 260),
+    ):
+        checkpoints_tree.heading(column, text=label)
+        checkpoints_tree.column(column, width=width)
+    checkpoints_tree.pack(fill=tk.X, padx=4, pady=(4, 6))
+
+    activity_frame = ttk.LabelFrame(
+        body, text="What each agent was doing — moment by moment  ฅ^•ﻌ•^ฅ"
+    )
+    body.add(activity_frame, weight=2)
+    activity_columns = (
+        "agent", "count", "window", "now", "moments", "failures", "duration",
+    )
+    activity_tree = ttk.Treeview(
+        activity_frame, columns=activity_columns, show="headings", height=8
+    )
+    for column, label, width in (
+        ("agent", "agent", 150),
+        ("count", "moments", 62),
+        ("window", "first seen → last seen", 300),
+        ("now", "last action", 220),
+        ("moments", "by category", 200),
+        ("failures", "failures", 62),
+        ("duration", "duration", 90),
+    ):
+        activity_tree.heading(column, text=label)
+        activity_tree.column(
+            column, width=width, stretch=column in ("window", "now", "moments")
+        )
+    activity_scroll = ttk.Scrollbar(
+        activity_frame, orient=tk.VERTICAL, command=activity_tree.yview
+    )
+    activity_tree.configure(yscrollcommand=activity_scroll.set)
+    activity_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+    activity_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+
+    # ----------------------------------------------------------- navigation bar
+    nav = ttk.Frame(parent, padding=(6, 0, 6, 6))
+    nav.pack(fill=tk.X)
+    for label, mode in (
+        ("⏮ first", "first"),
+        ("◀ prev", "prev"),
+        ("next ▶", "next"),
+        ("last ⏭", "last"),
+        ("⚑ next failure", "failure"),
+        ("⛳ next checkpoint", "checkpoint"),
+    ):
+        ttk.Button(nav, text=label, command=lambda m=mode: navigate(m)).pack(side=tk.LEFT, padx=2)
+    status_var = tk.StringVar(value="no run selected")
+    ttk.Label(nav, textvariable=status_var, style="Title.TLabel").pack(side=tk.RIGHT)
+
+    for name, colour in _TAG_COLOURS.items():
+        events_tree.tag_configure(name, foreground=colour)
+    activity_tree.tag_configure("failed", foreground=dashboard_report.PINK_THEME["failed"])
+    activity_tree.tag_configure("ok", foreground=dashboard_report.PINK_THEME["completed"])
+
+    # ------------------------------------------------------------- behaviours
+    def set_status(text: str) -> None:
+        status_var.set(text)
+
+    def clear_all() -> None:
+        for tree in (events_tree, activity_tree, checkpoints_tree):
+            for item in tree.get_children():
+                tree.delete(item)
+        detail_text.configure(state=tk.NORMAL)
+        detail_text.delete("1.0", tk.END)
+        detail_text.configure(state=tk.DISABLED)
+        state["events"] = []
+        state["activity"] = []
+        state["checkpoints"] = []
+        state["run"] = None
+
+    def refresh() -> None:
+        run_key = run_combo.get() or "latest"
+        try:
+            with ReplayService(state["db_path"]) as service:
+                run = service.resolve_run(run_key)
+                if run is None:
+                    clear_all()
+                    set_status(f"no matching run for '{run_key}'")
+                    return
+                run_id = run["run_id"]
+                page = service.events(
+                    run_id,
+                    agent=agent_var.get().strip() or None,
+                    category=None
+                    if category_var.get() == "all"
+                    else category_var.get(),
+                    errors_only=errors_only.get(),
+                    limit=DEFAULT_PAGE_SIZE,
+                    include_payload=include_payloads.get(),
+                    detail=detail_var.get(),
+                )
+                events = list(page["events"])
+                checkpoints = service.checkpoints(run_id)
+                stats = service.stats(run_id)
+                runs = [item["run_id"] for item in service.runs(limit=50)["runs"]]
+        except Exception as exc:  # noqa: BLE001 - the UI must never crash the window
+            clear_all()
+            set_status(f"ERROR: {type(exc).__name__}: {exc}")
+            return
+
+        state.update(
+            {
+                "run": run,
+                "events": events,
+                "checkpoints": checkpoints,
+                "activity": dashboard_report.agent_activity(events),
+                "stats": stats,
+            }
+        )
+        run_combo.configure(values=runs)
+        fill_events()
+        fill_checkpoints()
+        fill_activity()
+        select(0)
+        set_status(
+            f"{run['run_id']} · {run['state']} · {len(events)} event(s) · "
+            f"{len(checkpoints)} checkpoint(s) · {detail_var.get()} detail"
+        )
+
+    def fill_events() -> None:
+        for item in events_tree.get_children():
+            events_tree.delete(item)
+        for index, event in enumerate(state["events"]):
+            events_tree.insert(
+                "",
+                tk.END,
+                iid=str(index),
+                values=(
+                    event.get("sequence"),
+                    _short_time(event.get("ts")),
+                    event.get("category"),
+                    event.get("event"),
+                    event.get("agent_id") or "-",
+                    event.get("task_id") or "-",
+                    event.get("status"),
+                    _format_ms(event.get("duration_ms")),
+                    (event.get("message") or "")[:200],
+                ),
+                tags=_tags(event),
+            )
+
+    def fill_checkpoints() -> None:
+        for item in checkpoints_tree.get_children():
+            checkpoints_tree.delete(item)
+        for checkpoint in state["checkpoints"]:
+            checkpoints_tree.insert(
+                "",
+                tk.END,
+                values=(
+                    checkpoint.get("sequence"),
+                    checkpoint.get("state"),
+                    checkpoint.get("agent_id") or "-",
+                    checkpoint.get("task_id") or "-",
+                    checkpoint.get("label"),
+                ),
+            )
+
+    def fill_activity() -> None:
+        for item in activity_tree.get_children():
+            activity_tree.delete(item)
+        for entry in state["activity"]:
+            current = entry.get("current") or {}
+            categories = ", ".join(
+                f"{name}: {count}" for name, count in sorted(entry["by_category"].items()) if count
+            )
+            window = (
+                f"{_short_time(entry.get('first_seen'))} → "
+                f"{_short_time(entry.get('last_seen'))}"
+            )
+            activity_tree.insert(
+                "",
+                tk.END,
+                iid=f"agent:{entry['agent']}",
+                values=(
+                    f"{dashboard_report.CATS[1].strip()} {entry['agent']}",
+                    entry["moment_count"],
+                    window,
+                    current.get("label") or current.get("event") or "-",
+                    categories or "-",
+                    entry["failures"],
+                    _format_ms(entry["total_duration_ms"]),
+                ),
+                tags=("failed",) if entry["failures"] else ("ok",),
+                open=True,
+            )
+            for index, moment in enumerate(entry["moments"], start=1):
+                activity_tree.insert(
+                    f"agent:{entry['agent']}",
+                    tk.END,
+                    values=(
+                        "    ↳",
+                        index,
+                        _short_time(moment.get("ts")),
+                        f"{moment.get('label') or moment.get('event')} → "
+                        f"{moment.get('status')}",
+                        moment.get("event"),
+                        "",
+                        _format_ms(moment.get("duration_ms")),
+                    ),
+                    tags=(moment.get("status"),)
+                    if moment.get("status") in _TAG_COLOURS
+                    else (),
+                )
+
+    def show_detail(event: Dict[str, Any]) -> None:
+        detail_text.configure(state=tk.NORMAL)
+        detail_text.delete("1.0", tk.END)
+        detail_text.insert(
+            tk.END, json.dumps(event, indent=2, default=str, sort_keys=True)
+        )
+        detail_text.configure(state=tk.DISABLED)
+
+    def select(index: int) -> None:
+        if not state["events"]:
+            return
+        index = max(0, min(index, len(state["events"]) - 1))
+        item = str(index)
+        if events_tree.exists(item):
+            events_tree.selection_set(item)
+            events_tree.focus(item)
+            events_tree.see(item)
+        show_detail(state["events"][index])
+
+    def navigate(mode: str) -> None:
+        selection = events_tree.selection()
+        current = int(selection[0]) if selection else -1
+        if mode == "first":
+            select(0)
+            return
+        if mode == "last":
+            select(len(state["events"]) - 1)
+            return
+        if mode == "prev":
+            select(current - 1)
+            return
+        if mode == "next":
+            select(current + 1)
+            return
+        predicate = (
+            (lambda event: event.get("status") in _FAILURE_STATUSES)
+            if mode == "failure"
+            else (lambda event: event.get("event") == "checkpoint")
+        )
+        for index in range(current + 1, len(state["events"])):
+            if predicate(state["events"][index]):
+                select(index)
+                return
+        set_status("no further match in this view")
+
+    def export_report() -> None:
+        from tkinter import filedialog
+
+        run = state.get("run") or {}
+        if not run:
+            set_status("nothing to export — select a run first")
+            return
+        path = filedialog.asksaveasfilename(
+            parent=parent,
+            defaultextension=".md",
+            filetypes=[("Markdown report", "*.md"), ("JSON bundle", "*.json")],
+            initialfile=f"{run['run_id']}-replay-report.md",
+            title="Export replay report for another agent",
+        )
+        if not path:
+            return
+        try:
+            with ReplayService(state["db_path"]) as service:
+                run_id = run["run_id"]
+                detail = detail_var.get()
+                events = service.events(run_id, limit=DEFAULT_PAGE_SIZE)["events"]
+                if path.lower().endswith((".md", ".markdown")):
+                    text = service.export_markdown(run_id, detail=detail)
+                    text += "\n" + dashboard_report.render_markdown_report(
+                        run,
+                        dashboard_report.agent_activity(events),
+                        checkpoints=service.checkpoints(run_id),
+                        stats=service.stats(run_id),
+                        errors=service.errors(run_id, include_payload=False)["errors"],
+                        models=service.models(run_id, include_payload=False),
+                        detail=detail,
+                    )
+                else:
+                    bundle = service.export_bundle(run_id, detail=detail)
+                    bundle["agent_activity"] = dashboard_report.agent_activity(events)
+                    text = json.dumps(bundle, indent=2, default=str)
+                Path(path).write_text(text, encoding="utf-8")
+            set_status(f"exported {path}")
+        except Exception as exc:  # noqa: BLE001 - the UI must never crash the window
+            set_status(f"export FAILED: {type(exc).__name__}: {exc}")
+
+    def on_event_selected(_event: Any = None) -> None:
+        selection = events_tree.selection()
+        if not selection:
+            return
+        index = int(selection[0])
+        if 0 <= index < len(state["events"]):
+            show_detail(state["events"][index])
+
+    def on_activity_selected(_event: Any = None) -> None:
+        selection = activity_tree.selection()
+        if not selection:
+            return
+        iid = selection[0]
+        if not iid.startswith("agent:"):
+            return
+        agent = iid[len("agent:"):]
+        for index, event in enumerate(state["events"]):
+            if (event.get("agent_id") or event.get("role")) == agent:
+                select(index)
+                return
+
+    events_tree.bind("<<TreeviewSelect>>", on_event_selected)
+    activity_tree.bind("<<TreeviewSelect>>", on_activity_selected)
+    run_combo.bind("<<ComboboxSelected>>", lambda _e: refresh())
+    for variable in (category_var, errors_only, include_payloads, detail_var):
+        try:
+            variable.trace_add("write", lambda *_a: refresh())
+        except Exception:  # pragma: no cover - Tk variable plumbing
+            pass
+    agent_var.trace_add("write", lambda *_a: parent.after_idle(refresh))
+
+    refresh()
+    return {"run_combo": run_combo, "refresh": refresh, "export": export_report}
+
+
+__all__ = ["apply_pink_theme", "build_replay_tab"]

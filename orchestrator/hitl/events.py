@@ -157,12 +157,22 @@ class StoreEventEmitter:
 
     def emit(self, event: ApprovalEvent) -> None:
         payload = event.to_dict()
+        # Attribute the event to the actor who caused it (the requesting agent
+        # for APPROVAL_REQUESTED, the approver for decisions), falling back to
+        # the orchestrator. Replay and the dashboard group by ``agent_id``, so
+        # this is what makes the approval trail readable per agent.
+        agent_id = (
+            event.actor
+            or payload.get("data", {}).get("requesting_agent")
+            or "orchestrator"
+        )
         self.store.record_event(
             event.run_id,
             self._LEVELS.get(event.event_type, "INFO"),
             event.event_type.lower(),
             f"{event.event_type}: approval {event.approval_id} is {event.status}",
             role="orchestrator",
+            agent_id=agent_id,
             task_id=event.task_id,
             data=payload,
         )
