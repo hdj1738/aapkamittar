@@ -85,6 +85,19 @@ _EVENT_CATEGORY = {
     "file_conflict_detected": GOVERNANCE,
     "approval_required": GOVERNANCE,
     "scope_violation": GOVERNANCE,
+    # governance — human-in-the-loop approval control plane (orchestrator/hitl).
+    # Names match the HITL event contract lower-cased by StoreEventEmitter.
+    "approval_requested": GOVERNANCE,
+    "approval_approved": GOVERNANCE,
+    "approval_rejected": GOVERNANCE,
+    "approval_expired": GOVERNANCE,
+    "approval_cancelled": GOVERNANCE,
+    "approval_changes_requested": GOVERNANCE,
+    # lifecycle — HITL pause/resume bookkeeping
+    "execution_paused": LIFECYCLE,
+    "execution_resumed": LIFECYCLE,
+    "execution_resume_failed": LIFECYCLE,
+    "execution_aborted": LIFECYCLE,
 }
 
 
@@ -177,6 +190,16 @@ EVENT_LABELS = {
     "file_conflict_detected": "file conflict",
     "approval_required": "approval required",
     "scope_violation": "scope violation",
+    "approval_requested": "approval requested",
+    "approval_approved": "approval granted",
+    "approval_rejected": "approval rejected",
+    "approval_expired": "approval expired",
+    "approval_cancelled": "approval cancelled",
+    "approval_changes_requested": "changes requested",
+    "execution_paused": "execution paused",
+    "execution_resumed": "execution resumed",
+    "execution_resume_failed": "resume failed",
+    "execution_aborted": "execution aborted",
     "file_changes_dropped": "file changes dropped",
     "qa_decision": "QA decision",
     "audit_decision": "audit decision",
@@ -223,6 +246,9 @@ _FAILURE_EVENTS = {
     "access_denied",
     "approval_required",
     "file_conflict_detected",
+    "approval_rejected",
+    "approval_expired",
+    "execution_resume_failed",
     "model_request_failed",
     "test_execution_error",
     "report_write_failed",
@@ -238,6 +264,9 @@ _WARN_EVENTS = {
     "cancel_requested",
     "model_retry",
     "model_fallback",
+    "approval_cancelled",
+    "approval_changes_requested",
+    "execution_aborted",
 }
 
 

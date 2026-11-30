@@ -6,11 +6,17 @@
 python3 -m unittest discover -s tests
 ```
 
-**Result:** 282 tests OK (16.7s)
+**Result:** 350 tests OK (~27 s) — measured after the merge into `main`
 
-- 172 original Phase 1 tests — unchanged, all pass
+- 172 original runtime/governance tests — unchanged, all pass
+- 35 Phase 1 observability tests — present after merge
 - 107 new HITL-specific tests — all pass
+- 33 conflict-detection tests — all pass
 - 3 governance preserved tests — all pass
+
+Earlier drafts of this file recorded 282 tests, which was measured before the
+Phase 1 observability suite existed and before the conflict-detection subsystem
+was added.
 
 ## Test breakdown
 
@@ -69,7 +75,7 @@ The original 172 Phase 1 tests still pass unchanged, confirming zero regression 
 - [x] Pause/resume through `OrchestratorControlAdapter` callback; native orchestrator owns execution
 - [x] API + CLI + dashboard all share the same `ApprovalService`; same authorization, validation, idempotency, audit rules
 - [x] Existing governance (manifest/interceptor) still independently authorizes every operation after HITL approval
-- [x] Full automated test coverage; existing 172-phase1 tests still pass (282 total)
+- [x] Full automated test coverage; existing tests still pass (350 total on `main`)
 
 ## 2. Agents involved
 
@@ -162,9 +168,11 @@ Total approximate token usage: ~1.2M input + ~800K output across the development
 
 ## 6. Test results
 
-- **282/282 tests pass** (16.757s full suite)
-- 172 original Phase 1 tests — unchanged, all pass
+- **350/350 tests pass** (~27 s full suite, on `main` after merge)
+- 172 original runtime/governance tests — unchanged, all pass
+- 35 Phase 1 observability tests — pass
 - 107 new HITL-specific tests — all pass
+- 33 conflict-detection tests — all pass
 - 3 governance preserved tests — all pass
 - Zero regressions
 
@@ -178,7 +186,7 @@ The independent Code Auditor should verify the following and record evidence:
 - [ ] No bugs: all state transitions are defined, legal, and tested
 - [ ] No security weaknesses: default-deny, governance_required, self-approval forbidden, no LLM involvement
 - [ ] No unnecessary complexity: each module has a single responsibility, clear boundaries
-- [ ] Exhaustive test coverage: 282 tests across models, store, service, policies, API, CLI, governance, frontend
+- [ ] Exhaustive test coverage: 350 tests across runtime, observability, models, store, service, policies, API, CLI, governance, frontend, conflict detection
 
 ### Known findings (documented, not blockers)
 

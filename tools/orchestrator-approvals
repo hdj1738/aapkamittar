@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Standalone launcher for the HITL approval control plane CLI.
 #
-# Registration with the native `python -m orchestrator` CLI is intentionally
-# not patched in (that entry point is shared with the Phase 1 workstream).
+# The HITL control plane is also reachable through the shared entry point:
+#   python -m orchestrator hitl <command> ...
+# This launcher exists so the subsystem can be used on its own.
 # See docs/hitl/CLI.md and docs/hitl/INTEGRATION.md.
 set -euo pipefail
 

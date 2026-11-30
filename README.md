@@ -25,9 +25,11 @@ production deployment.
 | `orchestrator/eventtypes.py` | Event taxonomy: categories, statuses, human-readable labels |
 | `orchestrator/replay.py` | Read-only replay service over the recorded state database |
 | `orchestrator/api.py` | Read-only HTTP replay API (standard library only) |
+| `orchestrator/hitl/` | Human-in-the-loop approval control plane (requests, decisions, pause/resume gate) |
+| `orchestrator/conflict_detection/` | File ownership registry, conflict detector, integration gate |
 | `mcp_governance/` | Permission manifest, interceptor, stdio proxy, trusted launcher |
 | `litellm/` | Gateway aliases, routing policy, validation |
-| `tests/` | Governance, launcher, proxy, orchestrator and dashboard tests |
+| `tests/` | Governance, launcher, proxy, orchestrator, dashboard, HITL and conflict tests |
 | `tools/gateway.sh` | Supervised LiteLLM launcher (`start`/`stop`/`status`/`run`) |
 | `tools/mock_run.py` | Offline 2/3-worker demo |
 | `liverun.md` | Monitored live-run report: findings, fixes, remaining issues |
@@ -205,6 +207,36 @@ so they cannot be recovered). The HTTP API binds to `127.0.0.1` and accepts an
 optional bearer token (`ORCHESTRATOR_API_TOKEN` or `--token`). All routes are
 `GET` and read-only.
 
+## Human-in-the-loop approvals and conflict detection
+
+Two subsystems are reachable from the same CLI. They store their state in their
+own namespaced SQLite tables (`hitl_*`, `conflict_*`) and never touch the
+Phase 1 event tables.
+
+```bash
+# Human-in-the-loop approval control plane
+.venv/bin/python -m orchestrator hitl pending
+.venv/bin/python -m orchestrator hitl create --agent system_architect \
+    --type shared_contract_change --risk high \
+    --target src/types/index.ts --run-id TASK-1 --task-id T1
+.venv/bin/python -m orchestrator hitl approve <approval-id>
+
+# File conflict detection and integration gate
+.venv/bin/python -m orchestrator conflicts --repo . branch --agent alice:feature/alice:/tmp/wt-alice
+.venv/bin/python -m orchestrator conflicts conflicts status
+```
+
+An approval pauses a run at a safe checkpoint, waits for a human decision
+(`approve`, `reject`, `request-changes`, `cancel`) and only then resumes or
+aborts through the orchestrator's own execution path. Approvals expire, and an
+expired request can never be approved. Decisions are durable and idempotent:
+two humans answering at once produce exactly one winner.
+
+`HITL_DB_PATH` overrides the standalone approval database; otherwise it follows
+the runtime state directory. Design notes: [`docs/hitl/`](docs/hitl/) and
+[`docs/conflict_detection/`](docs/conflict_detection/); the implementation
+record is [`humanloop.md`](humanloop.md).
+
 ## OpenCode MCP integration
 
 The project is already registered as an OpenCode MCP server:
@@ -243,7 +275,8 @@ authenticates against the trusted launcher instead and ignores that variable.
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Current state: **207 tests, all passing** (~13 s).
+Current state: **350 tests, all passing** (~27 s) — 172 runtime/governance,
+35 Phase 1 observability and 143 HITL/conflict-detection tests.
 
 Some launcher/proxy tests use a temporary Unix socket and local key material.
 They do not require `/var/run/mcp_governance` or OS service users.

@@ -1,6 +1,6 @@
 # CLI
 
-Standalone, independently packaged; **not** patched into `orchestrator/cli.py`. Follows existing conventions (`--json`, `--db`, `--actor`, `--role`, error to stderr, non-zero exit). Launcher `tools/orchestrator-approvals`.
+Registered in the shared entry point as `python -m orchestrator hitl …` (the two CLI grammars are kept separate, so the shared parser forwards the remaining arguments verbatim). Also runnable standalone as `python -m orchestrator.hitl …` or via `tools/orchestrator-approvals`. Follows existing conventions (`--json`, `--db`, `--actor`, `--role`, error to stderr, non-zero exit).
 
 ```bash
 python3 -m orchestrator.hitl [--db PATH] [--actor ID] [--role approver|agent|viewer]

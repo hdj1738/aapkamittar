@@ -1,8 +1,8 @@
 # Final Report — HITL + File Conflict Detection & Integration Gate
 
-**Branch:** `feature/hitl-control-plane`  
-**Generated:** Sun Nov 29 2026  
-**Status:** Complete, all tests pass, ready for review
+**Branch:** `feature/hitl-control-plane` (merged into `main`)  
+**Generated:** Sun Nov 29 2026 · **Merged & updated:** Mon Nov 30 2026  
+**Status:** Complete, all tests pass, merged into `main`
 
 ---
 
@@ -10,27 +10,32 @@
 
 Two independent subsystems have been implemented on the same branch:
 
-1. **HITL Approval Control Plane** (previously completed) — Human-in-the-Loop
-   approval requests, queues, decisions, rejection, cancellation, expiration,
-   pause/resume, CLI, HTTP API, and dashboard.
+1. **HITL Approval Control Plane** — Human-in-the-Loop approval requests,
+   queues, decisions, rejection, cancellation, expiration, pause/resume, CLI,
+   HTTP API, and dashboard.
 
-2. **File Conflict Detection & Integration Gate Engine** (this session) — File
-   ownership registry, Git-aware change detection, conflict classification,
-   integration gates, integration coordinator, CLI, and documentation.
+2. **File Conflict Detection & Integration Gate Engine** — File ownership
+   registry, Git-aware change detection, conflict classification, integration
+   gates, integration coordinator, CLI, and documentation.
 
-Both subsystems are self-contained, use namespaced SQLite tables (`hitl_*` and
-`conflict_*`), and modify **zero** tracked files. All 315 tests pass
-(282 original + 33 new conflict detection tests).
+Both subsystems are self-contained and use namespaced SQLite tables (`hitl_*`
+and `conflict_*`). The branch adds new files and modifies **zero** pre-existing
+files, which is why it merges into `main` with no conflicts.
+
+On merge the Phase 1 observability work is present, so the full suite is now
+**350 tests, all passing** (172 runtime/governance + 35 observability + 143
+HITL/conflict).
 
 ---
 
 ## Test Results
 
 ```
-python3 -m unittest discover -s tests  →  315 tests OK (20.4s)
+.venv/bin/python -m unittest discover -s tests -p "test_*.py"  →  350 tests OK (~27 s)
 ```
 
-- 172 original Phase 1 tests — unchanged, all pass
+- 172 original runtime/governance tests — unchanged, all pass
+- 35 Phase 1 observability tests — present after merge
 - 107 HITL-specific tests — all pass
 - 33 File Conflict Detection tests — all pass
 - Zero regressions
@@ -261,7 +266,7 @@ tools/orchestrator-conflicts <command>
 ## Steps to Merge Safely
 
 1. Review all new files in `orchestrator/conflict_detection/`
-2. Run `python3 -m unittest discover -s tests` → 315 OK
+2. Run `.venv/bin/python -m unittest discover -s tests -p "test_*.py"` → 350 OK
 3. Run `node --test frontend/src/features/approvals/` → 17 OK
 4. Apply migration: `sqlite3 .orchestrator/state.db < orchestrator/conflict_detection/migrations/` (none needed — store auto-applies)
 5. No changes to `orchestrator/cli.py` required — CLI is standalone

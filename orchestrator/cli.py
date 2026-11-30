@@ -498,6 +498,22 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     )
 
 
+def _cmd_hitl(args: argparse.Namespace) -> int:
+    """Forward to the standalone HITL CLI (``python -m orchestrator.hitl``)."""
+
+    from .hitl.cli import main as hitl_main
+
+    return int(hitl_main(list(getattr(args, "args", None) or [])))
+
+
+def _cmd_conflicts(args: argparse.Namespace) -> int:
+    """Forward to the conflict detection CLI (``python -m orchestrator.conflict_detection``)."""
+
+    from .conflict_detection.cli import main as conflicts_main
+
+    return int(conflicts_main(list(getattr(args, "args", None) or [])))
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m orchestrator",
@@ -556,6 +572,20 @@ def _parser() -> argparse.ArgumentParser:
     doctor = subparsers.add_parser("doctor", help="check runtime configuration and connectivity")
     _add_target_options(doctor)
     doctor.set_defaults(func=_cmd_doctor)
+
+    hitl = subparsers.add_parser(
+        "hitl",
+        help="human-in-the-loop approval control plane (see `hitl --help`)",
+    )
+    hitl.add_argument("args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
+    hitl.set_defaults(func=_cmd_hitl)
+
+    conflicts = subparsers.add_parser(
+        "conflicts",
+        help="file conflict detection and integration gate (see `conflicts --help`)",
+    )
+    conflicts.add_argument("args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
+    conflicts.set_defaults(func=_cmd_conflicts)
 
     history = subparsers.add_parser(
         "history", help="list recorded runs from the state database"
@@ -641,6 +671,21 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     load_dotenv()
+    # `hitl` and `conflicts` own their own option grammar, so they are forwarded
+    # verbatim instead of being re-declared here. Parser entries exist only so
+    # they appear in `python -m orchestrator --help`.
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if raw and raw[0] in ("hitl", "conflicts"):
+        command, rest = raw[0], raw[1:]
+        if command == "hitl":
+            from .hitl.cli import main as subsystem_main
+        else:
+            from .conflict_detection.cli import main as subsystem_main
+        try:
+            return int(subsystem_main(rest))
+        except KeyboardInterrupt:
+            print("\ninterrupted", file=sys.stderr)
+            return 130
     parser = _parser()
     args = parser.parse_args(argv)
     try:
