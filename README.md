@@ -22,6 +22,9 @@ production deployment.
 | Path | Purpose |
 |---|---|
 | `orchestrator/` | Runtime, planner, supervisor, governed tools, state, reports, dashboard |
+| `orchestrator/eventtypes.py` | Event taxonomy: categories, statuses, human-readable labels |
+| `orchestrator/replay.py` | Read-only replay service over the recorded state database |
+| `orchestrator/api.py` | Read-only HTTP replay API (standard library only) |
 | `mcp_governance/` | Permission manifest, interceptor, stdio proxy, trusted launcher |
 | `litellm/` | Gateway aliases, routing policy, validation |
 | `tests/` | Governance, launcher, proxy, orchestrator and dashboard tests |
@@ -177,6 +180,31 @@ Provider quota is **not** tracked live in SQLite. The dashboard labels configure
 limits and recorded usage, and points you to the provider/LiteLLM dashboard for
 remaining quota.
 
+## Observability and replay (Phase 1)
+
+Every run records structured events (lifecycle, model, tool and governance) with
+a stable `event_id`, a per-run `sequence`, a category, a status and an optional
+duration. Credential-shaped strings are redacted before persistence, and an
+event-log failure is counted rather than raised into the run loop.
+
+Historical runs remain readable. The replay service opens the state database in
+`mode=ro`, never re-executes a tool and never calls a model:
+
+```bash
+.venv/bin/python -m orchestrator history
+.venv/bin/python -m orchestrator timeline latest --limit 50
+.venv/bin/python -m orchestrator events latest --category model
+.venv/bin/python -m orchestrator replay latest
+.venv/bin/python -m orchestrator report latest --format markdown
+.venv/bin/python -m orchestrator serve --port 8765
+```
+
+Detail levels are `metadata` (no payloads), `redacted` (sanitized payloads, the
+default) and `full` (the same sanitized payloads; secrets were never persisted,
+so they cannot be recovered). The HTTP API binds to `127.0.0.1` and accepts an
+optional bearer token (`ORCHESTRATOR_API_TOKEN` or `--token`). All routes are
+`GET` and read-only.
+
 ## OpenCode MCP integration
 
 The project is already registered as an OpenCode MCP server:
@@ -215,7 +243,7 @@ authenticates against the trusted launcher instead and ignores that variable.
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Current state: **172 tests, all passing** (~6 s).
+Current state: **207 tests, all passing** (~13 s).
 
 Some launcher/proxy tests use a temporary Unix socket and local key material.
 They do not require `/var/run/mcp_governance` or OS service users.

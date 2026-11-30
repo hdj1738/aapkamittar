@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from . import __version__
@@ -272,6 +273,231 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     return 0
 
 
+def _replay_db(args: argparse.Namespace) -> str:
+    """Resolve the state database without requiring a valid manifest."""
+
+    state_dir = getattr(args, "state_dir", None)
+    workspace = getattr(args, "workspace", None)
+    base = (
+        Path(state_dir).expanduser()
+        if state_dir
+        else Path(workspace).expanduser() / ".orchestrator"
+        if workspace
+        else Path.cwd() / ".orchestrator"
+    )
+    return str(base / "state.db")
+
+
+def _print_event_line(event: Dict[str, Any]) -> None:
+    print(
+        f"{event.get('sequence'):>5} {str(event.get('ts'))[:26]:<26}"
+        f" {str(event.get('category') or '-'):<10}"
+        f" {str(event.get('event')):<28}"
+        f" {str(event.get('agent_id') or '-'):<18}"
+        f" {str(event.get('task_id') or '-'):<10}"
+        f" {str(event.get('status') or '-'):<10}"
+        f" {str(event.get('message') or '')[:80]}"
+    )
+
+
+def _cmd_history(args: argparse.Namespace) -> int:
+    from .replay import ReplayService
+
+    try:
+        with ReplayService(_replay_db(args)) as service:
+            data = service.runs(
+                limit=args.limit, offset=args.offset, state=args.state
+            )
+    except (FileNotFoundError, OSError) as exc:
+        return _print_error(str(exc))
+    if args.json:
+        print(json.dumps(data, indent=2, default=str))
+        return 0
+    if not data["runs"]:
+        print("no recorded runs")
+        return 0
+    print(f"{'TASK':<32} {'STATE':<10} {'UPDATED':<26} TASK")
+    for run in data["runs"]:
+        print(
+            f"{run['run_id']:<32} {run['state']:<10}"
+            f" {run['updated_at']:<26} {str(run['task'])[:60]}"
+        )
+    print(
+        f"\n{data['total']} run(s); showing {len(data['runs'])}"
+        f" from offset {data['offset']}"
+    )
+    return 0
+
+
+def _cmd_timeline(args: argparse.Namespace) -> int:
+    from .replay import ReplayService
+
+    try:
+        with ReplayService(_replay_db(args)) as service:
+            timeline = service.timeline(
+                args.run_id,
+                agent=args.agent,
+                category=args.category,
+                event_type=args.type,
+                errors_only=args.errors,
+                limit=args.limit,
+                offset=args.offset,
+                include_payload=args.include_payloads,
+            )
+    except (FileNotFoundError, OSError) as exc:
+        return _print_error(str(exc))
+    if timeline is None:
+        return _print_error(f"no matching run for '{args.run_id}'")
+    if args.json:
+        print(json.dumps(timeline, indent=2, default=str))
+        return 0
+    run = timeline["run"]
+    stats = timeline["stats"]
+    print(f"Run:   {run['run_id']} [{run['state']}] {str(run['task'])[:80]}")
+    print(
+        f"Stats: events={stats['events']} failures={stats['failures']}"
+        f" model_calls={stats['model_calls']} tool_calls={stats['tool_calls']}"
+        f" agents={stats['agent_count']}"
+    )
+    print(
+        f"{'SEQ':>5} {'TIME':<26} {'CAT':<10} {'EVENT':<28} {'AGENT':<18}"
+        f" {'TASK':<10} {'STATUS':<10} MESSAGE"
+    )
+    for event in timeline["events"]:
+        _print_event_line(event)
+        if args.include_payloads and event.get("payload"):
+            print(
+                "      payload:",
+                json.dumps(event["payload"], default=str)[:1000],
+            )
+    pagination = timeline["pagination"]
+    print(
+        f"\n{len(timeline['events'])} of {pagination['total']} event(s);"
+        f" has_more={pagination['has_more']}"
+    )
+    if timeline["checkpoints"]:
+        print("\nCheckpoints:")
+        for checkpoint in timeline["checkpoints"]:
+            print(
+                f"  seq={checkpoint['sequence']} {checkpoint['state']}"
+                f" {checkpoint['label']} [{checkpoint['agent_id'] or '-'}]"
+            )
+    return 0
+
+
+def _cmd_events(args: argparse.Namespace) -> int:
+    from .replay import ReplayService
+
+    try:
+        with ReplayService(_replay_db(args)) as service:
+            run = service.resolve_run(args.run_id)
+            if run is None:
+                return _print_error(f"no matching run for '{args.run_id}'")
+            page = service.events(
+                run["run_id"],
+                agent=args.agent,
+                category=args.category,
+                event_type=args.type,
+                status=args.status,
+                errors_only=args.errors,
+                limit=args.limit,
+                offset=args.offset,
+                include_payload=args.include_payloads,
+                detail=args.detail,
+            )
+    except (FileNotFoundError, OSError) as exc:
+        return _print_error(str(exc))
+    if args.json:
+        print(json.dumps(page, indent=2, default=str))
+        return 0
+    for event in page["events"]:
+        _print_event_line(event)
+        if args.include_payloads and event.get("payload"):
+            print(
+                "      payload:",
+                json.dumps(event["payload"], default=str)[:1000],
+            )
+    print(
+        f"\n{len(page['events'])} of {page['total']} event(s);"
+        f" has_more={page['has_more']}"
+    )
+    return 0
+
+
+def _cmd_replay(args: argparse.Namespace) -> int:
+    from .replay import ReplayService
+
+    try:
+        with ReplayService(_replay_db(args)) as service:
+            if args.json:
+                bundle = service.export_bundle(
+                    args.run_id, detail=args.detail
+                )
+                print(json.dumps(bundle, indent=2, default=str))
+                return 0
+            timeline = service.timeline(args.run_id, limit=args.limit)
+    except (FileNotFoundError, OSError) as exc:
+        return _print_error(str(exc))
+    if timeline is None:
+        return _print_error(f"no matching run for '{args.run_id}'")
+    run = timeline["run"]
+    stats = timeline["stats"]
+    print(f"Run:   {run['run_id']} [{run['state']}] {str(run['task'])[:80]}")
+    print(
+        f"Stats: events={stats['events']} failures={stats['failures']}"
+        f" model_calls={stats['model_calls']} tool_calls={stats['tool_calls']}"
+        f" agents={', '.join(stats['agents']) or 'none'}"
+    )
+    print("\nRecent events:")
+    for event in timeline["events"][-10:]:
+        _print_event_line(event)
+    if timeline["checkpoints"]:
+        print("\nCheckpoints:")
+        for checkpoint in timeline["checkpoints"]:
+            print(
+                f"  seq={checkpoint['sequence']} {checkpoint['state']}"
+                f" {checkpoint['label']} [{checkpoint['agent_id'] or '-'}]"
+            )
+    return 0
+
+
+def _cmd_report(args: argparse.Namespace) -> int:
+    from .replay import ReplayService
+
+    try:
+        with ReplayService(_replay_db(args)) as service:
+            fmt = args.format
+            if args.out:
+                path = service.export_to_file(
+                    args.run_id, args.out, fmt=fmt, detail=args.detail
+                )
+                print(path)
+            elif fmt in ("md", "markdown"):
+                print(service.export_markdown(args.run_id, detail=args.detail))
+            else:
+                print(
+                    json.dumps(
+                        service.export_bundle(args.run_id, detail=args.detail),
+                        indent=2,
+                        default=str,
+                    )
+                )
+    except (FileNotFoundError, OSError, ValueError) as exc:
+        return _print_error(str(exc))
+    return 0
+
+
+def _cmd_serve(args: argparse.Namespace) -> int:
+    from .api import serve
+
+    return serve(
+        _replay_db(args),
+        host=args.host,
+        port=args.port,
+        token=args.token,
+    )
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m orchestrator",
@@ -330,6 +556,85 @@ def _parser() -> argparse.ArgumentParser:
     doctor = subparsers.add_parser("doctor", help="check runtime configuration and connectivity")
     _add_target_options(doctor)
     doctor.set_defaults(func=_cmd_doctor)
+
+    history = subparsers.add_parser(
+        "history", help="list recorded runs from the state database"
+    )
+    _add_target_options(history)
+    history.add_argument("--limit", type=int, default=50)
+    history.add_argument("--offset", type=int, default=0)
+    history.add_argument("--state", default=None, help="filter by run state")
+    history.add_argument("--json", action="store_true")
+    history.set_defaults(func=_cmd_history)
+
+    timeline = subparsers.add_parser(
+        "timeline", help="show the ordered execution timeline for a run"
+    )
+    _add_target_options(timeline)
+    timeline.add_argument("run_id", nargs="?", default="latest")
+    timeline.add_argument("--agent", default=None)
+    timeline.add_argument("--category", default=None)
+    timeline.add_argument("--type", dest="type", default=None)
+    timeline.add_argument("--errors", action="store_true")
+    timeline.add_argument("--limit", type=int, default=200)
+    timeline.add_argument("--offset", type=int, default=0)
+    timeline.add_argument("--include-payloads", action="store_true")
+    timeline.add_argument("--json", action="store_true")
+    timeline.set_defaults(func=_cmd_timeline)
+
+    events = subparsers.add_parser(
+        "events", help="query structured events for a run"
+    )
+    _add_target_options(events)
+    events.add_argument("run_id", nargs="?", default="latest")
+    events.add_argument("--agent", default=None)
+    events.add_argument("--category", default=None)
+    events.add_argument("--type", dest="type", default=None)
+    events.add_argument("--status", default=None)
+    events.add_argument("--errors", action="store_true")
+    events.add_argument("--limit", type=int, default=200)
+    events.add_argument("--offset", type=int, default=0)
+    events.add_argument(
+        "--detail", choices=("metadata", "redacted", "full"), default=None
+    )
+    events.add_argument("--include-payloads", action="store_true")
+    events.add_argument("--json", action="store_true")
+    events.set_defaults(func=_cmd_events)
+
+    replay = subparsers.add_parser(
+        "replay", help="summarize a recorded run or export its bundle"
+    )
+    _add_target_options(replay)
+    replay.add_argument("run_id", nargs="?", default="latest")
+    replay.add_argument("--limit", type=int, default=20)
+    replay.add_argument(
+        "--detail", choices=("metadata", "redacted", "full"), default="redacted"
+    )
+    replay.add_argument("--json", action="store_true")
+    replay.set_defaults(func=_cmd_replay)
+
+    report = subparsers.add_parser(
+        "report", help="export a run report as JSON or Markdown"
+    )
+    _add_target_options(report)
+    report.add_argument("run_id", nargs="?", default="latest")
+    report.add_argument(
+        "--format", choices=("json", "markdown", "md"), default="json"
+    )
+    report.add_argument("--out", default=None, help="write to this path")
+    report.add_argument(
+        "--detail", choices=("metadata", "redacted", "full"), default="redacted"
+    )
+    report.set_defaults(func=_cmd_report)
+
+    serve = subparsers.add_parser(
+        "serve", help="run the read-only replay HTTP API"
+    )
+    _add_target_options(serve)
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8765)
+    serve.add_argument("--token", default=None)
+    serve.set_defaults(func=_cmd_serve)
 
     return parser
 

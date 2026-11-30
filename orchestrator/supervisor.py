@@ -107,6 +107,15 @@ class Supervisor:
             log.info("already_terminal", f"run is already {run['state']}; nothing to execute")
             return self._result(run_id)
 
+        self.tools.event_sink = log.record
+        log.record(
+            "run_started",
+            f"run started: {str(run['task'])[:200]}",
+            role="orchestrator",
+            category="lifecycle",
+            status="started",
+        )
+
         self._run_id = run_id
         self._steps = 0
         self._deadline = time.monotonic() + self.config.run_timeout
@@ -187,6 +196,15 @@ class Supervisor:
                 f" {outcome.attempts} attempt(s)",
                 role="task_planner",
                 data={"tasks": [task.task_id for task in outcome.plan.tasks]},
+            )
+            log.checkpoint(
+                "plan accepted",
+                state=RunState.READY,
+                agent_id="orchestrator",
+                metadata={
+                    "tasks": [task.task_id for task in outcome.plan.tasks],
+                    "attempts": outcome.attempts,
+                },
             )
             self._transition(run_id, RunState.READY, "plan validated", log)
             state = RunState.READY
@@ -433,6 +451,21 @@ class Supervisor:
                     run_id, task_id, decision="ACCEPT"
                 )
                 self.store.set_subtask_state(run_id, task_id, "COMPLETED", "accepted")
+                log.record(
+                    "agent_completed",
+                    f"{fresh['role']} completed {task_id}",
+                    role=fresh["role"],
+                    task_id=task_id,
+                    category="lifecycle",
+                    status="completed",
+                )
+                log.checkpoint(
+                    f"{task_id} completed",
+                    state=RunState.RUNNING,
+                    agent_id=fresh["role"],
+                    task_id=task_id,
+                    metadata={"decision": "ACCEPT"},
+                )
                 return
             if decision == "BLOCK":
                 self.store.save_subtask_results(
@@ -442,6 +475,16 @@ class Supervisor:
                     last_error="; ".join(reasons)[:2000] or "blocked by review",
                 )
                 self.store.set_subtask_state(run_id, task_id, "BLOCKED", "review blocked")
+                log.record(
+                    "agent_blocked",
+                    f"{fresh['role']} blocked on {task_id}:"
+                    f" {'; '.join(reasons[:4])}",
+                    level="ERROR",
+                    role=fresh["role"],
+                    task_id=task_id,
+                    category="lifecycle",
+                    status="blocked",
+                )
                 return
             if decision == "REJECT":
                 self.store.save_subtask_results(
@@ -451,6 +494,15 @@ class Supervisor:
                     last_error="; ".join(reasons)[:2000] or "rejected by review",
                 )
                 self.store.set_subtask_state(run_id, task_id, "FAILED", "review rejected")
+                log.record(
+                    "agent_failed",
+                    f"{fresh['role']} failed {task_id}: {'; '.join(reasons[:4])}",
+                    level="ERROR",
+                    role=fresh["role"],
+                    task_id=task_id,
+                    category="lifecycle",
+                    status="failed",
+                )
                 return
 
             # REQUEST_REWORK
@@ -500,6 +552,14 @@ class Supervisor:
         task_id = task["task_id"]
         role = task["role"]
         attempt = int(task["attempts"]) + 1
+        log.record(
+            "agent_started",
+            f"{role} started {task_id} (attempt {attempt})",
+            role=role,
+            task_id=task_id,
+            category="lifecycle",
+            status="started",
+        )
         self.store.increment_subtask_attempt(run_id, task_id, rework=False)
 
         dependency_results = self._dependency_results(run_id, task)
@@ -1234,6 +1294,38 @@ class Supervisor:
                 f"{previous} -> {target}: {reason}",
                 role="orchestrator",
             )
+        log.checkpoint(
+            f"run {target.lower()}",
+            state=target,
+            agent_id="orchestrator",
+            metadata={"reason": reason},
+        )
+        if target == RunState.COMPLETED:
+            log.record(
+                "run_completed",
+                f"run completed: {reason}",
+                role="orchestrator",
+                category="lifecycle",
+                status="completed",
+            )
+        elif target == RunState.CANCELLED:
+            log.record(
+                "run_cancelled",
+                f"run cancelled: {reason}",
+                level="WARN",
+                role="orchestrator",
+                category="lifecycle",
+                status="cancelled",
+            )
+        else:
+            log.record(
+                "run_failed",
+                f"run ended {target}: {reason}",
+                level="ERROR",
+                role="orchestrator",
+                category="lifecycle",
+                status="failed" if target == RunState.FAILED else "blocked",
+            )
         self._write_report(run_id, log)
 
     def _write_report(self, run_id: str, log: EventLog) -> None:
@@ -1272,11 +1364,51 @@ class Supervisor:
                 records = self.router.records[self._model_logged:]
                 self._model_logged = len(self.router.records)
         for record in records:
-            log.info(
+            role = record.get("role")
+            alias = record.get("model_alias")
+            provider = record.get("provider")
+            duration = record.get("duration_ms")
+            ok = bool(record.get("ok", True))
+            common = dict(record)
+            log.record(
+                "model_request_started",
+                f"{alias} request started",
+                role=role,
+                payload={**common, "phase": "started"},
+                category="model",
+                status="started",
+            )
+            if ok:
+                log.record(
+                    "model_request_completed",
+                    f"{alias} ({provider}) completed in {duration}ms",
+                    role=role,
+                    payload={**common, "phase": "completed"},
+                    category="model",
+                    status="completed",
+                    duration_ms=duration,
+                )
+            else:
+                log.record(
+                    "model_request_failed",
+                    f"{alias} ({provider}) failed:"
+                    f" {record.get('error_message') or record.get('error')}",
+                    level="ERROR",
+                    role=role,
+                    payload={**common, "phase": "failed"},
+                    category="model",
+                    status="failed",
+                    duration_ms=duration,
+                )
+            # Keep the legacy aggregate event: reporting and the live dashboard
+            # read ``model_call`` and must remain backward compatible.
+            log.record(
                 "model_call",
-                f"{record.get('model_alias')} ({record.get('provider')})"
-                f" attempt={record.get('attempt')} ok={record.get('ok')}"
-                f" {record.get('duration_ms')}ms",
-                role=record.get("role"),
-                data=record,
+                f"{alias} ({provider}) attempt={record.get('attempt')} ok={ok}"
+                f" {duration}ms",
+                role=role,
+                payload=common,
+                category="model",
+                status="completed" if ok else "failed",
+                duration_ms=duration,
             )

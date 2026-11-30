@@ -20,7 +20,7 @@ import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .config import RuntimeConfig
 from .errors import ErrorCategory, OrchestratorError, ToolDenied
@@ -146,6 +146,19 @@ class GovernedTools:
         self.workspace = str(Path(config.workspace).resolve())
         self.interceptor = interceptor_module()
         self._request_counter = 0
+        #: Optional ``EventLog.record``-compatible sink for observability.
+        self.event_sink: Optional[Callable[..., Any]] = None
+
+    # -------------------------------------------------------------- observability
+    def _emit(self, event: str, message: str = "", **kwargs: Any) -> None:
+        sink = self.event_sink
+        if sink is None:
+            return
+        try:
+            sink(event, message, **kwargs)
+        except Exception:
+            # Tool observability must never break an operation.
+            pass
 
     # ------------------------------------------------------------------ policy
     def _next_id(self, prefix: str) -> str:
@@ -177,6 +190,33 @@ class GovernedTools:
             data = data if isinstance(data, dict) else {}
             decision = str(data.get("decision") or "DENY")
             message = str(error.get("message") if isinstance(error, dict) else error)
+            self._emit(
+                "permission_check",
+                f"{method} {decision.lower()}: {message}",
+                role=role,
+                payload={
+                    "method": method,
+                    "role": role,
+                    "decision": decision,
+                    "reason": message,
+                },
+                category="governance",
+                status="denied" if decision.upper() != "ALLOW" else "completed",
+            )
+            self._emit(
+                "tool_permission_denied",
+                f"{method} denied for {role}: {message}",
+                level="ERROR",
+                role=role,
+                payload={
+                    "tool": method,
+                    "role": role,
+                    "decision": decision,
+                    "reason": message,
+                },
+                category="governance",
+                status="denied",
+            )
             return ToolOutcome(
                 ok=False,
                 data=data,
@@ -184,6 +224,14 @@ class GovernedTools:
                 category=data.get("category"),
                 decision=decision,
             )
+        self._emit(
+            "permission_check",
+            f"{method} allowed",
+            role=role,
+            payload={"method": method, "role": role, "decision": "ALLOW"},
+            category="governance",
+            status="completed",
+        )
         return ToolOutcome(ok=True, decision="ALLOW")
 
     # ------------------------------------------------------------------ paths
@@ -283,8 +331,31 @@ class GovernedTools:
         target = self.relative(path)
         created = not path.exists()
         method = "files.create" if created else "files.write"
+        self._emit(
+            "tool_call_started",
+            f"{method} {target}",
+            role=role,
+            payload={"tool": method, "path": target, "role": role},
+            category="tool",
+            status="started",
+        )
         outcome = self._intercept(role, method, {"path": target, "content_length": len(encoded)})
         if not outcome.ok:
+            self._emit(
+                "tool_call_failed",
+                f"{method} {target} denied",
+                level="ERROR",
+                role=role,
+                payload={
+                    "tool": method,
+                    "path": target,
+                    "role": role,
+                    "error": outcome.error,
+                    "decision": outcome.decision,
+                },
+                category="tool",
+                status="denied",
+            )
             raise ToolDenied(
                 f"role '{role}' may not {method.split('.')[1]} '{target}': {outcome.error}",
                 detail={
@@ -298,9 +369,32 @@ class GovernedTools:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding="utf-8")
         except OSError as exc:
+            self._emit(
+                "tool_call_failed",
+                f"{method} {target} failed",
+                level="ERROR",
+                role=role,
+                payload={"tool": method, "path": target, "role": role, "error": str(exc)},
+                category="tool",
+                status="failed",
+            )
             raise OrchestratorError(
                 ErrorCategory.TOOL_UNAVAILABLE, f"unable to write {target}: {exc}"
             ) from exc
+        self._emit(
+            "tool_call_completed",
+            f"{method} {target}",
+            role=role,
+            payload={
+                "tool": method,
+                "path": target,
+                "role": role,
+                "created": created,
+                "bytes": len(encoded),
+            },
+            category="tool",
+            status="completed",
+        )
         return target, created
 
     def apply_file_changes(self, role: str, changes: Any) -> FileChangeResult:

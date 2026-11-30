@@ -39,9 +39,9 @@ _ROUTING_PATH = _KIT_ROOT / "litellm" / "routing.py"
 _LITELLM_CONFIG = _KIT_ROOT / "litellm" / "config.yaml"
 
 _REDACT_PATTERNS = (
-    re.compile(r"(?i)((?:api[_-]?key|secret|password|token|authorization)\s*[=:]\s*)([^\s&;,]+)"),
     re.compile(r"\bsk-[A-Za-z0-9_-]{8,}"),
     re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+"),
+    re.compile(r"(?i)((?:api[_-]?key|secret|password|token|authorization)\s*[=:]\s*)([^\s&;,]+)"),
 )
 
 

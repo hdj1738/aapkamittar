@@ -18,8 +18,9 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .contracts import Plan, PlannedTask
 from .errors import ErrorCategory, OrchestratorError
+from .eventtypes import categorize, is_failure, label_for, status_for
 
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"
 
 
 def utc_now() -> str:
@@ -222,13 +223,47 @@ CREATE TABLE IF NOT EXISTS events (
     role TEXT,
     task_id TEXT,
     message TEXT NOT NULL,
-    data_json TEXT
+    data_json TEXT,
+    duration_ms INTEGER,
+    event_id TEXT,
+    sequence INTEGER,
+    agent_id TEXT,
+    category TEXT,
+    status TEXT,
+    payload_json TEXT,
+    correlation_id TEXT
+);
+CREATE TABLE IF NOT EXISTS checkpoints (
+    checkpoint_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    sequence INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    agent_id TEXT,
+    task_id TEXT,
+    label TEXT NOT NULL,
+    metadata_json TEXT,
+    created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_events_run ON events(run_id, id);
+CREATE INDEX IF NOT EXISTS idx_events_sequence ON events(run_id, sequence);
+CREATE INDEX IF NOT EXISTS idx_checkpoints_run ON checkpoints(run_id, sequence);
 CREATE INDEX IF NOT EXISTS idx_subtasks_run ON subtasks(run_id);
 CREATE INDEX IF NOT EXISTS idx_transitions_run ON transitions(run_id, id);
 CREATE INDEX IF NOT EXISTS idx_runs_state ON runs(state, updated_at);
 """
+
+#: Columns added by schema v2. They are added with ``ALTER TABLE`` when an
+#: older database is opened, so historical rows are preserved.
+_EVENT_V2_COLUMNS = {
+    "sequence": "INTEGER",
+    "agent_id": "TEXT",
+    "category": "TEXT",
+    "status": "TEXT",
+    "payload_json": "TEXT",
+    "correlation_id": "TEXT",
+    "duration_ms": "INTEGER",
+    "event_id": "TEXT",
+}
 
 _RUN_UPDATE_FIELDS = {
     "state",
@@ -258,6 +293,7 @@ class Store:
             self._conn.execute("PRAGMA busy_timeout=30000")
             with self._conn:
                 self._conn.executescript(_SCHEMA)
+                self._migrate_events()
                 self._conn.execute(
                     "INSERT OR REPLACE INTO meta(key, value) VALUES('schema_version', ?)",
                     (SCHEMA_VERSION,),
@@ -267,6 +303,69 @@ class Store:
                 ErrorCategory.PERSISTENCE_FAILURE,
                 f"unable to initialise the state database: {exc}",
             ) from exc
+
+    def _migrate_events(self) -> None:
+        """Additive v1 -> v2 upgrade for the events table.
+
+        Existing rows are kept verbatim; the new columns are back-filled so
+        historical runs are classified and ordered without a rewrite.
+        """
+
+        columns = {
+            str(row["name"])
+            for row in self._conn.execute("PRAGMA table_info(events)").fetchall()
+        }
+        for name, declaration in _EVENT_V2_COLUMNS.items():
+            if name not in columns:
+                self._conn.execute(
+                    f"ALTER TABLE events ADD COLUMN {name} {declaration}"
+                )
+        rows = self._conn.execute(
+            "SELECT id, level, event, role, data_json, sequence, event_id,"
+            " agent_id, category, status, payload_json FROM events"
+            " WHERE sequence IS NULL OR event_id IS NULL OR agent_id IS NULL"
+            " OR category IS NULL OR status IS NULL"
+            " OR (payload_json IS NULL AND data_json IS NOT NULL)"
+        ).fetchall()
+        for row in rows:
+            updates: Dict[str, Any] = {}
+            if row["sequence"] is None:
+                updates["sequence"] = int(row["id"])
+            if not row["event_id"]:
+                updates["event_id"] = f"EVT-{int(row['id'])}"
+            if row["agent_id"] is None:
+                updates["agent_id"] = row["role"]
+            if row["category"] is None:
+                updates["category"] = categorize(row["event"])
+            if row["status"] is None:
+                updates["status"] = status_for(row["event"], row["level"])
+            if row["payload_json"] is None and row["data_json"] is not None:
+                updates["payload_json"] = row["data_json"]
+            if updates:
+                assignments = ", ".join(f"{key} = ?" for key in updates)
+                self._conn.execute(
+                    f"UPDATE events SET {assignments} WHERE id = ?",
+                    list(updates.values()) + [int(row["id"])],
+                )
+
+    def _next_sequence_locked(self, run_id: str) -> int:
+        """Next per-run event/checkpoint sequence. Caller holds ``self._lock``."""
+
+        event_row = self._conn.execute(
+            "SELECT MAX(sequence) AS value FROM events WHERE run_id = ?", (run_id,)
+        ).fetchone()
+        checkpoint_row = self._conn.execute(
+            "SELECT MAX(sequence) AS value FROM checkpoints WHERE run_id = ?", (run_id,)
+        ).fetchone()
+        highest = max(
+            int(event_row["value"] or 0) if event_row else 0,
+            int(checkpoint_row["value"] or 0) if checkpoint_row else 0,
+        )
+        return highest + 1
+
+    def next_sequence(self, run_id: str) -> int:
+        with self._lock:
+            return self._next_sequence_locked(run_id)
 
     # ------------------------------------------------------------------ config
     def schema_version(self) -> Optional[str]:
@@ -447,6 +546,60 @@ class Store:
                     ),
                 )
 
+    def record_checkpoint(
+        self,
+        run_id: str,
+        label: str,
+        state: str,
+        *,
+        agent_id: Optional[str] = None,
+        task_id: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+        checkpoint_id: Optional[str] = None,
+    ) -> str:
+        with self._lock, self._conn:
+            sequence = self._next_sequence_locked(run_id)
+            identifier = checkpoint_id or f"CKPT-{uuid.uuid4().hex}"
+            self._conn.execute(
+                "INSERT INTO checkpoints(checkpoint_id, run_id, sequence, state,"
+                " agent_id, task_id, label, metadata_json, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    identifier,
+                    run_id,
+                    sequence,
+                    state,
+                    agent_id,
+                    task_id,
+                    label,
+                    _json(metadata) if metadata is not None else None,
+                    utc_now(),
+                ),
+            )
+        return identifier
+
+    def checkpoints(self, run_id: str) -> List[Dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM checkpoints WHERE run_id = ?"
+                " ORDER BY sequence ASC, checkpoint_id ASC",
+                (run_id,),
+            ).fetchall()
+        return [
+            {
+                "checkpoint_id": row["checkpoint_id"],
+                "run_id": row["run_id"],
+                "sequence": int(row["sequence"]),
+                "state": row["state"],
+                "agent_id": row["agent_id"],
+                "task_id": row["task_id"],
+                "label": row["label"],
+                "metadata": _loads(row["metadata_json"]) or {},
+                "created_at": row["created_at"],
+            }
+            for row in rows
+        ]
+
     def subtasks(self, run_id: str) -> List[Dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute(
@@ -539,11 +692,26 @@ class Store:
         role: Optional[str] = None,
         task_id: Optional[str] = None,
         data: Optional[Dict[str, Any]] = None,
-    ) -> None:
+        payload: Optional[Dict[str, Any]] = None,
+        duration_ms: Optional[int] = None,
+        category: Optional[str] = None,
+        status: Optional[str] = None,
+        correlation_id: Optional[str] = None,
+        event_id: Optional[str] = None,
+        agent_id: Optional[str] = None,
+    ) -> str:
+        effective_payload = payload if payload is not None else data
+        resolved_agent = agent_id if agent_id is not None else role
+        resolved_category = categorize(event, category)
+        resolved_status = status_for(event, level, status)
         with self._lock, self._conn:
+            sequence = self._next_sequence_locked(run_id)
+            identifier = event_id or f"EVT-{uuid.uuid4().hex}"
             self._conn.execute(
-                "INSERT INTO events(run_id, ts, level, event, role, task_id, message, data_json)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO events(run_id, ts, level, event, role, task_id,"
+                " message, data_json, payload_json, duration_ms, sequence,"
+                " event_id, agent_id, category, status, correlation_id)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     run_id,
                     utc_now(),
@@ -552,29 +720,119 @@ class Store:
                     role,
                     task_id,
                     message[:4000],
-                    _json(data) if data else None,
+                    _json(effective_payload) if effective_payload else None,
+                    _json(effective_payload) if effective_payload else None,
+                    duration_ms,
+                    sequence,
+                    identifier,
+                    resolved_agent,
+                    resolved_category,
+                    resolved_status,
+                    correlation_id,
                 ),
             )
+        return identifier
 
     def events(self, run_id: str, limit: int = 500) -> List[Dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM events WHERE run_id = ? ORDER BY id ASC LIMIT ?",
+                "SELECT * FROM events WHERE run_id = ?"
+                " ORDER BY COALESCE(sequence, id) ASC, id ASC LIMIT ?",
                 (run_id, max(1, int(limit))),
             ).fetchall()
-        return [
-            {
-                "id": row["id"],
-                "ts": row["ts"],
-                "level": row["level"],
-                "event": row["event"],
-                "role": row["role"],
-                "task_id": row["task_id"],
-                "message": row["message"],
-                "data": _loads(row["data_json"]),
-            }
-            for row in rows
-        ]
+        return [self._row_to_event(row) for row in rows]
+
+    def query_events(
+        self,
+        run_id: str,
+        *,
+        agent: Optional[str] = None,
+        category: Optional[str] = None,
+        event_type: Optional[str] = None,
+        status: Optional[str] = None,
+        errors_only: bool = False,
+        limit: Optional[int] = None,
+        offset: int = 0,
+        include_payload: bool = True,
+    ) -> List[Dict[str, Any]]:
+        events = self.events(run_id, limit=1_000_000)
+        filtered: List[Dict[str, Any]] = []
+        for event in events:
+            if agent and (event.get("agent_id") or event.get("role")) != agent:
+                continue
+            if category and event.get("category") != category:
+                continue
+            if event_type and event.get("event") != event_type:
+                continue
+            if status and event.get("status") != status:
+                continue
+            if errors_only:
+                failure = is_failure(event.get("event"), event.get("level"))
+                if not failure and event.get("status") not in (
+                    "failed",
+                    "denied",
+                    "error",
+                    "blocked",
+                ):
+                    continue
+            filtered.append(event)
+        start = max(0, int(offset or 0))
+        if limit is not None:
+            filtered = filtered[start : start + max(0, int(limit))]
+        else:
+            filtered = filtered[start:]
+        if not include_payload:
+            for event in filtered:
+                event["payload"] = None
+                event["data"] = None
+        return filtered
+
+    def count_events(
+        self,
+        run_id: str,
+        *,
+        agent: Optional[str] = None,
+        category: Optional[str] = None,
+        event_type: Optional[str] = None,
+        status: Optional[str] = None,
+        errors_only: bool = False,
+    ) -> int:
+        return len(
+            self.query_events(
+                run_id,
+                agent=agent,
+                category=category,
+                event_type=event_type,
+                status=status,
+                errors_only=errors_only,
+                include_payload=False,
+            )
+        )
+
+    def _row_to_event(self, row: sqlite3.Row) -> Dict[str, Any]:
+        payload = _loads(row["payload_json"])
+        if payload is None:
+            payload = _loads(row["data_json"])
+        agent_id = row["agent_id"] if row["agent_id"] is not None else row["role"]
+        return {
+            "id": row["id"],
+            "event_id": row["event_id"] or f"EVT-{row['id']}",
+            "sequence": int(row["sequence"] if row["sequence"] is not None else row["id"]),
+            "ts": row["ts"],
+            "level": row["level"],
+            "event": row["event"],
+            "label": label_for(row["event"]),
+            "category": categorize(row["event"], row["category"]),
+            "status": status_for(row["event"], row["level"], row["status"]),
+            "duration_ms": row["duration_ms"],
+            "agent_id": agent_id,
+            "role": row["role"] if row["role"] is not None else agent_id,
+            "task_id": row["task_id"],
+            "correlation_id": row["correlation_id"],
+            "message": row["message"],
+            "data": payload,
+            "payload": payload,
+        }
 
     # ---------------------------------------------------------------- mapping
     @staticmethod
