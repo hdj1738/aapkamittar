@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Standalone launcher for the File Conflict Detection & Integration Gate Engine CLI.
+#
+# Registration is intentionally not patched into ``orchestrator/cli.py`` because
+# that file is shared with the Phase 1 observability work.  Run it as::
+#
+#   tools/orchestrator-conflicts conflicts scan --agent-branch alice:feature/alice:/tmp/wt/a
+#   tools/orchestrator-conflicts conflicts status
+#   tools/orchestrator-conflicts integration check --agent alice
+#   tools/orchestrator-conflicts integration plan
+#
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+if [[ -x "${REPO_ROOT}/.venv/bin/python" ]]; then
+  PYTHON="${REPO_ROOT}/.venv/bin/python"
+else
+  PYTHON="${PYTHON:-python3}"
+fi
+
+exec "${PYTHON}" -m orchestrator.conflict_detection "$@"
