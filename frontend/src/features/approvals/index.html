@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AapkaMittar · Approval Control Plane</title>
+    <link rel="stylesheet" href="./approvals.css" />
+  </head>
+  <body>
+    <header class="app-header">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">◆</span>
+        <div>
+          <h1>Approval Control Plane</h1>
+          <p class="muted">Human-in-the-loop authorization for high-impact operations</p>
+        </div>
+      </div>
+      <div id="status-line" class="status-line"></div>
+    </header>
+
+    <section class="connect-bar" aria-label="API connection">
+      <label class="field field-inline">
+        <span>API base URL</span>
+        <input id="base-input" type="text" placeholder="same origin" spellcheck="false" />
+      </label>
+      <label class="field field-inline">
+        <span>Token</span>
+        <input id="token-input" type="password" placeholder="approver token" autocomplete="off" />
+      </label>
+      <label class="field field-inline">
+        <span>Actor</span>
+        <input id="actor-input" type="text" placeholder="your identity" autocomplete="off" />
+      </label>
+      <button id="connect-btn" class="button button-primary" type="button">Connect</button>
+      <button id="disconnect-btn" class="button button-ghost" type="button" hidden>Disconnect</button>
+      <span class="muted connect-hint">
+        The token is kept in this browser session only and is sent as
+        <code>Authorization: Bearer …</code> with <code>X-Actor-Id</code>.
+      </span>
+    </section>
+
+    <div id="error-banner" class="error-banner" role="alert" hidden></div>
+
+    <main class="layout">
+      <section class="panel panel-queue" aria-label="Approval queue">
+        <div class="panel-head">
+          <div class="tabs" role="tablist">
+            <button id="view-pending" class="tab is-active" type="button" role="tab">Pending</button>
+            <button id="view-all" class="tab" type="button" role="tab">All</button>
+            <button id="view-history" class="tab" type="button" role="tab">History</button>
+          </div>
+          <div class="panel-tools">
+            <input id="search" type="search" placeholder="Filter by id, run, agent…" aria-label="Filter approvals" />
+            <button id="refresh-btn" class="button button-ghost" type="button">Refresh</button>
+          </div>
+        </div>
+        <div id="queue" class="queue" aria-live="polite"></div>
+        <div class="panel-foot">
+          <span id="page-info" class="muted">Page 1 of 1</span>
+          <div class="pager">
+            <button id="page-prev" class="button button-ghost" type="button">Previous</button>
+            <button id="page-next" class="button button-ghost" type="button">Next</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel panel-details" aria-label="Approval details">
+        <div id="details" class="details-host" aria-live="polite"></div>
+      </section>
+    </main>
+
+    <div id="modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" hidden>
+      <div class="modal-card">
+        <header class="modal-head">
+          <h2 id="modal-title">Decision</h2>
+          <button id="modal-close" class="button button-ghost" type="button" aria-label="Close">✕</button>
+        </header>
+        <div id="modal-body" class="modal-body"></div>
+        <footer class="modal-foot">
+          <button id="modal-cancel" class="button button-ghost" type="button">Cancel</button>
+          <button id="modal-confirm" class="button button-primary" type="button">Confirm</button>
+        </footer>
+      </div>
+    </div>
+
+    <noscript>
+      <p class="muted">The approval dashboard requires JavaScript to talk to the HITL API.</p>
+    </noscript>
+
+    <script type="module" src="./approvals.mjs"></script>
+  </body>
+</html>

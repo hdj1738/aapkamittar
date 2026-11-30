@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Standalone launcher for the HITL approval control plane CLI.
+#
+# Registration with the native `python -m orchestrator` CLI is intentionally
+# not patched in (that entry point is shared with the Phase 1 workstream).
+# See docs/hitl/CLI.md and docs/hitl/INTEGRATION.md.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+if [[ -x "${REPO_ROOT}/.venv/bin/python" ]]; then
+  PYTHON="${REPO_ROOT}/.venv/bin/python"
+else
+  PYTHON="${PYTHON:-python3}"
+fi
+
+exec "${PYTHON}" -m orchestrator.hitl "$@"
