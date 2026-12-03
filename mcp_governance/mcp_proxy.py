@@ -26,7 +26,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from interceptor import _intercept, _load_manifest  # noqa: E402
 from proxy.auth import authenticate_proxy  # noqa: E402
 
-
 #: MCP stdio transport framing.
 #:
 #: The MCP specification frames stdio messages as newline-delimited JSON. Some
@@ -227,7 +226,6 @@ class ServerProcess:
         """Read one framed response from the underlying server's stdout."""
         if self.proc is None or self.proc.stdout is None:
             return None
-        import threading
         import queue
 
         result_queue: "queue.Queue[Optional[Tuple[bytes, str]]]" = queue.Queue()
@@ -513,7 +511,7 @@ def _run_proxy() -> int:
         method = request.get("method", "")
         req_id = request.get("id")
 
-        def forward() -> None:
+        def forward(raw=raw, framing=framing) -> None:
             """Forward the request and relay the response using one framing."""
             server.send(raw, framing)
             response = server.read_response()

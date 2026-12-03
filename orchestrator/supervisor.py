@@ -14,8 +14,6 @@ from .config import RuntimeConfig
 from .context import ContextLoader, ProjectContext
 from .contracts import (
     IMPLEMENTATION_ROLES,
-    PlannedTask,
-    QA_DECISIONS,
     normalize_handoff,
     scopes_conflict,
     validate_audit_result,
@@ -23,11 +21,8 @@ from .contracts import (
     validate_qa_result,
 )
 from .errors import (
-    ConfigurationError,
     ErrorCategory,
-    HandoffError,
     OrchestratorError,
-    ToolDenied,
 )
 from .models import (
     ModelRouter,
@@ -39,7 +34,7 @@ from .models import (
 from .observability import EventLog
 from .planner import Planner, analyze_task
 from .reporting import build_report, render_markdown
-from .store import RunState, Store, can_transition, utc_now
+from .store import RunState, Store, can_transition
 from .tools import GovernedTools, TestRun
 
 _FORCED_REWORK = "REQUEST_REWORK"
@@ -115,6 +110,7 @@ class Supervisor:
             category="lifecycle",
             status="started",
         )
+        self._open_observer(run, run_id)
 
         self._run_id = run_id
         self._steps = 0
@@ -648,7 +644,9 @@ class Supervisor:
                     scope_violations.append(f"file_changes[{index}] is not an object")
                     continue
                 path = change.get("path")
-                if not isinstance(path, str) or not _path_in_scope(path, task["scope"]):
+                if not isinstance(path, str) or not self._path_writable(
+                    path, task, run_id
+                ):
                     scope_violations.append(
                         f"file change '{path}' is outside declared scope"
                         f" ({', '.join(task['scope']) or 'none'})"
@@ -1077,6 +1075,36 @@ class Supervisor:
         return problems
 
     # -------------------------------------------------------------------- tests
+    def _path_writable(
+            self, path: str, task: Dict[str, Any], run_id: str
+        ) -> bool:
+            """Whether *path* may be written by *task*.
+
+            A path is writable when it is inside the task's own declared scope, or
+            when it is inside the scope of one of the task's **completed**
+            dependencies. The second case matters: a consumer task whose acceptance
+            criteria reference a dependency's file must be able to repair that file
+            when it finds it wrong, otherwise the run deadlocks — the task is judged
+            against a file it cannot touch, and the scope block turns a fixable
+            defect into a permanent BLOCK.
+
+            It is safe by construction: a dependency always completes before a
+            dependent task starts, so no two tasks can write the same path here.
+            """
+
+            if _path_in_scope(path, task.get("scope") or []):
+                return True
+            completed = ("COMPLETED", "ACCEPTED", "DONE")
+            for dep_id in task.get("dependencies") or []:
+                dep = self.store.get_subtask(run_id, dep_id)
+                if dep is None:
+                    continue
+                if str(dep.get("state") or "").upper() not in completed:
+                    continue
+                if _path_in_scope(path, dep.get("scope") or []):
+                    return True
+            return False
+
     def _run_task_tests(
         self,
         role: str,
@@ -1118,11 +1146,11 @@ class Supervisor:
                 error=exc.message,
             )
         level = "INFO" if test.passed else "WARN"
-        log._emit(
-            level,
+        log.record(
             "test_completed",
             f"{command}: {'passed' if test.passed else 'failed'}"
             + (f" ({test.error})" if test.error else ""),
+            level=level,
             role=role,
             task_id=task["task_id"],
             data={
@@ -1327,6 +1355,86 @@ class Supervisor:
                 status="failed" if target == RunState.FAILED else "blocked",
             )
         self._write_report(run_id, log)
+        self._write_run_report(run_id, log)
+
+    # ------------------------------------------------------------- observer
+    def _open_observer(self, run: Dict[str, Any], run_id: str) -> None:
+        """Open the read-only observer popup for this run, if one is wanted.
+
+        Detached and best effort: never blocks or fails the run, disabled by
+        ``ORCHESTRATOR_OBSERVER=0``, and a no-op when a popup is already open.
+        """
+
+        try:
+            from . import observer
+
+            db_path = str(getattr(self.store, "db_path", "") or "")
+            if not db_path:
+                return
+            state_dir = str(self.config.state_dir)
+            observer.launch(
+                db_path,
+                run_id,
+                run.get("workspace"),
+                state_dir=state_dir,
+            )
+        except Exception:  # noqa: BLE001 - the observer must never break a run
+            return
+
+    def _write_run_report(self, run_id: str, log: EventLog) -> None:
+        """Write the end-of-run report the operator keeps, then point at it.
+
+        Uses only what the run recorded (plus a read-only Git inspection when
+        the workspace is a repository). A failure is logged, never fatal.
+        """
+
+        try:
+            from .run_report import build_report, write_report
+
+            run = self.store.get_run(run_id) or {}
+            if not run:
+                return
+            try:
+                stored = json.loads(run["final_report"]) if run.get("final_report") else {}
+            except (TypeError, ValueError):
+                stored = {}
+            if not isinstance(stored, dict):
+                stored = {}
+            sections = build_report(
+                run,
+                subtasks=self.store.subtasks(run_id),
+                events=self.store.events(run_id, limit=100000),
+                task_report=stored,
+                names={},
+                workspace=run.get("workspace"),
+            )
+            path = write_report(sections, str(self.config.state_dir))
+        except Exception as exc:  # noqa: BLE001 - reporting must not break a run
+            log.warn(
+                "run_report_write_failed",
+                f"unable to write the end-of-run report: {type(exc).__name__}: {exc}",
+                role="orchestrator",
+            )
+            return
+        if path is None:
+            log.warn(
+                "run_report_write_failed",
+                "unable to write the end-of-run report",
+                role="orchestrator",
+            )
+            return
+        log.info(
+            "run_report_written",
+            f"report={path}",
+            role="orchestrator",
+            payload={"report_path": str(path), "observer_report": True},
+        )
+        log.info(
+            "run_report_ready",
+            f"final report ready at {path} — export it or open it with"
+            f" `orchestrator run-report {run_id} --open`",
+            role="orchestrator",
+        )
 
     def _write_report(self, run_id: str, log: EventLog) -> None:
         run = self.store.get_run(run_id)

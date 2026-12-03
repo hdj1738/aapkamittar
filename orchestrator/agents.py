@@ -16,7 +16,7 @@ from .config import RuntimeConfig
 from .contracts import (
     CODE_AUDITOR,
     HANDOFF_FIELDS,
-    IMPLEMENTATION_ROLES,
+    HANDOFF_FIELD_TYPES,
     PLAN_ROLES,
     QA_ENGINEER,
     ROLES,
@@ -249,7 +249,9 @@ class Dispatcher:
 
     def worker_prompt(self, brief: WorkerBrief, context_render: str) -> str:
         spec = self.registry.spec(brief.role)
-        handoff_fields = "\n".join(f'  "{name}": ...' for name in HANDOFF_FIELDS)
+        handoff_fields = "\n".join(
+            f'  "{name}": <{HANDOFF_FIELD_TYPES[name]}>' for name in HANDOFF_FIELDS
+        )
         dependency_block = json.dumps(
             brief.dependency_results, indent=2, ensure_ascii=False
         )[:12000]
@@ -313,10 +315,10 @@ class Dispatcher:
                 if brief.user_task
                 else ""
             )
-            + f"<acceptance_criteria>\n"
+            + "<acceptance_criteria>\n"
             + "\n".join(f"- {item}" for item in brief.acceptance_criteria)
             + "\n</acceptance_criteria>\n\n"
-            f"<expected_output>\n"
+            "<expected_output>\n"
             + "\n".join(f"- {item}" for item in brief.expected_output)
             + "\n</expected_output>\n\n"
             f"<verification>\n{brief.verification or 'Use the acceptance criteria.'}\n</verification>\n\n"
@@ -378,6 +380,10 @@ class Dispatcher:
             "- Prefer criteria about file contents and behaviour over criteria about"
             " the state of the whole project.\n"
             "- A task scope must contain the paths that task will write. Never use '..'.\n"
+            "- Prefer a directory scope for a task that writes files (e.g. 'src/api/',\n"
+            "  'src/components/'). Listing exact filenames as scope deadlocks the run: the\n"
+            "  interceptor blocks any legitimate extra file the task later needs, and the\n"
+            "  task cannot recover on its rework attempts.\n"
             "- Add a QA or review task only if it produces a concrete artifact; QA and code"
             " audit are runtime stages and are not plan targets.\n"
             "- test_command, when present, must begin with one of the project test commands"

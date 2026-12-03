@@ -10,9 +10,10 @@ from __future__ import annotations
 import os
 import re
 import tempfile
+import threading
 import unittest
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 os.environ.setdefault("ORCHESTRATOR_ENABLE_MOCK_BACKEND", "1")
 
@@ -113,6 +114,9 @@ class OrchestratorE2ETest(unittest.TestCase):
             for task in plan["tasks"]
         }
         qa_calls: Dict[str, int] = {}
+        # QA calls for different tasks can overlap when max_parallel > 1, so the
+        # counter must be updated atomically or the rework assertion races.
+        qa_lock = threading.Lock()
 
         def handler(request: ModelRequest) -> Dict[str, Any]:
             if request.purpose == "plan":
@@ -126,10 +130,18 @@ class OrchestratorE2ETest(unittest.TestCase):
                     task_id.group(1), role.group(1), paths[task_id.group(1)]
                 )
             if request.purpose == "qa":
-                task_id_match = re.search(r"task_id: (\S+)", request.prompt)
-                task_id = task_id_match.group(1) if task_id_match else "T1"
-                qa_calls[task_id] = qa_calls.get(task_id, 0) + 1
-                if rework_first_task and task_id == "T1" and qa_calls[task_id] == 1:
+                # The QA prompt carries the task id as "<task>\nid=<ID> role=...".
+                # It never contains "task_id: " (that is the worker brief), so the
+                # old regex silently fell back to "T1" and reworked whichever task
+                # happened to be reviewed first.
+                task_id_match = re.search(r"<task>\s*\nid=(\S+)", request.prompt)
+                if task_id_match is None:
+                    raise AssertionError("QA prompt has no '<task> id='; format changed")
+                task_id = task_id_match.group(1)
+                with qa_lock:
+                    qa_calls[task_id] = qa_calls.get(task_id, 0) + 1
+                    call_number = qa_calls[task_id]
+                if rework_first_task and task_id == "T1" and call_number == 1:
                     return {
                         "decision": "REQUEST_REWORK",
                         "summary": "needs one correction",

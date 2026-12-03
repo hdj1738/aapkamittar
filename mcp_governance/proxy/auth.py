@@ -1,22 +1,17 @@
 #!/usr/bin/env python3
 """Proxy-side authentication for the trusted launcher."""
 
-import os
-import json
-import time
 import hashlib
-import base64
+import os
+import socket
 import struct
-import cbor2
-from pathlib import Path
-from typing import Optional, Dict, Any, Tuple
+import time
 from dataclasses import dataclass
-
-from cryptography.hazmat.primitives.asymmetric import ed25519
-from cryptography.hazmat.primitives import serialization
-from cryptography.exceptions import InvalidSignature
+from typing import Optional
 
 import cbor2
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric import ed25519
 
 
 @dataclass
@@ -185,7 +180,6 @@ class ProxyAuth:
     def _validate_credential(self, credential: AgentCredential) -> None:
         """Validate all aspects of the credential."""
         # Check key_id matches our trusted key
-        import hashlib
         with open(self.public_key_path, "rb") as f:
             pub_bytes = f.read()
         expected_key_id = "sha256:" + hashlib.sha256(pub_bytes).hexdigest()
@@ -203,8 +197,6 @@ class ProxyAuth:
 
         # Verify signature
         import cbor2
-        from cryptography.hazmat.primitives.asymmetric import ed25519
-        from cryptography.exceptions import InvalidSignature
 
         self._load_public_key()
 

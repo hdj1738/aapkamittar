@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import posixpath
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 # ---------------------------------------------------------------------------
@@ -73,6 +73,25 @@ HANDOFF_FIELDS: Tuple[str, ...] = (
 )
 
 HANDOFF_STATUSES: Tuple[str, ...] = ("pending", "in_progress", "completed", "blocked")
+
+#: JSON type shown to the worker for each handoff field. Rendered verbatim into
+#: the prompt's schema block: when the prompt printed only `"field": ...`, every
+#: model emitted a bare string for the list fields, which failed validation and
+#: burned a rework attempt on nearly every task.
+HANDOFF_FIELD_TYPES: Dict[str, str] = {
+    "task_id": "string",
+    "assigned_agent": "string",
+    "objective": "string",
+    "input_artifacts": "list of strings",
+    "allowed_directories": "list of strings",
+    "forbidden_directories": "list of strings",
+    "expected_output": "list of strings",
+    "dependencies": "list of strings",
+    "acceptance_criteria": "list of strings",
+    "completion_status": "string: one of " + ", ".join(HANDOFF_STATUSES),
+    "files_modified": "list of strings",
+    "test_results": "list of strings",
+}
 
 _TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
 

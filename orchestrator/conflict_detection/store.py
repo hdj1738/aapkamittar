@@ -19,11 +19,10 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from .models import (
     Conflict,
     ConflictState,
-    GateOutcome,
-    IntegrationReadiness,
+    GateResult,
+    IntegrationReport,
     OwnershipRecord,
     OwnershipScope,
-    utc_now,
 )
 
 SCHEMA_VERSION = "1"

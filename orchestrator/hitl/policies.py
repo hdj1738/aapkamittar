@@ -17,14 +17,12 @@ import os
 import posixpath
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from .models import (
     ApprovalRequest,
     ApprovalStatus,
     RiskLevel,
-    ValidationError,
     highest_risk,
     parse_iso,
     utc_now,
@@ -508,7 +506,7 @@ class EscalationPolicyEngine:
                     key,
                     f"Manifest requires human approval for {key}.",
                     RiskLevel.HIGH,
-                    lambda _ctx: f"manifest human_approval.required_for contains '{key}'",
+                    lambda _ctx, k=key: f"manifest human_approval.required_for contains '{k}'",
                     "The existing permission manifest requires a human gate for this operation.",
                 )
                 matches.append((synthetic, synthetic.description))

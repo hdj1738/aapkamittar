@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
@@ -13,7 +14,7 @@ from .config import RuntimeConfig
 from .env import load_dotenv
 from .errors import OrchestratorError
 from .identity import identity_report
-from .models import configured_aliases, routing_module
+from .models import configured_aliases, redact
 from .runtime import Orchestrator, build
 from .store import RunState
 
@@ -261,8 +262,6 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
 
     if config.model_backend == "gateway":
         key_env = config.gateway_api_key_env
-        from .models import redact
-
         print(f"gateway key env: {key_env} ({'set' if __import__('os').environ.get(key_env) else 'not set'})")
 
     if problems:
@@ -514,6 +513,64 @@ def _cmd_conflicts(args: argparse.Namespace) -> int:
     return int(conflicts_main(list(getattr(args, "args", None) or [])))
 
 
+def _cmd_observe(args: argparse.Namespace) -> int:
+    """Open the read-only Live Agent Observer popup for a run."""
+
+    from .observer_ui import run_observer
+
+    return run_observer(
+        _replay_db(args),
+        args.run_id,
+        workspace=getattr(args, "workspace", None),
+        state_dir=getattr(args, "state_dir", None),
+    )
+
+
+def _cmd_report_file(args: argparse.Namespace) -> int:
+    """Regenerate an end-of-run report and print where it was written."""
+
+    from .run_report import build_report, write_report
+    from .store import Store
+
+    db = _replay_db(args)
+    if not os.path.exists(db):
+        return _print_error(f"no state database at {db}")
+    state_dir = str(Path(db).resolve().parent)
+    store = Store(db)
+    try:
+        run = None
+        from .replay import ReplayService
+
+        with ReplayService(db) as service:
+            run = service.resolve_run(args.run_id)
+        if run is None:
+            return _print_error(f"no matching run for '{args.run_id}'")
+        run_id = run["run_id"]
+        full = store.get_run(run_id) or {}
+        subtasks = store.subtasks(run_id)
+        events = store.events(run_id, limit=100000)
+        sections = build_report(
+            full,
+            subtasks=subtasks,
+            events=events,
+            task_report=json.loads(full["final_report"]) if full.get("final_report") else {},
+            workspace=full.get("workspace"),
+            names={},
+        )
+        path = write_report(sections, state_dir)
+    finally:
+        store.close()
+    if path is None:
+        return _print_error("unable to write the report")
+    print(path)
+    if args.open:
+        import subprocess
+        import sys
+        opener = "open" if sys.platform == "darwin" else "xdg-open"
+        subprocess.Popen([opener, str(path)])
+    return 0
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m orchestrator",
@@ -656,6 +713,21 @@ def _parser() -> argparse.ArgumentParser:
         "--detail", choices=("metadata", "redacted", "full"), default="redacted"
     )
     report.set_defaults(func=_cmd_report)
+
+    observe = subparsers.add_parser(
+        "observer", help="open the read-only Live Agent Observer popup"
+    )
+    _add_target_options(observe)
+    observe.add_argument("run_id", nargs="?", default="latest")
+    observe.set_defaults(func=_cmd_observe)
+
+    report_file = subparsers.add_parser(
+        "run-report", help="write the end-of-run report for a run"
+    )
+    _add_target_options(report_file)
+    report_file.add_argument("run_id", nargs="?", default="latest")
+    report_file.add_argument("--open", action="store_true", help="open it when written")
+    report_file.set_defaults(func=_cmd_report_file)
 
     serve = subparsers.add_parser(
         "serve", help="run the read-only replay HTTP API"

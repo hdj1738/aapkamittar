@@ -12,20 +12,18 @@ from __future__ import annotations
 
 import fnmatch
 import os
-import posixpath
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from .detector import ChangeReport, GitChangeDetector
 from .models import (
+    DEFAULT_PROTECTED_DIRS,
+    DEFAULT_PROTECTED_FILES,
+    DEFAULT_SHARED_CONTRACT_PATHS,
     Conflict,
     ConflictCategory,
     ConflictSeverity,
     ConflictState,
-    DEFAULT_PROTECTED_DIRS,
-    DEFAULT_PROTECTED_FILES,
-    DEFAULT_SHARED_CONTRACT_PATHS,
-    GitChange,
     OwnershipRecord,
     conflict_id_from,
     utc_now,
@@ -33,7 +31,7 @@ from .models import (
     validate_branch,
     validate_file_path,
 )
-from .store import _file_covered_by_ownership
+from .store import ConflictStore, _file_covered_by_ownership
 
 
 @dataclass(frozen=True)
