@@ -1,0 +1,33 @@
+# Ruff — lint + format for the Python side of this kit.
+#
+# No rule set was pinned before, so Ruff applied its full built-in preview
+# expansion (2,235 findings, mostly style nits). These rules are the ones that
+# catch real defects: syntax errors, unused imports/names, and a small set of
+# correctness-prone patterns. Expand deliberately, not by accident.
+target-version = "py314"
+line-length = 100
+
+[lint]
+select = [
+    "E4",   # import errors, shadowed builtins
+    "E7",   # statement-level errors
+    "E9",   # runtime syntax errors
+    "F",    # pyflakes: unused imports/vars, undefined names — the high-value set
+    "B",    # bugbear: real bug classes (raise without from, mutable defaults)
+    "SIM",  # flake8-simplify: needless branches
+    "I",    # import sorting
+]
+
+# Measured before choosing this set (whole repo):
+#   UP = 1579, W = 38 — excluded: both are cosmetic, and `ruff format`
+#     already handles whitespace/import order. Keeping them made the linter
+#     unusable in a verification loop.
+#   FURB/RUF/RET/PERF/PLR/PIE/PYI/C4/N — preview/opinionated, excluded.
+ignore = ["E501"]  # line length is the formatter's job, not the linter's
+
+[lint.per-file-ignores]
+"tests/*" = ["B", "SIM"]   # fixtures intentionally trip these
+
+[format]
+quote-style = "double"
+indent-style = "space"

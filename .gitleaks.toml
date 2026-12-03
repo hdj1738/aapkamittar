@@ -1,0 +1,16 @@
+# Gitleaks — secret scanning for this kit.
+#
+# These paths are known false positives, not leaks:
+#   .env / .env.example — local secrets, git-ignored (`.gitignore` line 7)
+#   tests/test_replay.py — deliberately fake secrets (sk-1234..., "hunter2")
+#     that the run asserts the sanitizer REMOVES. They are fixtures.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Repo-specific false positives"
+paths = [
+    '''(^|/)\.env$''',
+    '''(^|/)\.env\..*$''',
+    '''tests/test_replay\.py$''',
+]

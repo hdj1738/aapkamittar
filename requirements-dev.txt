@@ -1,0 +1,16 @@
+# Development/verification tools only — NOT runtime dependencies.
+# Install with:  .venv/bin/pip install -r requirements-dev.txt
+#
+# These are deliberately kept out of requirements.txt so the orchestrator's
+# runtime environment stays exactly as the kit documents it.
+#
+# Ruff, Bandit are installed here as pip packages.
+# Pyright ships as a pip wrapper that downloads the real node-based binary
+# on first run. Gitleaks is a Go binary and is NOT a pip package — install it
+# once with:
+#   curl -sL https://github.com/gitleaks/gitleaks/releases/latest/download/gitleaks_<ver>_darwin_<arch>.tar.gz | tar xz gitleaks
+#   install -m 755 gitleaks ~/.local/bin/gitleaks
+
+ruff>=0.17
+bandit>=1.9
+pyright>=1.1
