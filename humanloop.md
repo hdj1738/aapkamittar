@@ -23,7 +23,7 @@ and `conflict_*`). The branch adds new files and modifies **zero** pre-existing
 files, which is why it merges into `main` with no conflicts.
 
 On merge the Phase 1 observability work is present, so the full suite is now
-**434 tests, all passing** (172 runtime/governance + 35 observability + 17
+**492 tests**, all passing** (172 runtime/governance + 35 observability + 17
 dashboard replay/export + 143 HITL/conflict).
 
 ---
@@ -31,7 +31,7 @@ dashboard replay/export + 143 HITL/conflict).
 ## Test Results
 
 ```
-.venv/bin/python -m unittest discover -s tests -p "test_*.py"  →  434 tests OK (~36 s)
+.venv/bin/python -m unittest discover -s tests -p "test_*.py"  →  **492 tests** OK (~36 s)
 ```
 
 - 172 original runtime/governance tests — unchanged, all pass
@@ -269,7 +269,7 @@ tools/orchestrator-conflicts <command>
 ## Steps to Merge Safely
 
 1. Review all new files in `orchestrator/conflict_detection/`
-2. Run `.venv/bin/python -m unittest discover -s tests -p "test_*.py"` → 434 OK
+2. Run `.venv/bin/python -m unittest discover -s tests -p "test_*.py"` → 492 OK
 3. Run `node --test frontend/src/features/approvals/` → 17 OK
 4. Apply migration: `sqlite3 .orchestrator/state.db < orchestrator/conflict_detection/migrations/` (none needed — store auto-applies)
 5. No changes to `orchestrator/cli.py` required — CLI is standalone

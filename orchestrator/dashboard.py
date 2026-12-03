@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sqlite3
 import sys
 from datetime import datetime, timezone
@@ -17,6 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 from urllib.parse import quote
 
+from . import dashboard_report
 from .config import RuntimeConfig
 from .contracts import ROLES
 
@@ -570,10 +570,6 @@ def read_snapshot(
     }
 
 
-#: Field colour for the "at a glance" strip, matching the replay tab's fields.
-_PINK_BG = "#ffffff"
-
-
 def _glance_lines(snapshot: Dict[str, Any]) -> List[str]:
     """A compact digest of the run: state, progress, and who is doing what."""
 
@@ -690,9 +686,20 @@ def run_dashboard(
     root.geometry("1180x760")
     root.minsize(900, 600)
 
-    from .dashboard_ui import apply_pink_theme, build_replay_tab
+    from .dashboard_ui import (
+        apply_pink_theme,
+        brand_header,
+        build_replay_tab,
+        theme_text,
+    )
 
     apply_pink_theme(root)
+    brand_header(
+        root,
+        "AapkaMittar",
+        "Multi-agent orchestrator · read-only",
+        right_text="read-only · no controls",
+    )
 
     selected_run = tk.StringVar(value=run_id or "latest")
     status = tk.StringVar(value="loading…")
@@ -704,9 +711,13 @@ def run_dashboard(
     live_frame = ttk.Frame(notebook)
     replay_frame = ttk.Frame(notebook)
     hitl_frame = ttk.Frame(notebook)
-    notebook.add(live_frame, text="(=^･ω･^=) Live")
-    notebook.add(replay_frame, text="(ฅ^•ﻌ•^ฅ) Replay / Timeline")
-    notebook.add(hitl_frame, text="(· ᴥ ·) Human in the loop")
+    flow_frame = ttk.Frame(notebook)
+    files_frame = ttk.Frame(notebook)
+    notebook.add(live_frame, text="Live")
+    notebook.add(replay_frame, text="Replay / Timeline")
+    notebook.add(hitl_frame, text="Human in the loop")
+    notebook.add(flow_frame, text="Agent flow")
+    notebook.add(files_frame, text="File activity")
     notebook.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
 
     top = ttk.Frame(live_frame, padding=(8, 8, 8, 4))
@@ -727,8 +738,9 @@ def run_dashboard(
     glance_frame = ttk.LabelFrame(live_frame, text="At a glance — who is doing what, right now")
     glance_frame.pack(fill=tk.X, padx=8, pady=(0, 4))
     glance_text = tk.Text(
-        glance_frame, height=6, wrap=tk.WORD, state=tk.DISABLED, background=_PINK_BG
+        glance_frame, height=6, wrap=tk.WORD, state=tk.DISABLED
     )
+    theme_text(glance_text, mono=True)
     glance_text.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
 
     panes = ttk.PanedWindow(live_frame, orient=tk.HORIZONTAL)
@@ -855,25 +867,32 @@ def run_dashboard(
     side_panes.add(warnings_frame, weight=1)
 
     limits_text = tk.Text(limits_frame, height=13, wrap=tk.WORD, state=tk.DISABLED)
+    theme_text(limits_text, mono=True)
     limits_text.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
     warnings_text = tk.Text(
         warnings_frame, height=9, wrap=tk.WORD, state=tk.DISABLED
     )
+    theme_text(warnings_text, mono=True)
     warnings_text.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
 
+    theme = dashboard_report.PINK_THEME
     for tree in (agent_tree, task_tree, message_tree):
-        tree.tag_configure("RUNNING", foreground="#0a6b0a")
-        tree.tag_configure("REVIEW", foreground="#8a5a00")
-        tree.tag_configure("REWORK", foreground="#9a4b00")
-        tree.tag_configure("FAILED", foreground="#a00000")
-        tree.tag_configure("BLOCKED", foreground="#a00000")
-        tree.tag_configure("COMPLETED", foreground="#555555")
-        tree.tag_configure("IDLE", foreground="#555555")
-        tree.tag_configure("WARNING", background="#fff3cd")
-    message_tree.tag_configure("WARN", foreground="#8a5a00")
-    message_tree.tag_configure("ERROR", foreground="#a00000")
-    message_tree.tag_configure("DEBUG", foreground="#888888")
-    message_tree.tag_configure("orchestrator", foreground="#0a4f9e")
+        tree.tag_configure("RUNNING", foreground=theme["working"])
+        tree.tag_configure("REVIEW", foreground=theme["reviewing"])
+        tree.tag_configure("REWORK", foreground=theme["waiting"])
+        tree.tag_configure("FAILED", foreground=theme["failed"])
+        tree.tag_configure("BLOCKED", foreground=theme["failed"])
+        tree.tag_configure("COMPLETED", foreground=theme["completed"])
+        tree.tag_configure("IDLE", foreground=theme["idle"])
+        tree.tag_configure(
+            "WARNING",
+            background=theme["accent_soft"],
+            foreground=theme["text"],
+        )
+    message_tree.tag_configure("WARN", foreground=theme["warning"])
+    message_tree.tag_configure("ERROR", foreground=theme["failed"])
+    message_tree.tag_configure("DEBUG", foreground=theme["muted"])
+    message_tree.tag_configure("orchestrator", foreground=theme["model"])
 
     def set_text(widget: "tk.Text", text: str) -> None:
         widget.configure(state=tk.NORMAL)
@@ -1017,19 +1036,178 @@ def run_dashboard(
 
     run_combo.bind("<<ComboboxSelected>>", on_run_selected)
     root.protocol("WM_DELETE_WINDOW", on_close)
-    try:
-        build_replay_tab(replay_frame, db_path)
-    except Exception as exc:  # noqa: BLE001 - live view must still open
-        status.set(f"replay tab failed to start: {type(exc).__name__}: {exc}")
-    try:
-        from .dashboard_hitl_ui import build_hitl_tab
 
-        build_hitl_tab(hitl_frame, db_path)
-    except Exception as exc:  # noqa: BLE001 - live view must still open
-        status.set(f"human-in-the-loop tab failed to start: {type(exc).__name__}: {exc}")
+    # ------------------------------------------------------- hub entry points
+    def open_observer() -> None:
+        """Open the Live Agent Observer as its own read-only popup.
+
+        A separate process with a single-instance guard, so reopening from the
+        dashboard can never orphan a second window or touch this process's
+        event loop.
+        """
+
+        import subprocess
+        import sys as _sys
+
+        from . import observer
+
+        state_dir = str(Path(db_path).resolve().parent)
+        launched, message = observer.launch(
+            db_path,
+            selected_run.get() or "latest",
+            workspace=str(Path(db_path).resolve().parent.parent),
+            state_dir=state_dir,
+        )
+        if not launched and "already open" not in message:
+            status.set(f"observer: {message}")
+            command = [
+                _sys.executable, "-m", "orchestrator", "observer",
+                "--db", db_path, "--run", selected_run.get() or "latest",
+                "--state-dir", state_dir,
+            ]
+            try:
+                subprocess.Popen(command, start_new_session=True,
+                                 cwd=str(root_dir()))
+            except Exception as exc:  # noqa: BLE001 - best effort
+                status.set(f"observer: {type(exc).__name__}: {exc}")
+                return
+        status.set(
+            "observer running — its own window, closes only when you close it"
+            if launched
+            else "observer already open"
+        )
+
+    def open_run_report() -> None:
+        """Write and open the end-of-run report for the selected run."""
+
+        from .run_report import build_report, write_report
+
+        state_dir = str(Path(db_path).resolve().parent)
+        try:
+            from .replay import ReplayService
+
+            with ReplayService(db_path) as service:
+                run = service.resolve_run(selected_run.get() or "latest")
+            if run is None:
+                status.set("no run selected — nothing to report")
+                return
+            run_id = run["run_id"]
+            full = read_run(db_path, run_id)
+            sections = build_report(
+                full,
+                subtasks=read_subtasks(db_path, run_id),
+                events=read_events(db_path, run_id),
+                task_report=full.get("final_report_obj") or {},
+                names={},
+                workspace=full.get("workspace"),
+            )
+            path = write_report(sections, state_dir)
+        except Exception as exc:  # noqa: BLE001 - reporting must not break the UI
+            status.set(f"report: {type(exc).__name__}: {exc}")
+            return
+        if path is None:
+            status.set("report: unable to write the report")
+            return
+        status.set(f"report written — {path} (opening)")
+        _open_path(path)
+
+    def _open_path(path: Any) -> None:
+        import subprocess
+        import sys as _sys
+
+        opener = "open" if _sys.platform == "darwin" else "xdg-open"
+        try:
+            subprocess.Popen([opener, str(path)], start_new_session=True)
+        except Exception:  # pragma: no cover - platform dependent
+            pass
+
+    hub = ttk.Frame(top, padding=(0, 0, 0, 0))
+    hub.pack(side=tk.RIGHT, padx=(0, 8))
+    ttk.Button(
+        hub, text="Observer popup", command=open_observer, style="Accent.TButton"
+    ).pack(side=tk.LEFT, padx=4)
+    ttk.Button(
+        hub, text="End-of-run report", command=open_run_report
+    ).pack(side=tk.LEFT, padx=4)
+
+    # Each module owns one tab, so a failure in one leaves the others usable.
+
+    for name, frame, builder in (
+        ("replay", replay_frame, build_replay_tab),
+        ("flow", flow_frame, _build_flow),
+        ("files", files_frame, _build_files),
+        ("human-in-the-loop", hitl_frame, _build_hitl),
+    ):
+        try:
+            builder(frame, db_path)
+        except Exception as exc:  # noqa: BLE001 - keep the other tabs usable
+            status.set(f"{name} tab failed to start: {type(exc).__name__}: {exc}")
+
     refresh_view()
     root.mainloop()
     return 0
+
+
+def root_dir() -> Any:
+    from pathlib import Path as _Path
+
+    return _Path(__file__).resolve().parent.parent
+
+
+def read_run(db_path: str, run_id: str) -> Dict[str, Any]:
+    from .store import Store
+
+    store = Store(db_path)
+    try:
+        run = store.get_run(run_id) or {}
+    finally:
+        store.close()
+    if run.get("final_report"):
+        try:
+            run["final_report_obj"] = json.loads(run["final_report"])
+        except (TypeError, ValueError):
+            run["final_report_obj"] = {}
+    else:
+        run["final_report_obj"] = {}
+    return run
+
+
+def read_subtasks(db_path: str, run_id: str) -> List[Dict[str, Any]]:
+    from .store import Store
+
+    store = Store(db_path)
+    try:
+        return store.subtasks(run_id)
+    finally:
+        store.close()
+
+
+def read_events(db_path: str, run_id: str) -> List[Dict[str, Any]]:
+    from .store import Store
+
+    store = Store(db_path)
+    try:
+        return store.events(run_id, limit=100000)
+    finally:
+        store.close()
+
+
+def _build_flow(frame: Any, db_path: str) -> Any:
+    from .dashboard_flow_ui import build_flow_tab
+
+    return build_flow_tab(frame, db_path)
+
+
+def _build_files(frame: Any, db_path: str) -> Any:
+    from .dashboard_files_ui import build_files_tab
+
+    return build_files_tab(frame, db_path)
+
+
+def _build_hitl(frame: Any, db_path: str) -> Any:
+    from .dashboard_hitl_ui import build_hitl_tab
+
+    return build_hitl_tab(frame, db_path)
 
 
 def limits_from_config(config: RuntimeConfig) -> Dict[str, Any]:

@@ -1,7 +1,7 @@
 # Phase 1 Observability — Engineering Report
 
 **Overall verdict (current): CORE COMPLETE — VERIFIED.**
-Full suite: **434 tests, all passing**. The dashboard "Replay / Timeline" tab
+Full suite: **492 tests**, all passing**. The dashboard "Replay / Timeline" tab
 that earlier revisions of this report listed as missing is now implemented,
 themed pink, made exportable, and covered by 17 tests.
 
@@ -19,7 +19,7 @@ themed pink, made exportable, and covered by 17 tests.
 > - `metadata` exports no longer leak payloads (`errors`/`models`/`tools` honour
 >   `include_payload`).
 > - The CLI replay commands exist and are smoke-tested against the real DB.
-> - Current result: `Ran 434 tests ... OK` (172 original + 52 observability/dashboard + 143 HITL/conflict).
+> - Current result: `Ran **492 tests** ... OK` (172 original + 52 observability/dashboard + 143 HITL/conflict).
 >
 > The dashboard replay tab and its export were added after that addendum; see
 > "Dashboard replay tab — implemented" below.
@@ -78,7 +78,7 @@ themed pink, made exportable, and covered by 17 tests.
 - **`orchestrator/cli.py`** — `history`, `timeline`, `events`, `replay`,
   `report`, `serve`.
 - **`orchestrator/models.py`** — redaction-pattern ordering only.
-- **`README.md`** — Phase 1 replay docs; test count corrected to 434.
+- **`README.md`** — Phase 1 replay docs; test count corrected to 492.
 
 ### Not modified
 
@@ -99,7 +99,7 @@ themed pink, made exportable, and covered by 17 tests.
 | 3 | Additive schema v2 migration | ✅ VERIFIED | `SCHEMA_VERSION = "2"`, `_migrate_events()`, back-fill on init |
 | 4 | Read-only replay service | ✅ VERIFIED | `mode=ro`; real v1 DB replayed; size/mtime unchanged |
 | 5 | Read-only HTTP API | ✅ VERIFIED | `create_server`, bearer auth, all `GET`, 12 API tests |
-| 6 | Test count | ✅ CORRECTED | 434 tests (172 original + 119 new + 143 HITL/conflict), all OK |
+| 6 | Test count | ✅ CORRECTED | **492 tests** (172 original + 119 new + 143 HITL/conflict), all OK |
 | 7 | Model/tool event emission | ✅ VERIFIED | Supervisor `_capture_models`; `GovernedTools.event_sink` |
 | 8 | Dashboard Replay/Timeline tab | ✅ IMPLEMENTED | `dashboard_ui.py` notebook tab with filters, activity tree, navigation, export; 17 tests |
 | 9 | CLI replay commands | ✅ VERIFIED | Commands exist; smoke-tested against real DB |
@@ -119,7 +119,7 @@ themed pink, made exportable, and covered by 17 tests.
 | `tests/test_observability.py` | 3 | PASS |
 | `tests/test_dashboard_replay.py` | 17 | PASS |
 | `tests/test_hitl_*.py` + `tests/test_conflict_detection.py` | 143 | PASS |
-| **Full suite** | **434** | **OK** |
+| **Full suite** | **492** | **OK** |
 
 Command: `.venv/bin/python -m unittest discover -s tests -p "test_*.py"`.
 

@@ -18,42 +18,46 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from .eventtypes import CATEGORIES
 
-#: Panel colours for the dashboard theme (also used by the exported report so a
-#: screenshot and a export look the same).
+#: Rose-noir palette: black ink, rose light. Kept in one place so the dashboard,
+#: the observer popup and the exported report cannot drift apart.
 PINK_THEME: Dict[str, str] = {
-    "bg": "#fff5f9",
-    "panel": "#ffe4f0",
-    "field": "#ffffff",
-    "text": "#5a1030",
-    "muted": "#a8698a",
-    "accent": "#e91e63",
-    "accent_soft": "#f8bbd0",
-    "accent_alt": "#ad1457",
-    "border": "#f3c6da",
-    "failed": "#b0004e",
-    "warning": "#b26a00",
-    "completed": "#7b1fa2",
-    "started": "#0b6b8a",
+    # surfaces
+    "bg": "#0d0a0c",
+    "panel": "#171114",
+    "panel_alt": "#1f171b",
+    "field": "#120d10",
+    "stripe": "#161013",
+    # type
+    "text": "#f7edf2",
+    "muted": "#a98a97",
+    "accent": "#ff4d8d",
+    "accent_soft": "#3a1f2b",
+    "accent_alt": "#ffb3cf",
+    "border": "#38262f",
+    "on_accent": "#1a0b12",
+    # semantic status
+    "failed": "#ff6b81",
+    "denied": "#ff6b81",
+    "error": "#ff6b81",
+    "blocked": "#ff8fa3",
+    "warning": "#ffbf69",
+    "cancelled": "#ffbf69",
+    "started": "#8fd6c8",
+    "completed": "#ff9ec4",
+    "lifecycle": "#ff9ec4",
+    "model": "#8fd6c8",
+    "tool": "#c9a7ff",
+    "governance": "#ff6b81",
+    "working": "#ff4d8d",
+    "planning": "#c9a7ff",
+    "reviewing": "#8fd6c8",
+    "waiting": "#ffbf69",
+    "idle": "#8a7280",
 }
 
-#: ASCII cats. Kept short so they do not dominate the window.
-CATS: Sequence[str] = (
-    r"      /\_/\  ",
-    r"     ( o.o ) ",
-    r"      > ^ <  ",
-    r"     /|   |\ ",
-    r"    (_|   |_)",
-)
+CAT_BANNER = "Multi-Agent Orchestrator — read-only dashboard"
 
-CAT_BANNER = (
-    "      /\\_/\\        Multi-Agent Orchestrator — read-only dashboard\n"
-    "     ( o.o )       every agent, every moment  ^⸝^⸝^\n"
-    "      > ^ <        pink, cats, and honest numbers\n"
-    "     /|   |\\       `^⸝^⸝^\n"
-    "    (_|   |_)"
-)
-
-CAT_NOTE = "=^..^=  a cat supervises every run  ^⸝^⸝^"
+CAT_NOTE = "A cat supervises every run."
 
 _FAILURE_STATUSES = ("failed", "denied", "error", "blocked")
 
@@ -303,7 +307,6 @@ def render_markdown_report(
 
 
 __all__ = [
-    "CATS",
     "CAT_BANNER",
     "CAT_NOTE",
     "PINK_THEME",

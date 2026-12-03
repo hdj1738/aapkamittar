@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -242,7 +241,6 @@ class DashboardTabTest(unittest.TestCase):
     def _tree(self, cls=None):
         """Find the events tree by walking the widget tree."""
 
-        import tkinter as tk
         from tkinter import ttk
 
         found = []
@@ -304,7 +302,6 @@ class DashboardTabTest(unittest.TestCase):
         return found
 
     def test_filters_narrow_the_timeline(self):
-        from tkinter import BooleanVar
 
         self.handles["refresh"]()
         self._pump()
@@ -476,9 +473,8 @@ class LiveWindowTest(unittest.TestCase):
         self.tmpdir.cleanup()
 
     def test_full_window_builds_both_tabs_and_closes_cleanly(self):
-        from unittest import mock
-
         from tkinter import ttk
+        from unittest import mock
 
         from orchestrator.dashboard import run_dashboard
 
@@ -497,7 +493,6 @@ class LiveWindowTest(unittest.TestCase):
 
         def fake_mainloop(self):
             """Simulate the event loop: inspect the window, then close it."""
-            from tkinter import ttk
 
             notebooks = [
                 child for child in self.winfo_children()
@@ -529,13 +524,13 @@ class LiveWindowTest(unittest.TestCase):
 
         self.assertEqual(observed["notebook_count"], 1, "one notebook")
         labels = observed["tab_labels"]
-        self.assertEqual(len(labels), 3, labels)
+        self.assertGreaterEqual(len(labels), 5, labels)
         self.assertTrue(any("Live" in label for label in labels), labels)
         self.assertTrue(any("Replay" in label for label in labels), labels)
         self.assertTrue(any("Human in the loop" in label for label in labels), labels)
         # live tab: agents, tasks, messages; replay tab: timeline, checkpoints,
         # agent activity, reconstructed agents and reconstructed tasks; hitl tab:
-        # pending and audit trees.
+        # pending, audit and history; flow tab: none; files tab: one.
         self.assertGreaterEqual(len(observed["trees"]), 10)
 
 

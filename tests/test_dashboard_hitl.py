@@ -296,7 +296,6 @@ class HitlTabTest(HitlFixture):
         self.assertIn("1 waiting", summary)
 
     def _summary_var(self, frame=None):
-        from tkinter import ttk
 
         for widget in self._labels(frame):
             if widget.cget("style") == "Title.TLabel":
@@ -331,7 +330,7 @@ class HitlTabTest(HitlFixture):
         pending.event_generate("<<TreeviewSelect>>")
         self._pump()
         buttons = {b["text"]: b for b in self._buttons()}
-        buttons["✓ Approve"].invoke()
+        buttons["Approve"].invoke()
         self._pump()
         data = dashboard_hitl.snapshot(self.db)
         self.assertEqual([item["approval_id"] for item in data["pending"]], [])
@@ -361,7 +360,7 @@ class HitlTabTest(HitlFixture):
         trees[0].event_generate("<<TreeviewSelect>>")
         self._pump()
         buttons = {b["text"]: b for b in self._buttons()}
-        buttons["✓ Approve"].invoke()
+        buttons["Approve"].invoke()
         self._pump()
         self.assertIn("own request", self._message_text())
         data = dashboard_hitl.snapshot(self.db)

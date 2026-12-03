@@ -6,12 +6,12 @@ The observability core is implemented and verified: structured events, additive
 schema migration, read-only replay, read-only HTTP API, CLI replay commands,
 credential redaction, detail levels, and a pink, cat-supervised dashboard with
 a "Replay / Timeline" tab that exports a report for another AI agent. Full
-suite: **434 tests, all passing**.
+suite: **492 tests**, all passing**.
 
 ## Verified Functionality
 
 - **172 original tests pass** unchanged; **35 new tests** cover replay, the API
-  and observability. Full suite: **434 tests, all passing**.
+  and observability. Full suite: **492 tests**, all passing**.
 - **Read-only replay service**: opens SQLite in `mode=ro`, never mutates
   orchestrator state, never re-executes tools and never calls a model.
 - **Read-only HTTP API**: stdlib `ThreadingHTTPServer` bound to `127.0.0.1`,
@@ -42,7 +42,7 @@ suite: **434 tests, all passing**.
 | `tests/test_dashboard_replay.py` | 17 | PASS |
 | `tests/test_dashboard_debugger.py` | 51 | PASS |
 | `tests/test_dashboard_hitl.py` | 16 | PASS |
-| **Full suite** | **434** | **OK** |
+| **Full suite** | **492** | **OK** |
 
 Command: `.venv/bin/python -m unittest discover -s tests -p "test_*.py"`.
 
@@ -97,7 +97,7 @@ path problems.
 
 1. Baseline: 172 original tests pass.
 2. After each change: targeted suites re-run; no regressions.
-3. Full suite: 434 tests, all passing.
+3. Full suite: **492 tests**, all passing.
 4. Real v1 database (`.orchestrator/state.db`, 23 runs) replayed read-only:
    timeline, event detail, stats and bundle all work; DB size and mtime unchanged.
 5. Dashboard: the full window (live + replay/debugger + human-in-the-loop tabs)

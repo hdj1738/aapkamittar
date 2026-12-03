@@ -32,6 +32,13 @@ production deployment.
 | `orchestrator/dashboard_debugger.py` | Playback, search, jump-to-event and state reconstruction logic |
 | `orchestrator/dashboard_hitl.py` | Read-only approval snapshot + decisions through the HITL subsystem |
 | `orchestrator/dashboard_hitl_ui.py` | The dashboard's human-in-the-loop tab |
+| `orchestrator/observer.py` | Live Agent Observer state, translation, naming, single-instance guard |
+| `orchestrator/observer_ui.py` | The observer popup window |
+| `orchestrator/agent_flow.py` | Agent flow graph data (recorded relationships only) |
+| `orchestrator/dashboard_flow_ui.py` | Agent flow visualizer tab |
+| `orchestrator/file_activity.py` | File activity from events + read-only Git inspection |
+| `orchestrator/dashboard_files_ui.py` | File activity explorer tab |
+| `orchestrator/run_report.py` | The end-of-run report the operator keeps |
 | `mcp_governance/` | Permission manifest, interceptor, stdio proxy, trusted launcher |
 | `litellm/` | Gateway aliases, routing policy, validation |
 | `tests/` | Governance, launcher, proxy, orchestrator, dashboard, HITL and conflict tests |
@@ -303,6 +310,84 @@ the runtime state directory. Design notes: [`docs/hitl/`](docs/hitl/) and
 [`docs/conflict_detection/`](docs/conflict_detection/); the implementation
 record is [`humanloop.md`](humanloop.md).
 
+
+## Unified hub: observer popup, flow visualizer, file explorer
+
+The dashboard is the entry point for everything read-only. The window has six
+views, each in its own module so a failure in one leaves the others usable:
+
+| Tab | What it is |
+|---|---|
+| `(=^･ω･^=) Live` | the original live view, with an "At a glance" digest |
+| `(ฅ^•ﻌ•^ฅ) Replay / Timeline` | the execution debugger (playback, search, jump, state) |
+| `(· ᴥ ·) Human in the loop` | approvals, audit trail, decisions |
+| `(=^･ω･^=) Agent flow` | the recorded graph of agents, tasks and handoffs |
+| `(ฅ^•ﻌ•^ฅ) File activity` | files read/created/modified, per agent, per task |
+
+Two buttons in the Live toolbar open the rest:
+
+```bash
+# the observer popup by itself (also opens automatically when a run starts)
+.venv/bin/python -m orchestrator observer
+.venv/bin/python -m orchestrator observer TASK-20261130061917-52279F
+
+# regenerate the end-of-run report on demand, and open it
+.venv/bin/python -m orchestrator run-report latest --open
+```
+
+### Live Agent Observer (popup)
+
+A separate, lightweight, strictly read-only window that appears automatically
+when a run begins (set `ORCHESTRATOR_OBSERVER=0` to disable). It:
+
+- shows every agent in the current run, including dynamically delegated ones
+- gives each agent a status — Planning, Working, Reviewing, Waiting, Completed,
+  Failed, Idle
+- states what that agent is doing **in plain English**, translated from the
+  recorded events only; unknown signals are humanised, never invented
+- shows the assigned task and progress (`completed/total` subtasks when the run
+  has subtasks, otherwise the recorded step count, labelled as such)
+- lets you set a **friendly display name** per agent — display only: identity,
+  model alias and provider are untouched
+- opens a per-agent profile (its full event history in plain English) on
+  selection or double-click
+- **never closes itself**: not when the run finishes, not when agents go idle,
+  not when the dashboard is used. Only closing it, or killing the process, ends
+  it. It is single-instance (a pid file in the state directory), so reopening
+  focuses the existing window rather than orphaning a second one.
+
+It stores no history: there is no observer database. The artifact kept after a
+run is the report.
+
+### Agent flow visualizer
+
+A read-only canvas of agents (ellipses) and tasks (rectangles), with edges only
+where a recorded event or subtask field states the relationship: owned, started,
+completed, handed over, reviewed, checked, audited, depends on. Clicking a node
+shows its recorded details. Works for any run, including finished ones, and a run
+with no recorded relationships simply draws fewer edges.
+
+### File activity explorer
+
+Every recorded file action with its agent, task, timestamp and outcome, plus
+per-path interaction history and any available diff. Rows are labelled by
+source: `recorded` (the run's own events and subtask handoffs) or `git` (a
+read-only `git log`/`git diff` inspection of the workspace). Denied attempts are
+kept and marked. Nothing is inferred: if the events do not name a file, it does
+not appear.
+
+### End-of-run report
+
+Written automatically when a run reaches a terminal state, to
+`.orchestrator/reports/<run_id>-observer-report.md`, and announced in the run
+log as `run_report_written`. The dashboard's **End-of-run report** button
+regenerates and opens it for the selected run. It contains: the request, run id
+and timestamps, final status, agents (with friendly names), what each agent was
+assigned, a plain-English work summary per agent, the activity timeline, files
+created/modified/deleted, commits found in Git, test results, errors, retries and
+recovery, deliverables, and a concise overall summary. Sections state their
+source, and unavailable data is written as unavailable.
+
 ## OpenCode MCP integration
 
 The project is already registered as an OpenCode MCP server:
@@ -341,9 +426,10 @@ authenticates against the trusted launcher instead and ignores that variable.
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Current state: **434 tests, all passing** (~36 s) — 172 runtime/governance,
+Current state: **492 tests, all passing** (~34 s) — 172 runtime/governance,
 35 Phase 1 observability, 17 dashboard replay/export, 51 dashboard debugger,
-16 dashboard human-in-the-loop, and 143 HITL/conflict-detection tests.
+16 dashboard human-in-the-loop, 31 observer, 27 agent-flow/file/report, and
+143 HITL/conflict tests.
 
 Some launcher/proxy tests use a temporary Unix socket and local key material.
 They do not require `/var/run/mcp_governance` or OS service users.

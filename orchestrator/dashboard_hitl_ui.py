@@ -8,10 +8,10 @@ append-only audit trail all behave exactly as they do in the HITL CLI and API.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from . import dashboard_hitl
-from .dashboard_ui import apply_pink_theme  # re-exported for convenience
+from .dashboard_ui import apply_pink_theme, theme_text  # re-exported for convenience
 
 
 def build_hitl_tab(
@@ -37,10 +37,10 @@ def build_hitl_tab(
     # ------------------------------------------------------------------ header
     header = ttk.Frame(parent, style="Panel.TFrame", padding=(8, 8, 8, 4))
     header.pack(fill=tk.X, padx=6, pady=(6, 2))
-    ttk.Label(header, text="Approver:").pack(side=tk.LEFT)
+    ttk.Label(header, text="Approver:", style="Panel.TLabel").pack(side=tk.LEFT)
     actor_var = tk.StringVar(value="alice")
     ttk.Entry(header, textvariable=actor_var, width=14).pack(side=tk.LEFT, padx=(4, 8))
-    ttk.Label(header, text="Role:").pack(side=tk.LEFT)
+    ttk.Label(header, text="Role:", style="Panel.TLabel").pack(side=tk.LEFT)
     role_var = tk.StringVar(value="approver")
     ttk.Combobox(
         header, textvariable=role_var, width=10, state="readonly",
@@ -51,22 +51,6 @@ def build_hitl_tab(
     ttk.Label(header, textvariable=summary_var, style="Title.TLabel").pack(
         side=tk.RIGHT, fill=tk.X, expand=True
     )
-    ttk.Label(
-        header,
-        text="🙀 a human holds the pen  ^⸝^⸝^",
-        style="Cat.TLabel",
-    ).pack(side=tk.RIGHT)
-
-    banner = ttk.Frame(parent, style="Panel.TFrame", padding=(8, 0, 8, 6))
-    banner.pack(fill=tk.X, padx=6)
-    ttk.Label(
-        banner,
-        text="      /\\_/\\        Human in the loop — the merged approval control plane\n"
-             "     ( -.-)        this tab decides; every other tab stays read-only\n"
-             "      > ^ <        decisions are idempotent, audited, and never self-approved\n"
-             "     /|   |\\       `^⸝^⸝^\n",
-        style="Cat.TLabel",
-    ).pack(side=tk.LEFT)
 
     # ------------------------------------------------------------------ body
     body = ttk.Frame(parent)
@@ -100,6 +84,7 @@ def build_hitl_tab(
     detail_frame = ttk.LabelFrame(body, text="Selected approval and its audit trail")
     detail_frame.pack(fill=tk.BOTH, expand=True, pady=(6, 0))
     detail_text = tk.Text(detail_frame, height=9, wrap=tk.WORD, state=tk.DISABLED)
+    theme_text(detail_text, mono=True)
     detail_text.pack(fill=tk.X, padx=4, pady=4)
     audit_columns = ("when", "event", "actor", "detail")
     audit_tree = ttk.Treeview(
@@ -146,10 +131,10 @@ def build_hitl_tab(
     ttk.Label(actions, text="Reason:").pack(side=tk.LEFT)
     ttk.Entry(actions, textvariable=reason_var, width=52).pack(side=tk.LEFT, padx=4)
     for label, kind in (
-        ("✓ Approve", "approve"),
-        ("✗ Reject", "reject"),
-        ("✎ Request changes", "request-changes"),
-        ("✖ Cancel", "cancel"),
+        ("Approve", "approve"),
+        ("Reject", "reject"),
+        ("Request changes", "request-changes"),
+        ("Cancel", "cancel"),
     ):
         ttk.Button(
             actions,
@@ -160,9 +145,9 @@ def build_hitl_tab(
     message_var = tk.StringVar(value="")
     ttk.Label(actions, textvariable=message_var, width=46).pack(side=tk.RIGHT)
 
-    pending_tree.tag_configure("high", foreground="#b0004e")
-    pending_tree.tag_configure("medium", foreground="#b26a00")
-    pending_tree.tag_configure("low", foreground="#00695c")
+    pending_tree.tag_configure("high", foreground=dashboard_report.PINK_THEME["failed"])
+    pending_tree.tag_configure("medium", foreground=dashboard_report.PINK_THEME["warning"])
+    pending_tree.tag_configure("low", foreground=dashboard_report.PINK_THEME["reviewing"])
 
     # ------------------------------------------------------------- behaviours
     def set_message(text: str) -> None:

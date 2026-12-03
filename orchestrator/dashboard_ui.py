@@ -33,18 +33,18 @@ from .eventtypes import CATEGORIES
 from .replay import DEFAULT_PAGE_SIZE, DETAIL_LEVELS, ReplayService
 
 _TAG_COLOURS = {
-    "failed": "#b0004e",
-    "denied": "#b0004e",
-    "error": "#b0004e",
-    "blocked": "#b0004e",
-    "warning": "#b26a00",
-    "cancelled": "#b26a00",
-    "started": "#0b6b8a",
-    "completed": "#7b1fa2",
-    "lifecycle": "#7b1fa2",
-    "model": "#0b6b8a",
-    "tool": "#00695c",
-    "governance": "#b0004e",
+    "failed": dashboard_report.PINK_THEME["failed"],
+    "denied": dashboard_report.PINK_THEME["denied"],
+    "error": dashboard_report.PINK_THEME["error"],
+    "blocked": dashboard_report.PINK_THEME["blocked"],
+    "warning": dashboard_report.PINK_THEME["warning"],
+    "cancelled": dashboard_report.PINK_THEME["cancelled"],
+    "started": dashboard_report.PINK_THEME["started"],
+    "completed": dashboard_report.PINK_THEME["completed"],
+    "lifecycle": dashboard_report.PINK_THEME["lifecycle"],
+    "model": dashboard_report.PINK_THEME["model"],
+    "tool": dashboard_report.PINK_THEME["tool"],
+    "governance": dashboard_report.PINK_THEME["governance"],
 }
 
 _FAILURE_STATUSES = ("failed", "denied", "error", "blocked")
@@ -82,16 +82,26 @@ def _tags(event: Dict[str, Any]) -> Sequence[str]:
 
 
 def apply_pink_theme(root: Any) -> None:
-    """Apply the pink theme to a Tk root/notebook.
+    """Apply the rose-noir theme to a Tk root/notebook.
 
     Safe to call more than once: style names are registered once and only
-    recoloured afterwards.
+    recoloured afterwards. Every colour comes from ``PINK_THEME`` so the
+    dashboard, the observer popup and the exported report stay in sync.
     """
 
     from tkinter import ttk
 
     theme = dashboard_report.PINK_THEME
     root.configure(background=theme["bg"])
+    # The combobox popdown is a classic listbox, outside the ttk style system.
+    root.option_add("*TCombobox*Listbox.background", theme["field"])
+    root.option_add("*TCombobox*Listbox.foreground", theme["text"])
+    root.option_add("*TCombobox*Listbox.selectBackground", theme["accent_soft"])
+    root.option_add("*TCombobox*Listbox.selectForeground", theme["text"])
+    root.option_add("*Menu.background", theme["panel"])
+    root.option_add("*Menu.foreground", theme["text"])
+    root.option_add("*Menu.activeBackground", theme["accent_soft"])
+    root.option_add("*Menu.activeForeground", theme["text"])
     style = ttk.Style(root)
     try:
         style.theme_use("clam")
@@ -104,8 +114,8 @@ def apply_pink_theme(root: Any) -> None:
         fieldBackground=theme["field"],
         insertcolor=theme["text"],
         bordercolor=theme["border"],
-        lightcolor=theme["panel"],
-        darkcolor=theme["accent_soft"],
+        lightcolor=theme["panel_alt"],
+        darkcolor=theme["panel"],
         selectbackground=theme["accent_soft"],
         selectforeground=theme["text"],
     )
@@ -119,56 +129,319 @@ def apply_pink_theme(root: Any) -> None:
         font=("Helvetica Neue", 11, "bold"),
     )
     style.configure(
+        "Brand.TLabel",
+        background=theme["panel"],
+        foreground=theme["text"],
+        font=("Helvetica Neue", 15, "bold"),
+    )
+    style.configure(
+        "BrandSub.TLabel",
+        background=theme["panel"],
+        foreground=theme["muted"],
+        font=("Helvetica Neue", 10),
+    )
+    style.configure(
+        "Status.TLabel",
+        background=theme["panel"],
+        foreground=theme["accent_alt"],
+        font=("Menlo", 10),
+    )
+    style.configure(
         "Cat.TLabel",
         background=theme["panel"],
+        foreground=theme["muted"],
+        font=("Helvetica Neue", 10),
+    )
+    style.configure(
+        "Muted.TLabel",
+        background=theme["bg"],
+        foreground=theme["muted"],
+        font=("Helvetica Neue", 10),
+    )
+    style.configure(
+        "MutedPanel.TLabel",
+        background=theme["panel"],
+        foreground=theme["muted"],
+        font=("Helvetica Neue", 10),
+    )
+    style.configure(
+        "Panel.TLabel",
+        background=theme["panel"],
+        foreground=theme["text"],
+    )
+    style.configure(
+        "Panel.TCheckbutton",
+        background=theme["panel"],
+        foreground=theme["text"],
+        indicatorcolor=theme["field"],
+        indicatorbackground=theme["field"],
+    )
+    style.map(
+        "Panel.TCheckbutton",
+        background=[("active", theme["panel"])],
+        indicatorcolor=[("selected", theme["accent"])],
+    )
+    style.configure(
+        "Eyebrow.TLabel",
+        background=theme["bg"],
         foreground=theme["accent"],
-        font=("Menlo", 10),
+        font=("Helvetica Neue", 10, "bold"),
     )
     style.configure(
         "TButton",
         background=theme["accent_soft"],
         foreground=theme["accent_alt"],
+        padding=(10, 4),
+        relief="flat",
+        borderwidth=0,
     )
     style.map(
         "TButton",
         background=[("active", theme["accent"]), ("pressed", theme["accent_alt"])],
-        foreground=[("active", "#ffffff"), ("pressed", "#ffffff")],
+        foreground=[("active", theme["on_accent"]), ("pressed", theme["on_accent"])],
     )
     style.configure(
         "Accent.TButton",
         background=theme["accent"],
-        foreground="#ffffff",
+        foreground=theme["on_accent"],
         font=("Helvetica Neue", 10, "bold"),
+        padding=(12, 5),
+        relief="flat",
+        borderwidth=0,
     )
     style.map(
         "Accent.TButton",
         background=[("active", theme["accent_alt"]), ("pressed", theme["accent_alt"])],
+        foreground=[("active", theme["on_accent"]), ("pressed", theme["on_accent"])],
     )
-    style.configure("TCheckbutton", background=theme["bg"], foreground=theme["text"])
-    style.configure("TCombobox", fieldbackground=theme["field"])
+    style.configure(
+        "TCheckbutton",
+        background=theme["bg"],
+        foreground=theme["text"],
+        indicatorcolor=theme["field"],
+        indicatorbackground=theme["field"],
+    )
+    style.map(
+        "TCheckbutton",
+        background=[("active", theme["bg"])],
+        indicatorcolor=[("selected", theme["accent"])],
+    )
+    style.configure(
+        "TRadiobutton",
+        background=theme["bg"],
+        foreground=theme["text"],
+        indicatorcolor=theme["field"],
+    )
+    style.map("TRadiobutton", indicatorcolor=[("selected", theme["accent"])])
+    style.configure(
+        "TEntry",
+        fieldbackground=theme["field"],
+        foreground=theme["text"],
+        insertcolor=theme["accent"],
+        bordercolor=theme["border"],
+        padding=(6, 3),
+    )
+    style.map(
+        "TEntry",
+        fieldbackground=[("focus", theme["panel_alt"])],
+        bordercolor=[("focus", theme["accent"])],
+    )
+    style.configure(
+        "TCombobox",
+        fieldbackground=theme["field"],
+        background=theme["accent_soft"],
+        foreground=theme["text"],
+        arrowcolor=theme["accent_alt"],
+        bordercolor=theme["border"],
+        padding=(6, 3),
+    )
+    style.map(
+        "TCombobox",
+        fieldbackground=[("readonly", theme["field"])],
+        foreground=[("readonly", theme["text"])],
+        selectbackground=[("readonly", theme["accent_soft"])],
+        selectforeground=[("readonly", theme["text"])],
+        bordercolor=[("focus", theme["accent"])],
+    )
     style.configure(
         "Treeview",
         background=theme["field"],
         foreground=theme["text"],
-        rowheight=22,
+        rowheight=24,
         fieldbackground=theme["field"],
+        bordercolor=theme["border"],
+        borderwidth=0,
+    )
+    style.map(
+        "Treeview",
+        background=[("selected", theme["accent_soft"])],
+        foreground=[("selected", theme["text"])],
     )
     style.configure(
         "Treeview.Heading",
-        background=theme["accent_soft"],
+        background=theme["panel_alt"],
         foreground=theme["accent_alt"],
         font=("Helvetica Neue", 10, "bold"),
+        relief="flat",
+        borderwidth=0,
+        padding=(6, 4),
     )
-    style.configure("TPanedwindow", background=theme["bg"])
-    style.configure("TNotebook", background=theme["bg"])
+    style.map(
+        "Treeview.Heading",
+        background=[("active", theme["accent_soft"])],
+        foreground=[("active", theme["text"])],
+    )
+    style.configure("TPanedwindow", background=theme["bg"], sashwidth=6)
+    style.configure("TNotebook", background=theme["bg"], borderwidth=0, tabmargins=(8, 6, 8, 0))
     style.configure(
-        "TNotebook.Tab", background=theme["panel"], foreground=theme["text"], padding=(14, 6)
+        "TNotebook.Tab",
+        background=theme["bg"],
+        foreground=theme["muted"],
+        padding=(16, 8),
+        borderwidth=0,
+        font=("Helvetica Neue", 11),
     )
     style.map(
         "TNotebook.Tab",
-        background=[("selected", theme["accent_soft"])],
-        foreground=[("selected", theme["accent_alt"])],
+        background=[("selected", theme["panel"])],
+        foreground=[("selected", theme["accent"]), ("active", theme["text"])],
+        expand=[("selected", (0, 0, 0, 0))],
     )
+    style.configure(
+        "TLabelframe",
+        background=theme["bg"],
+        bordercolor=theme["border"],
+        borderwidth=1,
+        relief="solid",
+    )
+    style.configure(
+        "TLabelframe.Label",
+        background=theme["bg"],
+        foreground=theme["accent_alt"],
+        font=("Helvetica Neue", 10, "bold"),
+    )
+    style.configure(
+        "TScrollbar",
+        background=theme["panel_alt"],
+        troughcolor=theme["bg"],
+        arrowcolor=theme["accent_alt"],
+        bordercolor=theme["bg"],
+        borderwidth=0,
+    )
+    style.map("TScrollbar", background=[("active", theme["accent_soft"])])
+    style.configure("TSeparator", background=theme["border"])
+    style.configure(
+        "TSpinbox",
+        fieldbackground=theme["field"],
+        foreground=theme["text"],
+        arrowcolor=theme["accent_alt"],
+        bordercolor=theme["border"],
+    )
+    style.configure(
+        "TMenubutton",
+        background=theme["accent_soft"],
+        foreground=theme["accent_alt"],
+        padding=(10, 4),
+    )
+
+
+def theme_text(widget: Any, *, mono: bool = False, background: str = "field") -> Any:
+    """Colour a classic ``tk.Text`` so it matches the ttk widgets around it."""
+
+    theme = dashboard_report.PINK_THEME
+    widget.configure(
+        background=theme[background],
+        foreground=theme["text"],
+        insertbackground=theme["accent"],
+        selectbackground=theme["accent_soft"],
+        selectforeground=theme["text"],
+        highlightthickness=1,
+        highlightbackground=theme["border"],
+        highlightcolor=theme["accent"],
+        relief="flat",
+        padx=8,
+        pady=6,
+    )
+    if mono:
+        widget.configure(font=("Menlo", 10))
+    return widget
+
+
+def cat_mark(parent: Any, size: int = 24, *, background: str = "panel") -> Any:
+    """A small vector cat head.
+
+    Drawn as lines and shapes, never as text, so it carries the cat identity
+    without putting an emoticon in the middle of the interface.
+    """
+
+    import tkinter as tk
+
+    theme = dashboard_report.PINK_THEME
+    canvas = tk.Canvas(
+        parent,
+        width=size,
+        height=size,
+        highlightthickness=0,
+        background=theme[background],
+    )
+    s = float(size)
+    line = max(1.0, s / 16.0)
+    accent = theme["accent"]
+    light = theme["accent_alt"]
+    # ears
+    canvas.create_polygon(
+        3, s * 0.40, 5, 1, 10, s * 0.30, fill="", outline=accent, width=line
+    )
+    canvas.create_polygon(
+        s - 3, s * 0.40, s - 5, 1, s - 10, s * 0.30, fill="", outline=accent, width=line
+    )
+    # head
+    canvas.create_oval(2, s * 0.30, s - 2, s - 1, outline=accent, width=line)
+    # eyes
+    canvas.create_oval(
+        s * 0.30, s * 0.52, s * 0.40, s * 0.62, fill=light, outline=""
+    )
+    canvas.create_oval(
+        s * 0.60, s * 0.52, s * 0.70, s * 0.62, fill=light, outline=""
+    )
+    # nose
+    canvas.create_polygon(
+        s * 0.46, s * 0.70, s * 0.54, s * 0.70, s * 0.50, s * 0.76,
+        fill=light, outline="",
+    )
+    return canvas
+
+
+def brand_header(
+    parent: Any,
+    title: str,
+    subtitle: str = "",
+    *,
+    status_var: Any = None,
+    right_text: str = "",
+    padding: tuple = (12, 8, 12, 8),
+) -> Any:
+    """A compact identity bar: cat mark, wordmark, subtitle, optional status."""
+
+    import tkinter as tk
+    from tkinter import ttk
+
+    theme = dashboard_report.PINK_THEME
+    bar = ttk.Frame(parent, style="Panel.TFrame", padding=padding)
+    bar.pack(fill=tk.X)
+    mark = cat_mark(bar, 26)
+    mark.pack(side=tk.LEFT, padx=(0, 10))
+    words = ttk.Frame(bar, style="Panel.TFrame")
+    words.pack(side=tk.LEFT)
+    ttk.Label(words, text=title, style="Brand.TLabel").pack(anchor=tk.W)
+    if subtitle:
+        ttk.Label(words, text=subtitle, style="BrandSub.TLabel").pack(anchor=tk.W)
+    if status_var is not None:
+        ttk.Label(bar, textvariable=status_var, style="Status.TLabel").pack(side=tk.RIGHT)
+    elif right_text:
+        ttk.Label(bar, text=right_text, style="Status.TLabel").pack(side=tk.RIGHT)
+    tk.Frame(parent, height=1, background=theme["accent"]).pack(fill=tk.X)
+    return bar
 
 
 def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
@@ -194,15 +467,15 @@ def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
     # ------------------------------------------------------------- toolbar row
     header = ttk.Frame(parent, style="Panel.TFrame", padding=(8, 8, 8, 4))
     header.pack(fill=tk.X, padx=6, pady=(6, 2))
-    ttk.Label(header, text="Run:").pack(side=tk.LEFT)
+    ttk.Label(header, text="Run:", style="Panel.TLabel").pack(side=tk.LEFT)
     run_combo = ttk.Combobox(header, width=42, state="readonly")
     run_combo.pack(side=tk.LEFT, padx=(4, 10))
 
-    ttk.Label(header, text="Agent:").pack(side=tk.LEFT)
+    ttk.Label(header, text="Agent:", style="Panel.TLabel").pack(side=tk.LEFT)
     agent_var = tk.StringVar()
     ttk.Entry(header, textvariable=agent_var, width=16).pack(side=tk.LEFT, padx=(4, 10))
 
-    ttk.Label(header, text="Category:").pack(side=tk.LEFT)
+    ttk.Label(header, text="Category:", style="Panel.TLabel").pack(side=tk.LEFT)
     category_var = tk.StringVar(value="all")
     ttk.Combobox(
         header,
@@ -214,12 +487,14 @@ def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
 
     errors_only = tk.BooleanVar(value=False)
     include_payloads = tk.BooleanVar(value=False)
-    ttk.Checkbutton(header, text="errors only", variable=errors_only).pack(side=tk.LEFT)
-    ttk.Checkbutton(header, text="payloads", variable=include_payloads).pack(
-        side=tk.LEFT, padx=(8, 0)
-    )
+    ttk.Checkbutton(
+        header, text="errors only", variable=errors_only, style="Panel.TCheckbutton"
+    ).pack(side=tk.LEFT)
+    ttk.Checkbutton(
+        header, text="payloads", variable=include_payloads, style="Panel.TCheckbutton"
+    ).pack(side=tk.LEFT, padx=(8, 0))
 
-    ttk.Label(header, text="Detail:").pack(side=tk.LEFT, padx=(10, 2))
+    ttk.Label(header, text="Detail:", style="Panel.TLabel").pack(side=tk.LEFT, padx=(10, 2))
     detail_var = tk.StringVar(value="redacted")
     ttk.Combobox(
         header,
@@ -230,17 +505,21 @@ def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
     ).pack(side=tk.LEFT)
 
     ttk.Button(header, text="Refresh", command=lambda: refresh()).pack(side=tk.LEFT, padx=(12, 0))
-    ttk.Label(header, text=dashboard_report.CAT_NOTE, style="Cat.TLabel").pack(
-        side=tk.RIGHT, fill=tk.X, expand=True
-    )
+    ttk.Label(
+        header,
+        text="read-only · exported reports match this view",
+        style="MutedPanel.TLabel",
+    ).pack(side=tk.RIGHT, fill=tk.X, expand=True)
     ttk.Button(
         header, text="Export report…", command=lambda: export_report(), style="Accent.TButton"
     ).pack(side=tk.RIGHT, padx=(8, 0))
 
-    # -------------------------------------------------------------- cat banner
-    banner = ttk.Frame(parent, style="Panel.TFrame", padding=(8, 0, 8, 6))
-    banner.pack(fill=tk.X, padx=6)
-    ttk.Label(banner, text=dashboard_report.CAT_BANNER, style="Cat.TLabel").pack(side=tk.LEFT)
+    # ---------------------------------------------------------- replay eyebrow
+    ttk.Label(
+        parent,
+        text="Replay / Timeline — execution debugger",
+        style="Eyebrow.TLabel",
+    ).pack(anchor=tk.W, padx=10, pady=(2, 4))
 
     # ------------------------------------------- execution playback controls
     playback_bar = ttk.Frame(parent, padding=(6, 0, 6, 4))
@@ -334,6 +613,7 @@ def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
     events_scroll.pack(side=tk.RIGHT, fill=tk.Y)
 
     detail_text = tk.Text(detail_frame, height=16, wrap=tk.WORD, state=tk.DISABLED)
+    theme_text(detail_text, mono=True)
     detail_text.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
     checkpoints_tree = ttk.Treeview(
         detail_frame,
@@ -353,7 +633,7 @@ def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
     checkpoints_tree.pack(fill=tk.X, padx=4, pady=(4, 6))
 
     activity_frame = ttk.LabelFrame(
-        body, text="What each agent was doing — moment by moment  ฅ^•ﻌ•^ฅ"
+        body, text="What each agent was doing — moment by moment"
     )
     body.add(activity_frame, weight=2)
     activity_columns = (
@@ -384,7 +664,7 @@ def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
 
     # -------------------------------------- reconstructed state (debugger)
     state_frame = ttk.LabelFrame(
-        body, text="Reconstructed state as the run unfolds — who is doing what right now  ฅ^•ﻌ•^ฅ"
+        body, text="Reconstructed state as the run unfolds — who is doing what right now"
     )
     body.add(state_frame, weight=2)
     agents_state_tree = ttk.Treeview(
@@ -452,9 +732,11 @@ def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
     events_tree.tag_configure(
         "cursor",
         background=dashboard_report.PINK_THEME["accent"],
-        foreground="#ffffff",
+        foreground=dashboard_report.PINK_THEME["on_accent"],
     )
-    events_tree.tag_configure("match", background="#ffe9a8")
+    events_tree.tag_configure(
+        "match", background=dashboard_report.PINK_THEME["accent_soft"]
+    )
     agents_state_tree.tag_configure(
         "failed", foreground=dashboard_report.PINK_THEME["failed"]
     )
@@ -608,7 +890,7 @@ def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
                 tk.END,
                 iid=f"agent:{entry['agent']}",
                 values=(
-                    f"{dashboard_report.CATS[1].strip()} {entry['agent']}",
+                    f"agent {entry['agent']}",
                     entry["moment_count"],
                     window,
                     current.get("label") or current.get("event") or "-",
@@ -1034,7 +1316,6 @@ def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
 def _walk_entries(parent: Any) -> List[Any]:
     """All Tk Entry widgets below *parent* (helper for late bindings)."""
 
-    from tkinter import ttk
 
     found: List[Any] = []
     for child in parent.winfo_children():
