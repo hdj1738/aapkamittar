@@ -1276,10 +1276,10 @@ checked when nothing checked it**
   from the task's declared fields and carry no secrets.
 
 **Commits**
-- The gate work is committed as one coherent unit (contracts, store state,
-  supervisor gate, workspace method, resume path, 11 tests, docs, this entry);
-  the 47-file preserved tree stays uncommitted per the user's standing
-  instruction.
+- `97252be` — "Make the runtime honour the Assigned-to-Human workspace"
+  (contracts, store state, supervisor gate, workspace method, resume path,
+  11 tests, docs, this entry). The 47-file preserved tree stays uncommitted
+  per the user's standing instruction.
 
 **Remaining issues**
 - Priority P1: §13.5 design intelligence (next per the user's order) and
@@ -1381,9 +1381,15 @@ checked when nothing checked it**
   the manifest enforcing exactly as designed.
 
 **Commits**
-- `97252be` human execution gate; this session's design, personality,
-  domain-selection and verification fixes follow as their own commits listed
-  below.
+- `97252be` human execution gate (previous entry).
+- `d1205b6` design token + pattern layer consumed by the frontend (33 frontend
+  tests) and `docs/design.md`.
+- `7a44798` enforced interaction voice (`orchestrator/personality.py` + CLI +
+  8 tests).
+- `e207f7c` domain phrase-selection fix, three criterion-checker fixes with
+  regression tests, and `tools/demo_human_gate.py` (demo passes).
+- `25f469b` `demo_website/` (real run output) + README + this brief.
+- `eabbab4` / `1b2806a` lint and type fixes in the voice module and demo.
 
 **Remaining issues**
 - Priority P2: the free-tier model repeatedly returns JSON as an escaped
