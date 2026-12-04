@@ -1,0 +1,38 @@
+{
+  "pack_id": "software",
+  "name": "Software Engineering",
+  "version": "1.0",
+  "description": "The proving-ground domain: planning, implementation and verification of code in an existing repository.",
+  "task_types": [
+    "software",
+    "implementation",
+    "code_change",
+    "bug_fix",
+    "refactor",
+    "test_writing",
+    "documentation"
+  ],
+  "terminology": [
+    "module",
+    "component",
+    "endpoint",
+    "contract",
+    "test suite",
+    "regression"
+  ],
+  "validation_rules": [
+    "Delivered files must parse: valid syntax for the declared type, complete contents, no placeholders or ellipses.",
+    "Files must be written only inside the task's declared scope and the role's manifest paths.",
+    "Any claimed test result must correspond to a command the runtime actually executed.",
+    "A change to the shared contract must preserve backward compatibility or be approved first."
+  ],
+  "acceptance_templates": [
+    "The file <path> exists and contains <expected content>.",
+    "Running <test command> exits 0 with <expected output>.",
+    "The new behaviour is exercised by at least one new test that fails without the change."
+  ],
+  "constraints": [
+    "No credentials in code, tests, fixtures, logs or reports.",
+    "Domain checks never grant permissions: the manifest and capability model decide what may be written."
+  ]
+}

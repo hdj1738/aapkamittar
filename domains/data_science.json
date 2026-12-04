@@ -1,0 +1,41 @@
+{
+  "pack_id": "data_science",
+  "name": "Data Analysis and Kaggle-Style Workflows",
+  "version": "1.0",
+  "description": "Dataset exploration, feature work, model training and competition submissions, with checkable deliverables.",
+  "task_types": [
+    "data_analysis",
+    "exploratory_analysis",
+    "feature_engineering",
+    "model_training",
+    "model_evaluation",
+    "submission",
+    "kaggle",
+    "notebook"
+  ],
+  "terminology": [
+    "dataset",
+    "feature",
+    "target",
+    "notebook",
+    "leaderboard",
+    "submission file",
+    "validation split",
+    "metric"
+  ],
+  "validation_rules": [
+    "A dataset artifact must declare its source, its row and column counts, and the license it is used under.",
+    "A notebook deliverable must be executed top to bottom, with outputs saved; a cleared notebook is not a result.",
+    "A model evaluation must name the metric, the validation split and the baseline it is compared against.",
+    "A submission file must match the competition's required columns and row count, and must not contain the target column when it is forbidden."
+  ],
+  "acceptance_templates": [
+    "The notebook <path> runs top to bottom without error and its saved output contains <expected table or metric>.",
+    "The submission file <path> has the required columns and exactly <N> rows.",
+    "The evaluation reports <metric> and improves on the recorded baseline <value> by <margin>."
+  ],
+  "constraints": [
+    "Never commit raw datasets or credentials; record the source URL and retrieval command instead.",
+    "State data-handling and licensing facts, and flag any dataset whose license forbids the intended use."
+  ]
+}

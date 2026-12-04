@@ -23,6 +23,7 @@ from .contracts import (
     validate_handoff,
     validate_qa_result,
 )
+from .domains.registry import DomainRegistry
 from .errors import (
     ConfigurationError,
     ErrorCategory,
@@ -102,6 +103,39 @@ class Supervisor:
         self._model_lock = threading.Lock()
         self._model_logged = 0
         self._learning: Optional[LearningEngine] = None
+        self._domains: Optional[DomainRegistry] = None
+
+    def _domain_registry(self) -> DomainRegistry:
+        """The domain packs for this repository, discovered once.
+
+        Discovery failures degrade to an empty registry with a recorded note,
+        never to invented packs and never to a failed run.
+        """
+
+        if self._domains is not None:
+            return self._domains
+        self._domains = DomainRegistry.discover()
+        return self._domains
+
+    def _domain_guidance(self, task: str, log: EventLog) -> str:
+        """The selected domain pack's contribution to the planning prompt."""
+
+        registry = self._domain_registry()
+        block, pack, reason = registry.render_for(task)
+        if pack is not None:
+            log.info(
+                "domain_pack_selected",
+                f"domain '{pack.pack_id}' v{pack.version}: {reason}",
+                role="orchestrator",
+                data={"pack_id": pack.pack_id, "version": pack.version, "reason": reason},
+            )
+        else:
+            log.warn(
+                "domain_pack_selected",
+                f"no domain pack selected: {reason}",
+                role="orchestrator",
+            )
+        return block
 
     # ------------------------------------------------------------------ learning
     def _learning_engine(self) -> Optional[LearningEngine]:
@@ -334,12 +368,14 @@ class Supervisor:
             self._tick(log)
             context, render = self._load_context(run_id, log)
             lessons = self._retrieve_lessons(run_id, run["task"], log)
+            domain_block = self._domain_guidance(run["task"], log)
+            guidance = "\n\n".join(part for part in (lessons, domain_block) if part)
             outcome = self.planner.plan(
                 run["task"],
                 render,
                 max_attempts=self.config.max_plan_attempts,
                 max_tasks=self.config.max_plan_tasks,
-                lessons=lessons,
+                lessons=guidance,
             )
             self._capture_models(log)
             self.store.save_plan(run_id, outcome.plan)

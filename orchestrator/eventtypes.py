@@ -87,6 +87,8 @@ _EVENT_CATEGORY = {
     "learning_captured": GOVERNANCE,
     "learning_capture_failed": GOVERNANCE,
     "learning_outcomes_recorded": GOVERNANCE,
+    # multi-domain intelligence — which domain pack was selected for planning.
+    "domain_pack_selected": GOVERNANCE,
     "access_granted": GOVERNANCE,
     "access_denied": GOVERNANCE,
     "tool_permission_denied": GOVERNANCE,
