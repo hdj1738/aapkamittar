@@ -81,6 +81,12 @@ _EVENT_CATEGORY = {
     # capability intelligence — which registered capability was selected for a
     # task, why, and what permission state the selection reached.
     "capability_selected": GOVERNANCE,
+    # evidence-based learning — validated lessons retrieved for planning, the
+    # observations captured after a run, and a capture that failed safely.
+    "lessons_retrieved": GOVERNANCE,
+    "learning_captured": GOVERNANCE,
+    "learning_capture_failed": GOVERNANCE,
+    "learning_outcomes_recorded": GOVERNANCE,
     "access_granted": GOVERNANCE,
     "access_denied": GOVERNANCE,
     "tool_permission_denied": GOVERNANCE,

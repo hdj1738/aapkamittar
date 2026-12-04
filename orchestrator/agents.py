@@ -375,6 +375,7 @@ class Dispatcher:
         registry_summary: str,
         feedback: Optional[Sequence[str]] = None,
         max_tasks: int = 12,
+        lessons: str = "",
     ) -> str:
         correction = ""
         if feedback:
@@ -387,7 +388,8 @@ class Dispatcher:
             f"<user_task>\n{task}\n</user_task>\n\n"
             f"{registry_summary}\n\n"
             f"{context_render}\n\n"
-            "Produce a machine-readable execution plan as a single JSON object:\n"
+            + (f"{lessons}\n\n" if lessons else "")
+            + "Produce a machine-readable execution plan as a single JSON object:\n"
             '{\n  "notes": "short planning rationale",\n'
             '  "tasks": [\n    {\n      "task_id": "T1",\n'
             '      "description": "specific work item",\n'
@@ -463,12 +465,15 @@ class Dispatcher:
         registry_summary: str,
         feedback: Optional[Sequence[str]] = None,
         max_tasks: int = 12,
+        lessons: str = "",
     ) -> ModelResponse:
         return self.router.complete(
             role="task_planner",
             purpose="plan",
             system=self.system_prompt("task_planner"),
-            prompt=self.planning_prompt(task, context_render, registry_summary, feedback, max_tasks),
+            prompt=self.planning_prompt(
+                task, context_render, registry_summary, feedback, max_tasks, lessons
+            ),
             temperature=0.1,
             max_tokens=4096,
         )

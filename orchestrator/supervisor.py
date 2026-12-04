@@ -28,6 +28,7 @@ from .errors import (
     ErrorCategory,
     OrchestratorError,
 )
+from .learning.engine import LearningEngine
 from .models import (
     ModelRouter,
     StructuredResult,
@@ -100,6 +101,121 @@ class Supervisor:
         self._deadline = 0.0
         self._model_lock = threading.Lock()
         self._model_logged = 0
+        self._learning: Optional[LearningEngine] = None
+
+    # ------------------------------------------------------------------ learning
+    def _learning_engine(self) -> Optional[LearningEngine]:
+        """The learning engine for this run's state directory, built once.
+
+        Learning is auxiliary: if the engine cannot be built, planning and
+        execution continue without it and the run records nothing about
+        lessons rather than failing the user's work.
+        """
+
+        if self._learning is not None:
+            return self._learning
+        state_dir = getattr(self.config, "state_dir", None)
+        if not state_dir:
+            return None
+        try:
+            self._learning = LearningEngine.open(str(state_dir))
+        except Exception:
+            return None
+        return self._learning
+
+    def _retrieve_lessons(self, run_id: str, task: str, log: EventLog) -> str:
+        """Render the validated lessons relevant to this run's task.
+
+        Retrieval also records an application per matched lesson, so the run
+        leaves evidence of which lessons were consulted — that record is what
+        makes "learning changed a decision" checkable later.
+        """
+
+        engine = self._learning_engine()
+        if engine is None:
+            return ""
+        try:
+            matches = engine.retrieve(task, run_id)
+        except Exception as exc:  # learning must never break planning
+            log.warn(
+                "learning_capture_failed",
+                f"lesson retrieval failed: {type(exc).__name__}: {exc}",
+                role="orchestrator",
+            )
+            return ""
+        if matches:
+            log.info(
+                "lessons_retrieved",
+                f"{len(matches)} validated lesson(s) retrieved for planning: "
+                + ", ".join(lesson.lesson_id for lesson, _ in matches),
+                role="orchestrator",
+                data={"lessons": [lesson.lesson_id for lesson, _ in matches]},
+            )
+        return engine.render_lessons(matches)
+
+    def _capture_learning(self, run_id: str, log: EventLog) -> None:
+        """Capture this run's recorded facts as learning observations.
+
+        Runs after the run reaches a terminal state. A failure is logged as a
+        warning and never changes the run's outcome: the observations are
+        evidence for future runs, not a gate on this one.
+        """
+
+        engine = self._learning_engine()
+        if engine is None:
+            return
+        try:
+            subtasks = self.store.subtasks(run_id)
+            events = self.store.events(run_id, limit=2000)
+            observations = engine.capture_run(run_id, subtasks, events)
+            proposed = engine.propose_lessons()
+            log.info(
+                "learning_captured",
+                f"{len(observations)} observation(s) captured;"
+                f" {len(proposed)} lesson(s) proposed for validation",
+                role="orchestrator",
+                data={
+                    "observations": [item.signature for item in observations],
+                    "proposed": [item.lesson_id for item in proposed],
+                },
+            )
+        except Exception as exc:
+            log.warn(
+                "learning_capture_failed",
+                f"learning capture failed: {type(exc).__name__}: {exc}",
+                role="orchestrator",
+            )
+
+    def _record_lesson_outcomes(self, run_id: str, log: EventLog) -> None:
+        """Record what the applied lessons did for this run, by a fixed rule."""
+
+        engine = self._learning_engine()
+        if engine is None:
+            return
+        try:
+            run = self.store.get_run(run_id) or {}
+            state = str(run.get("state") or "")
+            subtasks = self.store.subtasks(run_id)
+            rework_total = sum(int(task.get("rework") or 0) for task in subtasks)
+            rejected = any(task.get("state") == "FAILED" for task in subtasks)
+            applications = engine.record_outcomes(
+                run_id, state=state, rework_total=rework_total, rejected=rejected
+            )
+            if applications:
+                log.info(
+                    "learning_outcomes_recorded",
+                    f"{len(applications)} application(s) scored for run {run_id}",
+                    role="orchestrator",
+                    data={
+                        item.application_id: item.outcome.value for item in applications
+                    },
+                )
+        except Exception as exc:
+            log.warn(
+                "learning_capture_failed",
+                f"lesson outcome recording failed: {type(exc).__name__}: {exc}",
+                role="orchestrator",
+            )
 
     # ---------------------------------------------------------------- entrypoint
     def execute(self, run_id: str, *, resume: bool = False, quiet: bool = False) -> Dict[str, Any]:
@@ -167,6 +283,8 @@ class Supervisor:
                 f"unexpected runtime error at {stage}: {type(exc).__name__}: {redact(exc, 300)}",
             )
             self._handle_error(run_id, wrapped, log)
+        self._capture_learning(run_id, log)
+        self._record_lesson_outcomes(run_id, log)
         return self._result(run_id)
 
     def _result(self, run_id: str) -> Dict[str, Any]:
@@ -215,11 +333,13 @@ class Supervisor:
         if state == RunState.PLANNING:
             self._tick(log)
             context, render = self._load_context(run_id, log)
+            lessons = self._retrieve_lessons(run_id, run["task"], log)
             outcome = self.planner.plan(
                 run["task"],
                 render,
                 max_attempts=self.config.max_plan_attempts,
                 max_tasks=self.config.max_plan_tasks,
+                lessons=lessons,
             )
             self._capture_models(log)
             self.store.save_plan(run_id, outcome.plan)

@@ -227,6 +227,7 @@ class Planner:
         *,
         max_attempts: int = 2,
         max_tasks: int = _MAX_PLAN_TASKS,
+        lessons: str = "",
     ) -> PlanningOutcome:
         feedback: Optional[List[str]] = None
         last_errors: List[str] = []
@@ -240,6 +241,7 @@ class Planner:
                 registry_summary,
                 feedback=feedback,
                 max_tasks=max_tasks,
+                lessons=lessons,
             )
             last_response = response
             payload, parse_error = extract_json(response.text)
