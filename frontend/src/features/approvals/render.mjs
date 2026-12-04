@@ -1,5 +1,6 @@
 // Rendering helpers for the approval dashboard. Pure string builders.
 
+import { badge } from "../../design/patterns.mjs";
 import {
   escapeHtml,
   formatAge,
@@ -44,9 +45,9 @@ export function renderQueue(items, selectedId = "") {
         <td class="cell-run"><span class="mono">${escapeHtml(item.run_id || "-")}</span></td>
         <td>${escapeHtml(item.requesting_agent || "-")}</td>
         <td class="cell-operation" title="${escapeHtml(operationSummary(item.requested_action))}">${escapeHtml(operationSummary(item.requested_action))}</td>
-        <td><span class="${riskClass(item.risk_level)}">${escapeHtml(item.risk_level || "unknown")}</span></td>
+        <td>${badge(item.risk_level || "unknown", riskClass(item.risk_level))}</td>
         <td class="cell-age">${escapeHtml(formatAge(item.created_at))}</td>
-        <td><span class="${statusClass(item.status)}">${escapeHtml(item.status || "UNKNOWN")}</span></td>
+        <td>${badge(item.status || "UNKNOWN", statusClass(item.status))}</td>
       </tr>`;
     })
     .join("");
@@ -71,7 +72,7 @@ export function renderHistory(items) {
         <td class="cell-run"><span class="mono">${escapeHtml(item.run_id || "-")}</span></td>
         <td>${escapeHtml(item.requesting_agent || "-")}</td>
         <td class="cell-operation">${escapeHtml(operationSummary(item.requested_action))}</td>
-        <td><span class="${statusClass(item.status)}">${escapeHtml(item.status || "-")}</span></td>
+        <td>${badge(item.status || "-", statusClass(item.status))}</td>
         <td>${escapeHtml(decision.actor || "system")}</td>
         <td class="cell-age">${escapeHtml(formatDateTime(decision.decided_at))}</td>
       </tr>`;
@@ -110,11 +111,14 @@ export function renderDetails(approval, audit, availability) {
   const decision = approval.decision;
   const decisionBlock = decision
     ? `<div class="decision-card">
-        <span class="${statusClass(approval.status)}">${escapeHtml(decision.decision)}</span>
+        ${badge(decision.decision, statusClass(approval.status))}
         <p>by <strong>${escapeHtml(decision.actor)}</strong> (${escapeHtml(decision.actor_role)}) at ${escapeHtml(formatDateTime(decision.decided_at))}</p>
         ${decision.reason ? `<p class="muted">${escapeHtml(decision.reason)}</p>` : ""}
       </div>`
-    : `<div class="decision-card decision-card-empty"><span class="${statusClass(approval.status)}">${escapeHtml(approval.status)}</span><p class="muted">No decision recorded yet.</p></div>`;
+    : `<div class="decision-card decision-card-empty">${badge(
+          approval.status,
+          statusClass(approval.status)
+        )}<p class="muted">No decision recorded yet.</p></div>`;
 
   const disabled = availability.approve ? "" : " disabled";
   const disabledTitle = availability.reason ? ` title="${escapeHtml(availability.reason)}"` : "";
@@ -129,8 +133,8 @@ export function renderDetails(approval, audit, availability) {
         <p class="muted">${escapeHtml(approval.approval_type)} · submitted ${escapeHtml(formatDateTime(approval.created_at))}</p>
       </div>
       <div class="details-badges">
-        <span class="${statusClass(approval.status)}">${escapeHtml(approval.status)}</span>
-        <span class="${riskClass(approval.risk_level)}">${escapeHtml(approval.risk_level)}</span>
+        ${badge(approval.status, statusClass(approval.status))}
+        ${badge(approval.risk_level, riskClass(approval.risk_level))}
       </div>
     </header>
 

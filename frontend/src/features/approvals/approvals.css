@@ -1,30 +1,11 @@
-/* Approval control plane dashboard — dark-first, responsive, low motion. */
+/* Approval control plane dashboard — dark-first, responsive, low motion.
+   Design tokens come from the shared CAT design layer:
+   frontend/src/design/tokens.css (generated from tokens.json). */
+
+@import "./tokens.css";
 
 :root {
   color-scheme: dark;
-  --bg: #0b0f14;
-  --bg-elevated: #121821;
-  --bg-panel: #0f151d;
-  --bg-hover: #17202b;
-  --border: #22303f;
-  --border-strong: #31435a;
-  --text: #e6edf5;
-  --text-muted: #8ba0b8;
-  --accent: #4c9aff;
-  --accent-strong: #2f7de1;
-  --ok: #3fb950;
-  --ok-bg: rgba(63, 185, 80, 0.14);
-  --warn: #d29922;
-  --warn-bg: rgba(210, 153, 34, 0.14);
-  --danger: #f85149;
-  --danger-bg: rgba(248, 81, 73, 0.14);
-  --pending: #58a6ff;
-  --pending-bg: rgba(88, 166, 255, 0.14);
-  --muted-bg: rgba(139, 160, 184, 0.14);
-  --radius: 10px;
-  --radius-sm: 6px;
-  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 }
 
 * {
@@ -101,8 +82,8 @@ code,
   width: 34px;
   height: 34px;
   border-radius: var(--radius-sm);
-  background: linear-gradient(140deg, var(--accent) 0%, #7b5cff 100%);
-  color: #071018;
+  background: linear-gradient(140deg, var(--accent) 0%, var(--accent-alt) 100%);
+  color: var(--on-accent-mark);
   font-size: 15px;
 }
 
@@ -183,7 +164,7 @@ textarea {
 
 input:focus,
 textarea:focus {
-  outline: 2px solid var(--accent);
+  outline: var(--focus-ring);
   outline-offset: -1px;
   border-color: var(--accent);
 }
@@ -304,7 +285,7 @@ textarea {
 }
 
 .queue-row.is-selected {
-  background: rgba(76, 154, 255, 0.12);
+  background: var(--row-selected);
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
@@ -541,7 +522,7 @@ textarea {
 .button-primary {
   background: var(--accent-strong);
   border-color: var(--accent-strong);
-  color: #06121f;
+  color: var(--on-accent);
   font-weight: 600;
 }
 
@@ -612,7 +593,7 @@ textarea {
   border: 2px solid var(--border-strong);
   border-top-color: var(--accent);
   border-radius: 50%;
-  animation: spin 0.9s linear infinite;
+  animation: spin var(--motion-spin) linear infinite;
 }
 
 @keyframes spin {
@@ -636,7 +617,7 @@ textarea {
   display: grid;
   place-items: center;
   padding: 20px;
-  z-index: 20;
+  z-index: var(--z-modal);
 }
 
 .modal[hidden] {
@@ -648,7 +629,7 @@ textarea {
   background: var(--bg-panel);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  box-shadow: var(--shadow-modal);
 }
 
 .modal-head,
