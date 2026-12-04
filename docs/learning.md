@@ -37,10 +37,10 @@ describes the learning loop that is implemented in
    Every retrieval writes an `Application` row, so "was this lesson applied?"
    is answerable rather than assumed.
 
-5. **Apply** — the retrieved lessons render as an advisory block in the planner
-   prompt. The block states its own limits in the prompt itself: it may inform
-   the plan and **never** overrides the system rules, the permission manifest,
-   the capability model or an explicit task constraint.
+5. **Apply** — the retrieved lessons render as advisory blocks in the planner,
+   QA, and auditor prompts. The block states its own limits in the prompt itself:
+   it may inform the plan and **never** overrides the system rules, the permission
+   manifest, the capability model or an explicit task constraint.
 
 6. **Measure** — when the run ends, each application is scored by a fixed rule:
    completed without rework → `helped`; completed after rework → `neutral`;
@@ -83,13 +83,21 @@ subcommand.
 Run events on the learning path: `learning_captured`, `lessons_retrieved`,
 `learning_outcomes_recorded`, `learning_capture_failed` (all `governance`).
 
+## HTTP API for lessons
+
+Read-only HTTP surface over the learning database, same bearer-token auth as
+the replay API:
+
+* `GET /api/lessons` — list lessons, optional `?status=validated` filter
+* `GET /api/lessons/{lesson_id}` — return a lesson with its
+  `learning_lesson_events` history
+
 ## Not implemented yet
 
 - No retrieval by semantic similarity: matching is deterministic token
   overlap, which is honest about what it can prove.
-- Lessons do not yet feed the QA or auditor prompts — only the planner.
-- There is no HTTP API for lessons; the CLI and the run events are the access
-  surfaces.
+- Lessons feed the planner, QA, and auditor prompts as advisory blocks; they
+  never override policy, permissions, or capability model constraints.
 
 ## Tests
 

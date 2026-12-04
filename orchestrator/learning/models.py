@@ -256,6 +256,7 @@ class Application:
     outcome: ApplicationOutcome = ApplicationOutcome.UNKNOWN
     effect_note: str = ""
     created_at: str = ""
+    role: str = "planner"
 
     def as_dict(self) -> Dict[str, Any]:
         return {
@@ -267,6 +268,7 @@ class Application:
             "outcome": self.outcome.value,
             "effect_note": self.effect_note,
             "created_at": self.created_at,
+            "role": self.role,
         }
 
 

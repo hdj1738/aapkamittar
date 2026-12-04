@@ -87,7 +87,8 @@ CREATE TABLE IF NOT EXISTS learning_applications (
     matched_on TEXT NOT NULL,
     outcome TEXT NOT NULL,
     effect_note TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'planner'
 );
 CREATE INDEX IF NOT EXISTS learning_applications_run
     ON learning_applications(run_id, created_at);
@@ -115,6 +116,7 @@ class LearningStore:
         self.db_path = str(db_path)
         self._lock = threading.RLock()
         self._conn = self._connect()
+        self._migrate_applications()
 
     # ------------------------------------------------------------ plumbing
     def _connect(self) -> sqlite3.Connection:
@@ -356,6 +358,7 @@ class LearningStore:
             outcome=ApplicationOutcome(row["outcome"]),
             effect_note=row["effect_note"],
             created_at=row["created_at"],
+            role=row["role"],
         )
 
     @classmethod
@@ -371,6 +374,7 @@ class LearningStore:
             outcome=ApplicationOutcome(data.get("outcome") or ApplicationOutcome.UNKNOWN.value),
             effect_note=str(data.get("effect_note") or ""),
             created_at=str(data.get("created_at") or ""),
+            role=str(data.get("role", "planner")),
         )
 
     def insert_application(self, application: Application) -> Application:
@@ -385,8 +389,8 @@ class LearningStore:
             self._conn.execute(
                 "INSERT INTO learning_applications ("
                 "application_id, lesson_id, run_id, task_id, matched_on, outcome,"
-                " effect_note, created_at"
-                ") VALUES (?,?,?,?,?,?,?,?)",
+                " effect_note, created_at, role"
+                ") VALUES (?,?,?,?,?,?,?,?,?)",
                 (
                     record.application_id,
                     record.lesson_id,
@@ -396,6 +400,7 @@ class LearningStore:
                     record.outcome.value,
                     record.effect_note[:2000],
                     record.created_at,
+                    record.role,
                 ),
             )
         return record
@@ -432,6 +437,21 @@ class LearningStore:
                 (lesson_id,),
             ).fetchall()
         return [self._row_to_application(row) for row in rows]
+
+    def _migrate_applications(self) -> None:
+        """Additive v1 -> v2 upgrade for the applications table.
+
+        Adds a ``role`` column (DEFAULT 'planner') so that existing databases
+        gain the new field without data loss. New rows default to ``planner``.
+        """
+        columns = {
+            str(row["name"])
+            for row in self._conn.execute("PRAGMA table_info(learning_applications)").fetchall()
+        }
+        if "role" not in columns:
+            self._conn.execute(
+                "ALTER TABLE learning_applications ADD COLUMN role TEXT NOT NULL DEFAULT 'planner'"
+            )
 
     # ------------------------------------------------------------ row mapping
     @staticmethod

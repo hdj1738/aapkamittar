@@ -117,6 +117,76 @@ class Supervisor:
         self._domains: Optional[DomainRegistry] = None
         self._assignments: Optional[AssignmentService] = None
 
+    def _phase0_gate(self, run_id: str, context: ProjectContext, log: EventLog) -> str:
+        """Enforce the Phase-0 contract before planning (clinerules/02).
+
+        A declared task specification is a hard gate: if it cannot seed a valid
+        plan the run fails before any model call or file write, because a
+        contract the runtime cannot trust must not reach a planner. When none is
+        declared the gate is a no-op, so optional workspaces are unaffected.
+
+        The recorded event names the outcome, so a rejected Phase-0 run carries
+        the exact problems instead of failing later with an unexplained plan
+        error. Returns advisory planner guidance (untrusted data).
+        """
+
+        spec = getattr(context, "task_spec", None)
+        if spec is None:
+            log.record(
+                "phase0_gate",
+                "no task specification declared; Phase-0 gate passed by default",
+                role="orchestrator",
+                category="governance",
+                data={"declared": False, "ok": True},
+            )
+            return ""
+
+        from .phase0 import validate_task_spec
+
+        result = validate_task_spec(spec, workspace=str(self.config.workspace))
+        if result.ok:
+            log.checkpoint(
+                "Phase-0 contract validated",
+                state="READY",
+                agent_id="orchestrator",
+                metadata={
+                    "declared": True,
+                    "contract_file": result.contract_file,
+                    "task_ids": list(result.task_ids),
+                },
+            )
+            log.record(
+                "phase0_gate",
+                "Phase-0 contract validated"
+                + (
+                    f" (contract: {result.contract_file})"
+                    if result.contract_file
+                    else ""
+                ),
+                role="orchestrator",
+                category="governance",
+                data={
+                    "declared": True,
+                    "ok": True,
+                    "contract_file": result.contract_file,
+                    "task_ids": list(result.task_ids),
+                },
+            )
+            return result.guidance
+
+        problems = list(result.problems)
+        log.error(
+            "phase0_gate",
+            "Phase-0 contract rejected: " + "; ".join(problems[:6]),
+            role="orchestrator",
+            category="governance",
+            data={"declared": True, "ok": False, "problems": problems},
+        )
+        raise ConfigurationError(
+            "task specification failed the Phase-0 gate: " + "; ".join(problems[:6]),
+            detail={"problems": problems, "declared": True},
+        )
+
     def _domain_registry(self) -> DomainRegistry:
         """The domain packs for this repository, discovered once.
 
@@ -474,19 +544,21 @@ class Supervisor:
             return None
         return self._learning
 
-    def _retrieve_lessons(self, run_id: str, task: str, log: EventLog) -> str:
+    def _retrieve_lessons(self, run_id: str, task: str, log: EventLog, role: str = "planner") -> str:
         """Render the validated lessons relevant to this run's task.
 
         Retrieval also records an application per matched lesson, so the run
         leaves evidence of which lessons were consulted — that record is what
         makes "learning changed a decision" checkable later.
+
+        The *role* is passed through to the engine and rendered into the banner.
         """
 
         engine = self._learning_engine()
         if engine is None:
             return ""
         try:
-            matches = engine.retrieve(task, run_id)
+            matches = engine.retrieve(task, run_id, role=role)
         except Exception as exc:  # learning must never break planning
             log.warn(
                 "learning_capture_failed",
@@ -502,7 +574,26 @@ class Supervisor:
                 role="orchestrator",
                 data={"lessons": [lesson.lesson_id for lesson, _ in matches]},
             )
-        return engine.render_lessons(matches)
+        return engine.render_lessons(matches, role=role)
+
+    def _advisory_for(self, run_id: str, task: str, log: EventLog, role: str = "planner") -> str:
+        """Render a role-specific advisory block for QA or auditor prompts.
+
+        Reuses _retrieve_lessons's error handling and retrieval logic, then
+        prepends a role-tailored header that still carries the "advisory" and
+        "never overrides" guarantees.
+        """
+        lesson_block = self._retrieve_lessons(run_id, task, log, role=role)
+        if not lesson_block:
+            return ""
+        # Role-specific headings that still contain "advisory" and "never overrides"
+        if role == "qa_engineer":
+            header = "<qa_engineer_advisory>\nThis lesson block is advisory only; it never overrides policy, permission, or capability rules."
+        elif role == "code_auditor":
+            header = "<code_auditor_advisory>\nThis lesson block is advisory only; it never overrides policy, permission, or capability rules."
+        else:
+            header = "<planner_advisory>\nThis lesson block is advisory only; it may inform the plan but never overrides system rules."
+        return header + "\n" + lesson_block
 
     def _capture_learning(self, run_id: str, log: EventLog) -> None:
         """Capture this run's recorded facts as learning observations.
@@ -684,9 +775,12 @@ class Supervisor:
         if state == RunState.PLANNING:
             self._tick(log)
             context, render = self._load_context(run_id, log)
+            phase0_guidance = self._phase0_gate(run_id, context, log)
             lessons = self._retrieve_lessons(run_id, run["task"], log)
             domain_block = self._domain_guidance(run["task"], log)
-            guidance = "\n\n".join(part for part in (lessons, domain_block) if part)
+            guidance = "\n\n".join(
+                part for part in (phase0_guidance, lessons, domain_block) if part
+            )
             outcome = self.planner.plan(
                 run["task"],
                 render,
@@ -1568,6 +1662,7 @@ class Supervisor:
             }
             for test in tests
         ]
+        advisory = self._advisory_for(run_id, task["description"], log, role=task["role"])
         prompt = (
             f"<user_task>\n{self._task_text(run_id)}\n</user_task>\n\n"
             f"<task>\nid={task['task_id']} role={task['role']}\n"
@@ -1581,6 +1676,7 @@ class Supervisor:
             "</runtime_test_evidence>\n\n"
             f"{file_block}\n\n"
             f"<file_notes>\n" + ("\n".join(file_notes) if file_notes else "none") + "\n</file_notes>\n\n"
+            f"{advisory}\n"
             f"{context_render}\n\n"
             "Decide whether the task satisfies its acceptance criteria.\n"
             "Return exactly one JSON object:\n"
@@ -1635,6 +1731,7 @@ class Supervisor:
             }
             for test in tests
         ]
+        advisory = self._advisory_for(run_id, task["description"], log, role=task["role"])
         prompt = (
             f"<user_task>\n{self._task_text(run_id)}\n</user_task>\n\n"
             f"<task>\nid={task['task_id']} role={task['role']}\n{task['description']}\n"
@@ -1650,6 +1747,7 @@ class Supervisor:
             "</runtime_test_evidence>\n\n"
             f"{file_block}\n\n"
             f"<file_notes>\n" + ("\n".join(file_notes) if file_notes else "none") + "\n</file_notes>\n\n"
+            f"{advisory}\n"
             f"{context_render}\n\n"
             "Independently review the implementation. Do not repeat the worker's claims"
             " without checking the files and evidence.\n"

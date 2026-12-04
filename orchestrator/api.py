@@ -23,9 +23,10 @@ import sqlite3
 import sys
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 from urllib.parse import parse_qs, unquote, urlparse
 
+from .learning.query import LearningQuery
 from .replay import (
     DEFAULT_PAGE_SIZE,
     ReplayService,
@@ -51,6 +52,7 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
     #: Set by :func:`create_server`.
     db_path: str = ""
     token: Optional[str] = None
+    learning_db_path: str = ""
 
     # ------------------------------------------------------------------ output
     def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
@@ -107,7 +109,7 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
         parts = [part for part in path.split("/") if part]
         try:
             with ReplayService(self.db_path) as service:
-                self._dispatch(service, parts, query)
+                self._dispatch(service, parts, query, self.learning_db_path)
         except FileNotFoundError as exc:
             self._error(HTTPStatus.SERVICE_UNAVAILABLE, str(exc))
         except sqlite3.Error as exc:
@@ -126,7 +128,10 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
         service: ReplayService,
         parts: List[str],
         query: Dict[str, List[str]],
+        learning_db_path: str,
     ) -> None:
+        learning_query = LearningQuery(learning_db_path)
+
         if not parts or parts == ["health"]:
             self._json(
                 HTTPStatus.OK,
@@ -159,10 +164,27 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
                         "GET /api/runs/{run_id}/models",
                         "GET /api/runs/{run_id}/tools",
                         "GET /api/runs/{run_id}/errors",
+                        "GET /api/lessons",
+                        "GET /api/lessons/{lesson_id}",
                         "GET /api/runs/{run_id}/report?format=json|markdown&download=1",
                     ],
                 },
             )
+            return
+        if parts[1] == "lessons":
+            if len(parts) == 2:
+                status_filter = _first(query, "status")
+                lessons = learning_query.lessons(status=status_filter)
+                self._json(HTTPStatus.OK, lessons)
+                return
+            if len(parts) == 3:
+                lesson = learning_query.lesson(parts[2])
+                if lesson is None:
+                    self._error(HTTPStatus.NOT_FOUND, f"unknown lesson '{parts[2]}'")
+                    return
+                self._json(HTTPStatus.OK, lesson)
+                return
+            self._error(HTTPStatus.NOT_FOUND, "unknown lesson route")
             return
         if parts[1] != "runs":
             self._error(HTTPStatus.NOT_FOUND, "unknown route")
@@ -298,13 +320,28 @@ def create_server(
     host: str = "127.0.0.1",
     port: int = 8765,
     token: Optional[str] = None,
+    learning_db_path: Optional[str] = None,
 ) -> ThreadingHTTPServer:
     """Create (but do not start) the read-only replay server."""
+
+    import os
+    from pathlib import Path
+    if learning_db_path is None:
+        learning_db_path = os.environ.get(
+            "ORCHESTRATOR_LEARNING_DB"
+        )
+        if learning_db_path is None:
+            db_dir = str(Path(db_path).parent.resolve())
+            learning_db_path = f"{db_dir}/learning.db"
 
     handler = type(
         "BoundReplayHandler",
         (ReplayRequestHandler,),
-        {"db_path": str(db_path), "token": token or None},
+        {
+            "db_path": str(db_path),
+            "token": token or None,
+            "learning_db_path": learning_db_path,
+        },
     )
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
