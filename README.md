@@ -312,6 +312,18 @@ the runtime state directory. Design notes: [`docs/hitl/`](docs/hitl/) and
 [`docs/conflict_detection/`](docs/conflict_detection/); the implementation
 record is [`humanloop.md`](humanloop.md).
 
+## Assigned-to-human workspace
+
+CAT can hand off genuine human work with full lifecycle tracking, dependency
+pausing, and audit trails. Assignments carry title, objective, why_human,
+step-by-step instructions, expected output, acceptance criteria, and a state
+machine (`PROPOSED → ASSIGNED → IN_PROGRESS → SUBMITTED → REVIEWING →
+ACCEPTED` with `NEEDS_REVISION`, `BLOCKED`, `CANCELLED`, `EXPIRED`). The
+workspace lives in its own SQLite database (`<state_dir>/assignments.db`). See
+[`docs/human-tasks.md`](docs/human-tasks.md) for the full model, CLI
+(`python -m orchestrator.human_tasks propose|list|show|assign|start|submit|review|decide|block|cancel|waiting-on|expire`),
+and dependency/expiry behaviour.
+
 ## Role capabilities and plan validation
 
 A plan is untrusted input, so it is checked against what each role may actually
@@ -335,6 +347,13 @@ run cannot execute a persisted plan the model forbids), and once more in the
 dispatcher as defence in depth. Full matrix and rules:
 [`docs/roles.md`](docs/roles.md); tests:
 `tests/test_plan_capability_validation.py`.
+
+**Unified capability registry** — CAT also maintains a registry that discovers
+capabilities from model aliases, agent roles, installed skills, governed tools,
+and optional plugins. Selection is deterministic and least-privileged, with
+permission checks against the manifest. See [`docs/capabilities.md`](docs/capabilities.md)
+for the full model, CLI (`python -m orchestrator capabilities list|show|select|evaluate`),
+and integration details.
 
 
 ## Unified hub: observer popup, flow visualizer, file explorer

@@ -860,10 +860,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     # verbatim instead of being re-declared here. Parser entries exist only so
     # they appear in `python -m orchestrator --help`.
     raw = list(sys.argv[1:] if argv is None else argv)
-    if raw and raw[0] in ("hitl", "conflicts"):
+    if raw and raw[0] in ("hitl", "conflicts", "assignments"):
         command, rest = raw[0], raw[1:]
         if command == "hitl":
             from .hitl.cli import main as subsystem_main
+        elif command == "assignments":
+            from .human_tasks.cli import main as subsystem_main
         else:
             from .conflict_detection.cli import main as subsystem_main
         try:
