@@ -902,15 +902,7 @@ checked when nothing checked it**
 
 **Remaining issues**
 - Priority P1: commit the preserved working tree (48 files) when the user
-  authorises it.
-- Priority P2: observer lifecycle (Finding 2 in the audit entry above) —
-  detached popup never exits when its run is terminal or its temp
-  workspace disappears.
-- Priority P2: 47 pre-existing ruff findings and 11 pre-existing pyright
-  errors; decide fix-or-accept.
-- Priority P2: §6 items still uncovered — timeouts are handled only by the
-  30 s `_run` cap (exit 124 → failure), and the audit trail has no explicit
-  per-check evidence artifact reference beyond the event payload.
+  authorises it — see the classification in the next session entry.
 
 **Score reassessment**
 - Category: Testing and verification + Reliability and fault tolerance.
@@ -920,6 +912,126 @@ checked when nothing checked it**
   does not fail the run and is not reported as passed.
 - Score change: not asserted; the overall reassessment still needs
   `verify.sh` and a live run.
+
+### Session 2026-12-04 (lifecycle) --- Observer retirement + classification of the preserved tree
+
+**Starting Git state**
+- Branch `main` @ `944267a`. 47 files still uncommitted from earlier
+  sessions; the user asked not to commit them yet, only to classify them.
+- Four orphaned `python -m orchestrator observer` processes found in the
+  previous audit were closed then; this session removes the cause.
+
+**Work completed**
+
+1. *Classification of the preserved 47-file diff* (`git diff`, 5,118
+   insertions / 1,846 deletions):
+   - **Group A — mechanical lint cleanup (~40 files, safe).** Unused-import
+     removal and import de-duplication/reordering across
+     `orchestrator/**`, `mcp_governance/launcher/**`, `litellm/routing.py`
+     and `tests/**`; `print(f"...")` → `print("...")` in
+     `litellm/validate_gateway.py`; `except Conflict as exc:` → `except
+     Conflict:`; and a merged `.mjs`/`.js` branch in
+     `orchestrator/hitl/api.py` whose two arms set the same
+     `content_type`, i.e. a no-op. Verified: `tests/test_conflict_detection.py`
+     is import-reorganisation only (no assertion changed), and the suite
+     passes on the tree.
+   - **Group B — generated runtime artifacts (2 files).** `mcp_audit.log`
+     (+6,677/-1,677 lines) and `.orchestrator/state.db` (binary, +8 KB):
+     data appended by test/proxy runs, not source. Flagged: committing them
+     rides log noise into the history; the clean fix is a `.gitignore` entry,
+     which is a user decision because the files are tracked today.
+   - **Group C — `AGENTS.md` (+28/-1).** An appended must-follow rules block
+     that includes instructions copied from an unrelated template
+     ("drizzle generate and migrate", "next build") which do not apply to
+     this Python kit. User content, unrelated to the code; flagged rather
+     than rewritten.
+   - Nothing half-finished: no `TODO`/`FIXME` markers were added, no
+     re-exported name was lost (`conflict_detection` exports verified), and
+     no test assertion was weakened.
+2. *Observer lifecycle fix* (the orphan cause).
+   - `orchestrator/observer.py`: new `AutoCloseTracker` (pure, no Tk) that
+     counts polls and returns the reason an **auto-opened** popup should
+     close: the run reached a terminal state (`COMPLETED`/`FAILED`/
+     `CANCELLED`) and stayed there for `TERMINAL_GRACE_POLLS` (3 ≈ 4.5 s, so
+     the operator still sees the final result), or the state database has
+     been absent for `MISSING_DB_POLLS` (2, because a run's workspace can be
+     a temporary directory that is cleaned up afterwards). A terminal run
+     that is *resumed* resets the counter, so the window waits for the new
+     outcome. `launch()` gained `auto_close`, which appends the
+     `--auto-close` flag to the child command.
+   - `orchestrator/supervisor.py` `_open_observer` passes `auto_close=True`;
+     the dashboard's open-observer button does not, because that window is
+     the operator's.
+   - `orchestrator/observer_ui.py`: `run_observer`/`build_observer` accept
+     `auto_close`; the popup builds a tracker only then, and each poll
+     (`handles["tick"]`) records the run's **stored** state and whether the
+     database file still exists, closing the window with the reason in the
+     status line. `build_observer` now also returns `tick` in its handles.
+     Operator-opened windows keep the documented behaviour: "it closes only
+     when the operator closes it", including when the run finished or the
+     data went away.
+   - `orchestrator/cli.py`: `orchestrator observe` accepts `--auto-close`
+     and forwards it.
+   - Tests (`tests/test_observer.py`, 16 new): the tracker's rules
+     (terminal/failed/cancelled retirement, grace period, resume resetting
+     the terminal counter, missing-database retirement and its reset,
+     unknown states never terminal, and an operator popup never retiring);
+     `launch()` passing/omitting the flag; and six popup-level tests over a
+     real Tk window — an auto popup closes on a completed run and on a
+     missing database, an operator popup stays open in both cases, an auto
+     popup does not close a live run, and the single-instance pid lock is
+     released when it retires.
+
+**Tests and verification**
+- Command: `.venv/bin/python -m unittest discover -s tests -p "test_*.py"`
+  → `Ran 609 tests in 35.2s`, `OK`, exit code 0 (593 before, 16 new).
+- Targeted first: `.venv/bin/python -m unittest tests.test_observer` →
+  `Ran 48 tests`, `OK`.
+- End-to-end probe (real run, mock backend, real detached popup): run
+  `COMPLETED`; observer process count 1 immediately after the run, then 0
+  after ≈5.1 s; still 0 after the temporary workspace was deleted.
+- Command: `.venv/bin/ruff check` on the five touched files → only the two
+  pre-existing `SIM105` findings in `observer_ui.py`'s untouched `close()`.
+- Command: `.venv/bin/pyright` on `observer.py`/`observer_ui.py`/`cli.py` →
+  `0 errors, 0 warnings`.
+- Not run this session: bandit/gitleaks on the new code paths, the live
+  gateway run, and `verify.sh` as a whole script.
+
+**Security**
+- Checks run: ruff, pyright, plus a review of the diff for scope creep and
+  weakened checks. Findings: none. The fix only makes an auto-opened window
+  exit; it never writes to the run's database and never grants the window
+  new powers.
+
+**Commits**
+- `2652f26` — "Retire the automatic observer popup when its run or its data
+  ends" (five files: `observer.py`, `observer_ui.py`, `cli.py`,
+  `supervisor.py`, `tests/test_observer.py`). Nothing else was staged; the
+  47-file preserved working tree remains uncommitted, per the user's
+  instruction.
+- Post-commit re-verification: `Ran 609 tests in 38.3s`, `OK`, exit code 0.
+
+**Remaining issues**
+- Priority P1: `mcp_audit.log` and `.orchestrator/state.db` are tracked
+  runtime artifacts that grow with every run — decide whether to
+  `.gitignore` them (and drop them from the index).
+- Priority P2: `AGENTS.md`'s appended rules block contains
+  project-irrelevant instructions from another template; the user should
+  trim it.
+- Priority P2: 47 pre-existing ruff findings and 11 pre-existing pyright
+  errors; decide fix-or-accept.
+- Priority P2: §6 audit trail refinement (per-check evidence artifact
+  reference beyond the event payload).
+
+**Score reassessment**
+- Category: Reliability and fault tolerance + Testing and verification.
+- Evidence: orphaned popups no longer occur after a terminal run or a
+  deleted workspace (proved by unit tests, popup-level tests and a live
+  probe), and the observable behaviour of an operator-opened window is
+  unchanged and test-covered.
+- Score change: not asserted; the overall reassessment still needs
+  `verify.sh` and a live run.
+
 
 ------------------------------------------------------------------------
 
