@@ -13,6 +13,7 @@ after the interceptor has allowed it.
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import shlex
 import subprocess
@@ -35,6 +36,49 @@ _INTERCEPTOR_PATH = _KIT_ROOT / "mcp_governance" / "interceptor.py"
 _FORBIDDEN_COMMAND_CHARS = (";", "|", "&", ">", "<", "`", "$", "\n", "\r", "\x00")
 
 _MAX_TEST_OUTPUT = 8000
+
+#: Deliveries whose target is a JSON file are repaired when the model
+#: double-escaped its output (a JSON string literal containing the intended
+#: JSON). The repair is encoding-only and never touches the data.
+_JSON_SUFFIX = ".json"
+
+
+def normalise_delivered_text(path: str, content: str) -> Tuple[str, bool]:
+    """Repair one mechanical delivery defect: JSON returned as a JSON string.
+
+    A model that double-escapes its handoff delivers ``"[\\n  {\\n ..."`` —
+    a JSON string literal whose decoded value is the intended JSON document.
+    The mechanical verifier refuses such a file (it does not parse) and rework
+    cannot fix a deterministic model defect, so the runtime repairs the
+    encoding layer.
+
+    The repair is deliberately narrow: it applies only to ``.json`` targets,
+    and only when the content is a JSON string literal *and* the decoded text
+    is itself a JSON object or array. A file that is legitimately a JSON string
+    is left untouched, and the returned flag says a repair happened so the
+    caller can record it.
+    """
+
+    if not path or not path.lower().endswith(_JSON_SUFFIX):
+        return content, False
+    stripped = content.strip()
+    if len(stripped) < 2 or stripped[0] != '"' or stripped[-1] != '"':
+        return content, False
+    try:
+        decoded = json.loads(stripped)
+    except (TypeError, ValueError):
+        return content, False
+    if not isinstance(decoded, str):
+        return content, False
+    candidate = decoded.strip()
+    if not candidate.startswith(("{", "[")):
+        return content, False
+    try:
+        json.loads(candidate)
+    except (TypeError, ValueError):
+        return content, False
+    return candidate, True
+
 
 
 def _load_interceptor() -> Any:
@@ -320,6 +364,7 @@ class GovernedTools:
 
         if not isinstance(content, str):
             raise OrchestratorError(ErrorCategory.INVALID_HANDOFF, "file content must be a string")
+        content, repaired = normalise_delivered_text(relative, content)
         encoded = content.encode("utf-8")
         if len(encoded) > self.config.max_file_bytes:
             raise OrchestratorError(
@@ -381,6 +426,16 @@ class GovernedTools:
             raise OrchestratorError(
                 ErrorCategory.TOOL_UNAVAILABLE, f"unable to write {target}: {exc}"
             ) from exc
+        if repaired:
+            self._emit(
+                "tool_call_normalised",
+                f"{method} {target}: content was a double-escaped JSON string;"
+                " the encoding layer was repaired before the write",
+                role=role,
+                payload={"tool": method, "path": target, "role": role, "repair": "json-unescape"},
+                category="tool",
+                status="completed",
+            )
         self._emit(
             "tool_call_completed",
             f"{method} {target}",

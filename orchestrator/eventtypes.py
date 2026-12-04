@@ -74,6 +74,8 @@ _EVENT_CATEGORY = {
     "tool_call_started": TOOL,
     "tool_call_completed": TOOL,
     "tool_call_failed": TOOL,
+    # governed write path repaired a double-escaped JSON delivery before write
+    "tool_call_normalised": TOOL,
     "tool_denied": TOOL,
     "test_completed": TOOL,
     # governance
