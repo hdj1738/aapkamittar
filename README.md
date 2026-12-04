@@ -19,6 +19,29 @@ for the handshake but needs OS provisioning for full process isolation; see
 [Known limitations](#known-limitations). This is a working prototype, not a
 production deployment.
 
+## How to verify
+
+Three commands, no agent needed — run whichever is relevant to the change:
+
+```bash
+# 1. Python runtime, governance, dashboard, tests (prereq: .venv + tooling)
+.venv/bin/pip install -r requirements-dev.txt   # once; + gitleaks, see file
+./verify.sh                                      # ruff, pyright, bandit, gitleaks, unittest, src/ lane
+
+# 2. src/ TypeScript workspace: contract-first API and UI (prereq: Node/npm)
+cd src && npm ci && npm run verify               # tsc --noEmit + build + node --test
+
+# 3. macOS deployment provisioning (prereq: sudo; preview first with --dry-run)
+./tools/provision_macos.sh --dry-run             # plan only, changes nothing
+sudo ./tools/provision_macos.sh                  # apply, then re-run to confirm idempotence
+```
+
+`verify.sh` runs the `src/` lane automatically when `npm` is available; the
+provisioning script's test is `bash tools/tests/test_provision_dryrun.sh`. See
+[`docs/deployment-macos.md`](docs/deployment-macos.md) for what the provisioning
+creates and [`docs/learning.md`](docs/learning.md) for the self-learning loop
+(planner/QA/auditor prompts, read-only lessons API, opt-in semantic retrieval).
+
 ## Layout
 
 | Path | Purpose |
@@ -130,10 +153,16 @@ Then check connectivity:
 
 ```bash
 .venv/bin/python -m orchestrator run "Create a counter component"
+.venv/bin/python -m orchestrator run "Create a counter component" --detach
 .venv/bin/python -m orchestrator list
 .venv/bin/python -m orchestrator status <run-id-or-suffix>
 .venv/bin/python -m orchestrator show <run-id-or-suffix>
 ```
+
+`--detach` runs the task in a child process in its own session, so it survives
+the parent shell exiting. It prints the run id, the log file
+(`.orchestrator/runs/<run_id>.log`) and the pid file, and returns immediately;
+monitor with `status` and recover with `resume`.
 
 If a run dies mid-flight, `resume` picks it back up from its last persisted
 state without re-running completed stages or re-spending their tokens:
@@ -271,6 +300,15 @@ Historical runs remain readable. The replay service opens the state database in
 .venv/bin/python -m orchestrator replay latest
 .venv/bin/python -m orchestrator report latest --format markdown
 .venv/bin/python -m orchestrator serve --port 8765
+```
+
+Pending governance approvals a run is blocked on are also visible from the
+interceptor's audit log. This is read-only — it reports what was requested and
+never consumed and names the trusted grant channel; it never grants anything:
+
+```bash
+.venv/bin/python -m orchestrator approvals
+.venv/bin/python -m orchestrator approvals --audit-log /path/to/mcp_audit.log --json
 ```
 
 Detail levels are `metadata` (no payloads), `redacted` (sanitized payloads, the
@@ -504,12 +542,13 @@ authenticates against the trusted launcher instead and ignores that variable.
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Current state: **582 tests, all passing** (~35 s), re-verified 2026-12-04 with
+Current state: **813 tests, all passing** (~36 s), re-verified 2026-12-04 with
 the command above (exit code 0). The largest groups are the permission
 interceptor (77), the dashboard replay/debugger (68), plan capability
 validation (35), file conflict detection (33), the observer (32),
 agent-flow/file/report checks (27), agent identity (25) and the HITL control
-plane (124). Ruff, Pyright, Bandit and Gitleaks are run by
+plane (124); newer groups add the Phase-0 contract gate, the detached-run path
+and the pending-approvals view. Ruff, Pyright, Bandit and Gitleaks are run by
 [`verify.sh`](verify.sh); they were not re-run on that date.
 
 Some launcher/proxy tests use a temporary Unix socket and local key material.
@@ -567,14 +606,23 @@ issues.
   counts *prompt + reserved max_tokens* against the cap, so the runtime keeps
   the project context under 12,000 characters. The local Ollama tier has no cap
   and is the fallback.
-- **The `system_architect` may write `src/types/**` under the manifest without a
-  human gate.** A request that merely mentions types can therefore rewrite the
-  shared contract. This is the highest-impact open gap — see
-  [`liverun.md`](liverun.md) §8.
-- **There is no human-escalation path in the run loop.** A product manager that
-  legitimately needs input has no way to ask; it blocks and the pipeline stalls.
-  There is no `orchestrator approve` command or dashboard button yet, even
-  though the interceptor's out-of-band approval channel works.
+- ~~**The `system_architect` could write `src/types/**` without a human gate.**~~
+  **Closed:** `src/types/**` is now declared a governance path in
+  `mcp_governance/manifest.json`, so any contract modification requires the same
+  single-use, agent-bound human approval as manifest/governance edits. Tests:
+  `tests/test_interceptor.py`,
+  `tests/test_manifest_security.py`.
+- Run-loop **approval visibility** is now available: `orchestrator approvals`
+  lists what a run is blocked on (agent, category, action, target, reason) and
+  names the trusted out-of-band grant channel, reading the fail-closed audit log
+  — see [Observability and replay](#observability-and-replay-phase-1). The run
+  loop's in-process human gate (`requires_human_decision` / `requires_human_assignment`)
+  pauses a run and hands a tracked task to a human; that escalation path is
+  covered by [`humanloop.md`](humanloop.md) and `tests/test_human_gate.py`.
+  A cross-process *grant* injected into a live run's in-memory approval store is
+  still not wired (the interceptor's approvals are per-process) — this remains a
+  documented architecture change, but operators can now at least see what is
+  pending.
 - The kernel-verified launcher path requires OS service users, the `mcp_agents`
   group, `/var/run/mcp_governance` and launchd definitions. The runtime reports
   this as unavailable and uses trusted orchestration metadata instead. The
@@ -583,7 +631,15 @@ issues.
 - The planner can use a subset of implementation roles, but the role registry
   still requires all eight manifest roles. A true 2/3-role roster is a separate
   architectural change.
-- The phase-0 `task_spec.json` is loaded as context but is not yet a hard gate.
-- Run processes are not fully detached: if the parent shell exits, a live run
-  can be killed. `orchestrator resume` recovers it, but the supervisor should
-  detach properly.
+- ~~The phase-0 `task_spec.json` is loaded as context but is not yet a hard
+  gate.~~ **Closed:** when a workspace declares
+  `.agent_tasks/task_spec.json`, the runtime now validates it before planning
+  (`orchestrator/phase0.py`) and fails the run before any model call if the
+  declared contract is missing/empty, task ids duplicate, directories overlap,
+  or a task declares no target directory. When none is declared the gate is a
+  no-op. Tests: `tests/test_phase0_gate.py`.
+- ~~Run processes are not fully detached.~~ **Closed:** `orchestrator run
+  --detach` hands execution to a child process in its own session (survives the
+  parent shell exiting), writing `.orchestrator/runs/<run_id>.log` and a `.pid`
+  file; monitor with `status` and recover with `resume`. Tests:
+  `tests/test_run_detach.py`.

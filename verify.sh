@@ -17,7 +17,7 @@ cd "$(dirname "$0")" || exit 1
 VENV=".venv"
 
 # Third-party code and generated output are never scanned.
-EXCLUDE=".venv,.git,.ruff_cache,.agents,node_modules,build,dist,frontend,src/components/site"
+EXCLUDE=".venv,.git,.ruff_cache,.agents,node_modules,build,dist,frontend,src/components/site,src/node_modules,src/dist"
 # B608 is skipped after review: every dynamic SQL statement in this kit builds
 # its WHERE clause from a fixed whitelist of clauses with "?" placeholders and
 # passes all values as bound parameters (see orchestrator/replay.py runs() and
@@ -56,6 +56,18 @@ fi
 echo
 echo "=== unit tests ==================================================="
 "$VENV/bin/python" -m unittest discover -s tests -p "test_*.py" || status=1
+
+echo
+echo "=== src/ TypeScript workspace (contract-first API and UI) =========="
+# The src/ workspace has its own toolchain (package.json, tsc, node:test).
+# npm ci needs the network once; afterwards it is offline-fast.
+if [ -f src/package.json ] && command -v npm > /dev/null 2>&1; then
+  ( cd src && npm ci --silent && npm run verify ) || status=1
+elif [ -f src/package.json ]; then
+  echo "SKIPPED - npm not found; install Node/npm to verify src/"
+else
+  echo "SKIPPED - no src/package.json"
+fi
 
 echo
 if [ "$status" -eq 0 ]; then

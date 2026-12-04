@@ -13,4 +13,5 @@ paths = [
     '''(^|/)\.env$''',
     '''(^|/)\.env\..*$''',
     '''tests/test_replay\.py$''',
+    '''(^|/)node_modules/''',
 ]
