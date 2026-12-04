@@ -25,6 +25,7 @@ class ErrorCategory(str, Enum):
     HUMAN_APPROVAL_REQUIRED = "human_approval_required"
     INVALID_MODEL_RESPONSE = "invalid_model_response"
     INVALID_HANDOFF = "invalid_handoff"
+    PLAN_REJECTED = "plan_rejected"
     TOOL_DENIED = "tool_denied"
     TOOL_UNAVAILABLE = "tool_unavailable"
     DEPENDENCY_FAILURE = "dependency_failure"

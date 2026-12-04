@@ -12,11 +12,12 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from .capabilities import ROLE_CAPABILITIES, CapabilityModel, check_manifest_consistency
 from .config import RuntimeConfig
 from .contracts import (
     CODE_AUDITOR,
-    HANDOFF_FIELDS,
     HANDOFF_FIELD_TYPES,
+    HANDOFF_FIELDS,
     PLAN_ROLES,
     QA_ENGINEER,
     ROLES,
@@ -83,6 +84,7 @@ class RoleSpec:
     may_modify: bool = False
     may_test: bool = False
     may_read: bool = False
+    may_execute_commands: bool = False
     requires_approval_for_create: bool = False
 
     def capability_summary(self) -> str:
@@ -95,6 +97,8 @@ class RoleSpec:
             parts.append("modify")
         if self.may_test:
             parts.append("run tests")
+        if self.may_execute_commands:
+            parts.append("execute commands")
         if self.writable:
             parts.append("writable paths: " + ", ".join(self.writable))
         if self.requires_approval_for_create:
@@ -133,6 +137,15 @@ class AgentRegistry:
             if role not in agents:
                 raise ConfigurationError(f"permission manifest does not define role '{role}'")
             self._specs[role] = self._build_spec(role)
+        # The capability table and the manifest must agree, or one of them is
+        # documenting a rule that is not real. Fail here, before a plan can be
+        # validated against either.
+        drift = check_manifest_consistency(self)
+        if drift:
+            raise ConfigurationError(
+                "capability model disagrees with the permission manifest: "
+                + "; ".join(drift[:6])
+            )
 
     def _build_spec(self, role: str) -> RoleSpec:
         policy = self._agents.get(role, {})
@@ -153,6 +166,12 @@ class AgentRegistry:
             and "execute" in allowed.get("testing", {})
             and not isinstance(denied.get("testing"), dict)
         )
+        shell_allowed = allowed.get("shell") if isinstance(allowed, dict) else None
+        may_execute_commands = (
+            isinstance(shell_allowed, dict)
+            and "execute" in shell_allowed
+            and not isinstance(denied.get("shell"), dict)
+        )
 
         scopes: List[str] = []
         for action in ("create", "write"):
@@ -166,6 +185,7 @@ class AgentRegistry:
             may_modify=may_modify,
             may_test=may_test,
             may_read=may_read,
+            may_execute_commands=may_execute_commands,
             requires_approval_for_create=bool(
                 isinstance(file_approval, dict) and "create" in file_approval
             ),
@@ -197,15 +217,31 @@ class AgentRegistry:
     def roles(self) -> Tuple[str, ...]:
         return tuple(self._specs)
 
+    def capability_model(self) -> CapabilityModel:
+        """Capability view over this registry (manifest paths stay as they are)."""
+
+        return CapabilityModel(self)
+
     def validate_plan_role(self, role: str) -> None:
         if role not in PLAN_ROLES:
             raise ConfigurationError(f"role '{role}' cannot be assigned implementation tasks")
         self.spec(role)
 
     def summary(self) -> str:
-        lines = ["Role capabilities (from the permission manifest):"]
+        """What the planner may assign to each role: declared capability, then
+        the manifest paths that capability actually reaches."""
+
+        lines = ["Role capabilities (declared capability = manifest paths):"]
         for role in ROLES:
-            lines.append(f"- {role}: {self._specs[role].capability_summary()}")
+            declared = ", ".join(
+                capability.value
+                for capability in sorted(
+                    ROLE_CAPABILITIES.get(role, frozenset()), key=lambda item: item.value
+                )
+            )
+            lines.append(
+                f"- {role}: {declared} => {self._specs[role].capability_summary()}"
+            )
         return "\n".join(lines)
 
 
@@ -364,10 +400,15 @@ class Dispatcher:
             '      "test_command": "python3 -m unittest tests.test_example",\n'
             '      "verification": "how to verify"\n    }\n  ]\n}\n\n'
             "Planning rules:\n"
+            "- A task's 'scope' means the paths that task will WRITE. A task that\n"
+            "  only reads or reviews declares no scope, otherwise the plan is rejected.\n"
             f"- Use at most {max_tasks} tasks. Prefer the smallest plan that completes the request.\n"
             "- Every dependency must name a task_id present in the plan and must not form a cycle.\n"
             "- Independent tasks may run in parallel only when their scopes do not overlap.\n"
-            "- Only frontend_engineer and backend_engineer may deliver file_changes.\n"
+            "- Only roles that may write files may declare a scope. A task whose scope\n"
+            "  is inside an implementation tree (src/components, src/api) must be assigned to\n"
+            "  frontend_engineer or backend_engineer: no other role holds that capability, and\n"
+            "  such a plan is rejected before any worker starts.\n"
             "- Do not create tasks for the task_planner role: this plan is already the"
             " planner's deliverable, and a planning task would only repeat it.\n"
             "- Do not create a system_architect task unless the request genuinely"
@@ -395,6 +436,17 @@ class Dispatcher:
     # ------------------------------------------------------------------- calls
     def worker(self, brief: WorkerBrief, context_render: str) -> ModelResponse:
         self.registry.validate_plan_role(brief.role)
+        # Defence in depth: the plan gate already rejected incapable assignments,
+        # so this can only fire if a brief is built from somewhere else.
+        problems = self.registry.capability_model().validate_assignment(
+            brief.role, brief.scope, task_id=brief.task_id
+        )
+        if problems:
+            raise ConfigurationError(
+                "role cannot be dispatched for this task: "
+                + "; ".join(problem.message() for problem in problems),
+                detail={"role": brief.role, "task_id": brief.task_id},
+            )
         return self.router.complete(
             role=brief.role,
             purpose="worker",

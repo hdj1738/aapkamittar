@@ -23,6 +23,7 @@ from .contracts import (
     validate_qa_result,
 )
 from .errors import (
+    ConfigurationError,
     ErrorCategory,
     OrchestratorError,
 )
@@ -314,6 +315,70 @@ class Supervisor:
         return context, render
 
     # -------------------------------------------------------------- execution
+    def _gate_plan_capabilities(self, run_id: str, log: EventLog) -> None:
+        """Reject assignments a role cannot perform, before any worker starts.
+
+        The planner already validates its own output, but a plan can also arrive
+        from persistence (a resumed run), so the same rule is enforced here at
+        the execution boundary. Tasks that already finished are left alone: the
+        gate exists to stop *future* side effects, not to rewrite history.
+        """
+
+        model = self.registry.capability_model()
+        violations = []
+        for subtask in self.store.subtasks(run_id):
+            if subtask["state"] not in ("PENDING", "READY", "REWORK"):
+                continue
+            violations.extend(
+                model.validate_assignment(
+                    subtask["role"],
+                    subtask["scope"],
+                    task_id=subtask["task_id"],
+                    run_tests=bool(subtask.get("run_tests")),
+                    test_command=subtask.get("test_command"),
+                )
+            )
+        if not violations:
+            return
+        for violation in violations:
+            log.error(
+                "plan_rejected",
+                violation.message(),
+                role=violation.role or "orchestrator",
+                task_id=violation.task_id or None,
+                data={
+                    "capability": (
+                        violation.capability.value if violation.capability else None
+                    ),
+                    "eligible_roles": list(violation.eligible_roles),
+                },
+            )
+            self.store.set_subtask_state(
+                run_id, violation.task_id, "BLOCKED", violation.message()
+            )
+            self.store.save_subtask_results(
+                run_id, violation.task_id, last_error=violation.message()
+            )
+        raise ConfigurationError(
+            "plan rejected before execution: "
+            + "; ".join(violation.message() for violation in violations[:6]),
+            detail={
+                "errors": [violation.message() for violation in violations],
+                "violations": [
+                    {
+                        "task_id": violation.task_id,
+                        "role": violation.role,
+                        "capability": (
+                            violation.capability.value if violation.capability else None
+                        ),
+                        "reason": violation.reason,
+                        "eligible_roles": list(violation.eligible_roles),
+                    }
+                    for violation in violations
+                ],
+            },
+        )
+
     def _execute_plan(
         self,
         run_id: str,
@@ -321,6 +386,7 @@ class Supervisor:
         render: str,
         log: EventLog,
     ) -> None:
+        self._gate_plan_capabilities(run_id, log)
         review_only_done: set = set()
         while True:
             self._tick(log)

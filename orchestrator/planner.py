@@ -10,15 +10,18 @@ from __future__ import annotations
 
 import posixpath
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import List, Optional, Sequence
 
 from .agents import AgentRegistry, Dispatcher
+from .capabilities import (
+    PlanViolation,
+    reassign_plan,
+)
 from .contracts import (
-    IMPLEMENTATION_ROLES,
     Plan,
     normalize_plan,
 )
-from .errors import ConfigurationError, ModelResponseError, OrchestratorError
+from .errors import ConfigurationError, ModelResponseError
 from .models import ModelResponse, extract_json
 
 _MAX_PLAN_TASKS = 12
@@ -127,8 +130,19 @@ def scope_within_writable(scope: Sequence[str], writable: Sequence[str]) -> List
     return problems
 
 
-def validate_plan_roles(plan: Plan, registry: AgentRegistry, test_commands: Sequence[str] = ()) -> List[str]:
+def validate_plan_roles(
+    plan: Plan, registry: AgentRegistry, test_commands: Sequence[str] = ()
+) -> List[str]:
+    """Every reason this plan must be rejected, as actionable strings.
+
+    Two independent layers run for each task: the capability model decides
+    whether the role may be assigned this kind of work at all, and the manifest
+    decides whether the declared scope is inside the paths the role may write.
+    """
+
     errors: List[str] = []
+    for violation in validate_plan_assignments(plan, registry):
+        errors.append(violation.message())
     for task in plan.tasks:
         try:
             registry.validate_plan_role(task.role)
@@ -165,6 +179,24 @@ def validate_plan_roles(plan: Plan, registry: AgentRegistry, test_commands: Sequ
             if problem:
                 errors.append(f"task '{task.task_id}': {problem}")
     return errors
+
+
+def validate_plan_assignments(
+    plan: Plan, registry: AgentRegistry
+) -> List[PlanViolation]:
+    """Structured capability violations for a whole plan, in task order."""
+
+    model = registry.capability_model()
+    violations: List[PlanViolation] = []
+    for task in plan.tasks:
+        violations.extend(model.validate_task(task))
+    return violations
+
+
+def rejections_for_planner(violations: Sequence[PlanViolation]) -> List[str]:
+    """Render capability violations as the feedback the planner gets."""
+
+    return [violation.message() for violation in violations]
 
 
 @dataclass
@@ -219,7 +251,15 @@ class Planner:
             plan, errors = normalize_plan(payload, workspace=self.workspace, max_tasks=max_tasks)
             if plan is not None:
                 errors = validate_plan_roles(plan, self.registry, self.test_commands)
-                if not errors:
+                if errors:
+                    # Offer a concrete, recorded reassignment proposal alongside
+                    # the rejection: the planner re-plans with it as feedback, so
+                    # an eligible role is named instead of a bare "no".
+                    decisions = reassign_plan(
+                        plan, self.registry, self.registry.capability_model()
+                    )[1]
+                    errors.extend(f"reassignment proposal: {item}" for item in decisions)
+                else:
                     return PlanningOutcome(
                         plan=plan,
                         response=response,
