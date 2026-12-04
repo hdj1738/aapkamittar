@@ -14,7 +14,7 @@ friendly sentence about work that was never done is worse than a blunt one.
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Tuple
 
 #: The voice CAT aims for across every surface and model.
 VOICE_RULES: Tuple[str, ...] = (

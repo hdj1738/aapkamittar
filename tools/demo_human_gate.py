@@ -24,7 +24,7 @@ import re
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
@@ -123,7 +123,6 @@ def main() -> int:
     print(f"paused on: {[a['assignment_id'] for a in payload.get('assignments', [])]}")
 
     banner("2. What is CAT waiting for?")
-    waiting = orchestrator.capabilities  # registry is built with the runtime
     from orchestrator.human_tasks.service import AssignmentService
     from orchestrator.human_tasks.store import AssignmentStore, default_db_path
 
