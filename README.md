@@ -355,6 +355,15 @@ permission checks against the manifest. See [`docs/capabilities.md`](docs/capabi
 for the full model, CLI (`python -m orchestrator capabilities list|show|select|evaluate`),
 and integration details.
 
+**Evidence-based learning** — a verified outcome from one run can change a
+later run's plan: the runtime captures recorded facts as observations, proposes
+a lesson only after two independent runs show the same signature, validates it
+(refusing single-run rules unless a human confirms), and injects only validated
+lessons into the planner prompt as advisory notes. Every application is recorded
+and scored, so "the lesson helped" is a fact, not a claim. See
+[`docs/learning.md`](docs/learning.md) for the loop, safeguards and CLI
+(`python -m orchestrator.learning list|show|validate|propose|retire`).
+
 
 ## Unified hub: observer popup, flow visualizer, file explorer
 

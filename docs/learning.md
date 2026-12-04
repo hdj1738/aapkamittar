@@ -1,0 +1,100 @@
+# Evidence-Based Learning
+
+Memory stores information; learning changes a later decision. This document
+describes the learning loop that is implemented in
+`orchestrator/learning/` and wired into the real execution path.
+
+## The loop
+
+1. **Capture** — after a run reaches a terminal state, the supervisor captures
+   its recorded facts (subtask qa/audit decisions, rework counts, test
+   outcomes, and the run's events) as `Observation` rows. Each observation
+   carries a deterministic `signature` that groups like with like, classified
+   from structured fields — never from prose:
+
+   | Signature | Recorded fact behind it |
+   |---|---|
+   | `qa_reject:tests_failed` | QA rejected and the recorded tests failed |
+   | `qa_reject:criteria_unmet` | QA rejected with unmet acceptance criteria |
+   | `qa_reject:other` | QA rejected with neither recorded |
+   | `audit_reject` | the independent auditor rejected |
+   | `scope_violation` | a delivered file fell outside the declared scope |
+   | `test_failure` | a runtime test command failed |
+   | `verification_failure` | a delivered file failed its mechanical check |
+   | `rework_recovered` | the task was accepted after at least one rework |
+
+2. **Propose** — a signature seen in **two or more independent runs** proposes
+   a `Lesson` from a fixed template table. One run never proposes; proposing is
+   idempotent, so repeated captures cannot duplicate a rule.
+
+3. **Validate** — a proposed lesson becomes `validated` only with
+   `MIN_EVIDENCE_RUNS` (2) distinct evidence runs, or an explicit human
+   confirmation (recorded as `origin: human_confirmed`). A single-run automated
+   rule is refused with the missing evidence named.
+
+4. **Retrieve** — only `validated` lessons are retrieved, by deterministic
+   token matching between the task text and the lesson's situation and scope.
+   Every retrieval writes an `Application` row, so "was this lesson applied?"
+   is answerable rather than assumed.
+
+5. **Apply** — the retrieved lessons render as an advisory block in the planner
+   prompt. The block states its own limits in the prompt itself: it may inform
+   the plan and **never** overrides the system rules, the permission manifest,
+   the capability model or an explicit task constraint.
+
+6. **Measure** — when the run ends, each application is scored by a fixed rule:
+   completed without rework → `helped`; completed after rework → `neutral`;
+   run failed or work rejected → `hurt`; anything else → `unknown`. The rule is
+   recorded next to the application.
+
+## Lifecycle
+
+`proposed → validated → retired`, with `rejected` for proposed lessons that
+should never have existed. Every transition is an append-only audit row
+(`learning_lesson_events`) with actor and reason, and retiring a lesson
+requires a reason. Lessons are never silently deleted.
+
+## Safeguards
+
+- A lesson it cannot trace to recorded evidence is never validated.
+- Conflicting lessons stay separate and visible; nothing is silently merged.
+- Retrieval only ever sees validated lessons.
+- A learning failure (unreadable store, bad payload) logs a
+  `learning_capture_failed` warning and never fails the user's run.
+- Observations are clipped facts, not free-form prose, so untrusted task
+  content cannot promote itself into policy.
+
+## Persistence and access
+
+Own SQLite database `<state_dir>/learning.db`, tables prefixed `learning_`.
+The same `LearningEngine` serves the runtime and the CLI:
+
+```bash
+python -m orchestrator.learning list --status validated
+python -m orchestrator.learning show LES-...
+python -m orchestrator.learning validate LES-... --actor you
+python -m orchestrator.learning propose --situation "..." --action "..." --signature manual:...
+python -m orchestrator.learning retire LES-... --reason "superseded by ..."
+```
+
+`--state-dir` and `--json` are top-level flags and come **before** the
+subcommand.
+
+Run events on the learning path: `learning_captured`, `lessons_retrieved`,
+`learning_outcomes_recorded`, `learning_capture_failed` (all `governance`).
+
+## Not implemented yet
+
+- No retrieval by semantic similarity: matching is deterministic token
+  overlap, which is honest about what it can prove.
+- Lessons do not yet feed the QA or auditor prompts — only the planner.
+- There is no HTTP API for lessons; the CLI and the run events are the access
+  surfaces.
+
+## Tests
+
+`tests/test_learning_loop.py` covers capture classification, the
+two-run proposal rule, validation refusal and human confirmation, retirement
+audit, retrieval restrictions, the advisory rendering, the outcome rule, and an
+end-to-end run proving a validated lesson reaches a later run's planner prompt
+with a recorded, scored application.
