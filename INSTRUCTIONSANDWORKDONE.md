@@ -596,7 +596,10 @@ only when new evidence supports the change.
     (scored applications); integrated into planning and run end; 21 tests
     including the end-to-end proof; commit `c3ad04d`.
 -   [ ] §13.5 model-independent design intelligence — not started.
--   [ ] §13.6 multi-domain domain packs — not started.
+-   [x] §13.6 multi-domain domain packs: `orchestrator/domains/` + `domains/*.json`
+    (software default, data_science first non-software pack), deterministic
+    selection recorded as `domain_pack_selected` and injected into the planner
+    prompt; 14 tests including the end-to-end run; commit `acf0a7b`.
 -   [ ] §13.7 personality guidance — not written into any runtime surface.
 -   [ ] Commit the preserved working tree (47 files) when the user authorises it.
 -   [ ] Run `./verify.sh` in full, the live gateway run and the dashboard
@@ -1062,7 +1065,7 @@ checked when nothing checked it**
   (capability intelligence → human workspace → learning → design intelligence
   → multi-domain → personality), working autonomously.
 
-**Work completed (three committed slices; the user's priority order 1-3)**
+**Work completed (four committed slices; the user's priority order 1-3 and 5)**
 
 1. *Capability intelligence --- `8fb41b1`* (+ docs commit `78ae23b`).
    - New `orchestrator/capability_registry.py`: `CapabilityRecord` (stable
@@ -1147,8 +1150,8 @@ checked when nothing checked it**
 **Tests and verification**
 - Command: `.venv/bin/python -m unittest discover -s tests -p "test_*.py"`
   → after slice 1 `Ran 667 tests`, after slice 2 `Ran 706 tests`, after slice 3
-  `Ran 727 tests in 35.6s`, `OK`, exit 0 (609 baseline + 118 new). Date:
-  2026-12-04.
+  `Ran 727 tests in 35.6s`, after the domain-pack slice `Ran 741 tests in
+  36.0s`, `OK`, exit 0 (609 baseline + 132 new). Date: 2026-12-04.
 - Targeted: `tests.test_capability_registry` (55), `tests.test_capability_selection_events`
   (4), `tests.test_human_assignments` (38), `tests.test_learning_loop` (21) —
   all `OK`.
@@ -1192,6 +1195,13 @@ checked when nothing checked it**
 **Remaining issues**
 - Priority P1: commit the preserved working tree (47 files) when the user
   authorises it.
+- Priority P1: §13.5 model-independent design intelligence and the §13.7
+  personality contract are the remaining long-term items. §13.5 was deferred
+  deliberately: the honest implementations (extracting the dashboard theme
+  into shared design tokens, or a pattern library with a consumer) both touch
+  either the preserved uncommitted files or the frontend build, and neither
+  may be smuggled into this session's commits. §13.7 was deferred because a
+  personality module with no runtime consumer is an empty framework.
 - Priority P2: §13.5 model-independent design intelligence and §13.6
   multi-domain domain packs are still unimplemented (see the note added to
   §13); §13.7 personality guidance is not yet written down anywhere the

@@ -364,6 +364,15 @@ and scored, so "the lesson helped" is a fact, not a claim. See
 [`docs/learning.md`](docs/learning.md) for the loop, safeguards and CLI
 (`python -m orchestrator.learning list|show|validate|propose|retire`).
 
+**Modular domain expansion** — domain behaviour arrives as versioned packs
+under `domains/`: task types, validation rules, acceptance templates,
+terminology and constraints. The core stays domain-neutral; a pack adds checks
+and vocabulary and can never grant permissions. `software` is the documented
+default; `data_science` is the first non-software domain. At planning the
+runtime selects a pack deterministically, records a `domain_pack_selected`
+event and injects the pack's checks into the planner prompt. See
+[`docs/domains.md`](docs/domains.md).
+
 
 ## Unified hub: observer popup, flow visualizer, file explorer
 
