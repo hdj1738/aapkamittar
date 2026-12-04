@@ -82,11 +82,19 @@ def _cmd_run(args: argparse.Namespace) -> int:
         from .reporting import render_markdown
 
         print(render_markdown(report))
-    print(
-        f"{run['run_id']}: {run['state']} (verdict: {report.get('verdict')})"
-        f" — report: {orchestrator.config.state_dir}/reports/{run['run_id']}.md",
-        file=sys.stderr,
+    from .personality import check_line, closing_line
+
+    line = closing_line(
+        str(run["state"]),
+        str(report.get("verdict") or ""),
+        run["run_id"],
+        f"{orchestrator.config.state_dir}/reports/{run['run_id']}.md",
     )
+    problems = check_line(line)
+    if problems:  # the voice contract is enforced, not aspirational
+        print(f"error: closing line violates the voice rules: {problems}", file=sys.stderr)
+        return _EXIT_CODES.get(run["state"], 1)
+    print(line, file=sys.stderr)
     return _EXIT_CODES.get(run["state"], 1)
 
 
