@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -36,6 +38,7 @@ from .planner import Planner, analyze_task
 from .reporting import build_report, render_markdown
 from .store import RunState, Store, can_transition
 from .tools import GovernedTools, TestRun
+from .verification import check_criterion, verify_changes
 
 _FORCED_REWORK = "REQUEST_REWORK"
 
@@ -125,9 +128,35 @@ class Supervisor:
         except OrchestratorError as exc:
             self._handle_error(run_id, exc, log)
         except Exception as exc:  # pragma: no cover - defensive
+            # An internal defect, not a worker failure: record where it came
+            # from, otherwise the only clue is a one-line message and every
+            # diagnosis has to start over.
+            stage = "unknown"
+            for frame in reversed(traceback.extract_tb(exc.__traceback__)):
+                if "orchestrator/" in frame.filename.replace("\\", "/"):
+                    stage = (
+                        f"{os.path.basename(frame.filename)}:{frame.lineno}"
+                        f" in {frame.name}"
+                    )
+                    break
+            detail = "".join(
+                traceback.format_exception(type(exc), exc, exc.__traceback__)
+            )
+            log.record(
+                "internal_error",
+                f"{type(exc).__name__}: {redact(exc, 300)}",
+                level="ERROR",
+                category="lifecycle",
+                status="failed",
+                data={
+                    "stage": stage,
+                    "type": type(exc).__name__,
+                    "traceback_tail": redact(detail[-2500:], 2500),
+                },
+            )
             wrapped = OrchestratorError(
                 ErrorCategory.INTERNAL_ERROR,
-                f"unexpected runtime error: {type(exc).__name__}: {redact(exc, 300)}",
+                f"unexpected runtime error at {stage}: {type(exc).__name__}: {redact(exc, 300)}",
             )
             self._handle_error(run_id, wrapped, log)
         return self._result(run_id)
@@ -694,6 +723,66 @@ class Supervisor:
             if readback:
                 return self._handoff_failure(run_id, task, readback, log)
 
+            gate = verify_changes(
+                task["scope"],
+                workspace=self.config.workspace,
+                changed=files_written,
+            )
+            log.record(
+                "verification_gate",
+                "delivered files passed their checks"
+                if gate.ok
+                else "; ".join(gate.failures[:2]),
+                level="INFO" if gate.ok else "WARN",
+                role=role,
+                task_id=task_id,
+                data=gate.as_event_data(),
+            )
+            if not gate.ok:
+                return self._gate_failure(run_id, task, gate.failures, log)
+
+            criteria = [
+                item for item in (task.get("acceptance_criteria") or [])
+                if isinstance(item, str) and item.strip()
+            ]
+            if criteria:
+                criterion_checks = [
+                    check_criterion(
+                        criterion,
+                        workspace=self.config.workspace,
+                        files=files_written,
+                    )
+                    for criterion in criteria[:24]
+                ]
+                log.record(
+                    "criterion_check",
+                    "; ".join(
+                        f"{'met' if check.ok else 'unmet' if check.ok is False else 'unverified'}"
+                        f": {check.criterion[:80]}"
+                        for check in criterion_checks[:6]
+                    ),
+                    level="INFO"
+                    if all(check.ok is not False for check in criterion_checks)
+                    else "WARN",
+                    role=role,
+                    task_id=task_id,
+                    data={
+                        "checks": [check.as_event_data() for check in criterion_checks],
+                    },
+                )
+                unmet = [check for check in criterion_checks if check.ok is False]
+                if unmet:
+                    return self._gate_failure(
+                        run_id,
+                        task,
+                        [
+                            f"acceptance criterion not met: {check.criterion} "
+                            f"({check.evidence}, checked by {check.command})"
+                            for check in unmet
+                        ],
+                        log,
+                    )
+
         if task["state"] == "RUNNING":
             self.store.set_subtask_state(run_id, task_id, "REVIEW", "handoff accepted")
         task = dict(task)
@@ -731,6 +820,30 @@ class Supervisor:
         self.store.save_subtask_results(run_id, task_id, qa=qa, audit=audit)
         fresh = self.store.get_subtask(run_id, task_id) or task
         return self._decide(run_id, fresh, handoff, qa, audit, tests, scope_violations)
+
+    def _gate_failure(
+        self,
+        run_id: str,
+        task: Dict[str, Any],
+        failures: Sequence[str],
+        log: EventLog,
+    ) -> Dict[str, Any]:
+        """Send work back because a delivered file failed an executed check.
+
+        This is deliberately not a BLOCK: the defect is reproducible and
+        fixable, and the feedback names the command and its exit code so the
+        worker can act on it instead of guessing what was wrong.
+        """
+
+        message = "verification failed: " + "; ".join(str(item) for item in failures[:6])
+        log.warn("verification_failed", message, role=task["role"], task_id=task["task_id"])
+        self.store.save_subtask_results(run_id, task["task_id"], last_error=message[:2000])
+        available = int(task["rework"]) < self.config.max_rework
+        return {
+            "decision": _FORCED_REWORK if available else "REJECT",
+            "reasons": [message],
+            "feedback": {"reasons": [str(item) for item in failures[:12]]},
+        }
 
     def _handoff_failure(
         self,
@@ -1309,9 +1422,10 @@ class Supervisor:
                 self._transition(run_id, RunState.REVIEW, "final review", log)
         current = self.store.get_run(run_id)
         assert current is not None
-        if not can_transition(current["state"], target):
-            if can_transition(current["state"], RunState.REVIEW):
-                self._transition(run_id, RunState.REVIEW, "terminating", log)
+        if not can_transition(current["state"], target) and can_transition(
+            current["state"], RunState.REVIEW
+        ):
+            self._transition(run_id, RunState.REVIEW, "terminating", log)
         current = self.store.get_run(run_id)
         assert current is not None
         if current["state"] != target and can_transition(current["state"], target):

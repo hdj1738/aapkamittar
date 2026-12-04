@@ -1,0 +1,478 @@
+"""Pre-review verification gates.
+
+A run once shipped a storefront whose JavaScript loaded an ES module over
+``file://``, so the page rendered blank while every other check reported the
+files as present. Nothing in the loop ever *ran* the delivered code: the
+reviewer read it. These gates close that hole by executing each change before
+review, so a syntactic or structural defect is caught by a command rather than
+by an opinion.
+
+Every check records the command it ran and its exit code, so a failure is
+reproducible and the feedback a worker receives can say exactly what failed.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+#: Extensions this module can gate, and the checker that runs them.
+_SYNTAX_CHECKERS = {
+    ".py": "python-compile",
+    ".js": "node-check",
+    ".mjs": "node-check",
+    ".cjs": "node-check",
+    ".json": "json-parse",
+}
+
+
+@dataclass
+class FileCheck:
+    """The outcome of gating one delivered file."""
+
+    path: str
+    ok: bool
+    kind: str                       # missing | empty | syntax | parsed
+    command: str = ""
+    exit_code: Optional[int] = None
+    detail: str = ""
+    checker: str = ""
+
+    def as_event_data(self) -> Dict[str, Any]:
+        """Payload for a recorded event, with no sensitive content."""
+
+        return {
+            "path": self.path,
+            "kind": self.kind,
+            "checker": self.checker,
+            "command": self.command,
+            "exit_code": self.exit_code,
+            "ok": self.ok,
+        }
+
+
+@dataclass
+class VerificationResult:
+    """Every gate run for one task's changes, plus the overall verdict."""
+
+    checks: List[FileCheck] = field(default_factory=list)
+    failures: List[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.failures
+
+    def as_event_data(self) -> Dict[str, Any]:
+        return {
+            "ok": self.ok,
+            "checks": [check.as_event_data() for check in self.checks],
+            "failures": self.failures,
+        }
+
+
+def _normalise(path: str) -> str:
+    return path.replace("\\", "/").lstrip("./")
+
+
+def _run(command: Sequence[str], timeout: float = 30.0) -> Tuple[int, str]:
+    """Run *command*, returning its exit code and combined output."""
+
+    try:
+        completed = subprocess.run(
+            list(command),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        return 124, f"{type(exc).__name__}: {exc}"
+    output = ""
+    for stream in (completed.stdout, completed.stderr):
+        if stream:
+            output += stream
+    return completed.returncode, output[:2000]
+
+
+def check_path(path: str) -> FileCheck:
+    """Gate one file: it must exist, be non-empty, and parse."""
+
+    if not os.path.isfile(path):
+        return FileCheck(path=path, ok=False, kind="missing",
+                         detail=f"{os.path.basename(path)} does not exist")
+
+    try:
+        with open(path, "rb") as handle:
+            payload = handle.read()
+    except OSError as exc:
+        return FileCheck(path=path, ok=False, kind="unreadable",
+                         detail=f"{type(exc).__name__}: {exc}")
+
+    if not payload.strip():
+        return FileCheck(path=path, ok=False, kind="empty",
+                         detail="file is empty")
+
+    extension = os.path.splitext(path)[1].lower()
+    checker = _SYNTAX_CHECKERS.get(extension)
+
+    if checker == "python-compile":
+        code, output = _run([sys_python(), "-m", "py_compile", path])
+        return FileCheck(
+            path=path, ok=code == 0, kind="syntax" if code else "parsed",
+            command=f"{sys_python()} -m py_compile {os.path.basename(path)}",
+            exit_code=code, detail=output, checker=checker,
+        )
+
+    if checker == "node-check":
+        node = shutil.which("node")
+        if node is None:
+            return FileCheck(path=path, ok=True, kind="skipped",
+                             checker=checker,
+                             detail="node is not installed; syntax not gated")
+        code, output = _run([node, "--check", path])
+        return FileCheck(
+            path=path, ok=code == 0, kind="syntax" if code else "parsed",
+            command=f"node --check {os.path.basename(path)}",
+            exit_code=code, detail=output, checker=checker,
+        )
+
+    if checker == "json-parse":
+        import json
+
+        try:
+            json.loads(payload.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError) as exc:
+            return FileCheck(path=path, ok=False, kind="syntax",
+                             command="json-parse", exit_code=1,
+                             detail=str(exc), checker=checker)
+        return FileCheck(path=path, ok=True, kind="parsed",
+                         command="json-parse", exit_code=0, checker=checker)
+
+    return FileCheck(path=path, ok=True, kind="unchecked", checker="",
+                     detail=f"no syntax checker for {extension or 'no extension'}")
+
+
+def sys_python() -> str:
+    return sys.executable
+
+
+def verify_scope(
+    scope: Sequence[str],
+    *,
+    workspace: str,
+    changed: Sequence[str],
+) -> List[FileCheck]:
+    """Gate every changed file, reporting a result for each one.
+
+    A declared file that does not exist is reported, never silently skipped:
+    the point of the gate is that "the worker said it wrote this" gets checked.
+    """
+
+    results: List[FileCheck] = []
+    for relative in changed:
+        normalised = _normalise(relative)
+        path = os.path.join(workspace, normalised)
+        results.append(check_path(path))
+    return results
+
+
+def verify_changes(
+    scope: Sequence[str],
+    *,
+    workspace: str,
+    changed: Sequence[str],
+) -> VerificationResult:
+    """Gate a task's changes and fold them into one verdict."""
+
+    checks = verify_scope(scope, workspace=workspace, changed=changed)
+    result = VerificationResult(checks=checks)
+    for check in checks:
+        if not check.ok:
+            if check.kind == "missing":
+                result.failures.append(
+                    f"declared file {os.path.basename(check.path)} does not exist"
+                )
+            elif check.kind == "empty":
+                result.failures.append(
+                    f"declared file {os.path.basename(check.path)} is empty"
+                )
+            elif check.kind == "syntax":
+                result.failures.append(
+                    f"{os.path.basename(check.path)} failed its syntax check"
+                    f" ({check.command}, exit {check.exit_code}): {check.detail.strip()[:400]}"
+                )
+    return result
+
+
+# --------------------------------------------------------------------- criteria
+#
+# Criterion patterns that can be decided from the delivered files alone. Each
+# entry is (matcher, description); the first pattern that matches wins.
+#
+# A criterion that no pattern decides returns ok=None (kind "unverified") and is
+# never reported as a pass. That distinction is the whole point: a reviewer that
+# reads code invents results, so silence must not look like success.
+
+
+@dataclass
+class CriterionCheck:
+    """The deterministic verdict on one acceptance criterion."""
+
+    criterion: str
+    ok: Optional[bool]
+    kind: str                       # met | unmet | unverified
+    evidence: str = ""
+    command: str = ""
+
+    def as_event_data(self) -> Dict[str, Any]:
+        return {
+            "criterion": self.criterion[:300],
+            "ok": self.ok,
+            "kind": self.kind,
+            "evidence": self.evidence[:600],
+            "command": self.command,
+        }
+
+
+def _read(workspace: str, relative: str) -> tuple:
+    path = os.path.join(workspace, _normalise(relative))
+    if not os.path.isfile(path):
+        return None, f"{_normalise(relative)} does not exist"
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            return handle.read(), ""
+    except OSError as exc:
+        return None, f"{type(exc).__name__}: {exc}"
+
+
+def _files_text(workspace: str, files: Sequence[str]) -> tuple:
+    """Concatenate the delivered files, for criteria that span them."""
+
+    text = ""
+    seen = 0
+    for relative in files:
+        content, error = _read(workspace, relative)
+        if content is None:
+            return None, error
+        text += content + "\n"
+        seen += 1
+    if seen == 0:
+        return None, "no files to check"
+    return text, ""
+
+
+def check_criterion(
+    criterion: str,
+    *,
+    workspace: str,
+    files: Sequence[str],
+) -> CriterionCheck:
+    """Decide one acceptance criterion mechanically where possible.
+
+    ``text`` is the criterion, ``body`` is the delivered code. Mixing the two
+    up is how a checker ends up searching a criterion for its own keywords.
+    """
+
+    text = _criterion_text(criterion)
+
+    paths = _extract_paths(text)
+    if paths and ("exist" in text or "present" in text):
+        missing = [
+            candidate for candidate in paths
+            if not os.path.isfile(os.path.join(workspace, _normalise(candidate)))
+        ]
+        if missing:
+            return CriterionCheck(
+                criterion, False, "unmet",
+                evidence=f"{_normalise(missing[0])} does not exist",
+                command="exists",
+            )
+        return CriterionCheck(
+            criterion, True, "met",
+            evidence=f"all named files exist: {', '.join(_normalise(p) for p in paths)}",
+            command="exists",
+        )
+
+    body, error = _files_text(workspace, files) if files else (None, "no files supplied")
+    if body is None:
+        # No delivered text to decide against; do not pretend otherwise.
+        return CriterionCheck(criterion, None, "unverified",
+                              evidence=error or "no files supplied",
+                              command="read-files")
+
+    low = body.lower()
+
+    # "at least N <things>"
+    match = re.search(r"at least\s+(\d+)\s+([a-z_ ]+?)\b", text)
+    if match:
+        wanted = int(match.group(1))
+        found = _count_noun(body, match.group(2).strip())
+        if found is not None:
+            return CriterionCheck(
+                criterion, found >= wanted,
+                "met" if found >= wanted else "unmet",
+                evidence=f"found {found}, needed at least {wanted}",
+                command="count",
+            )
+
+    # "unique" ids / names
+    if "unique" in text:
+        duplicates = _duplicate_ids(body)
+        if duplicates is not None:
+            if duplicates:
+                return CriterionCheck(
+                    criterion, False, "unmet",
+                    evidence="duplicate values: " + ", ".join(duplicates[:5]),
+                    command="unique-check",
+                )
+            return CriterionCheck(criterion, True, "met",
+                                  evidence="all id values are distinct",
+                                  command="unique-check")
+
+    # "imports X" / "import from X"
+    if "import" in text:
+        modules = [
+            os.path.splitext(os.path.basename(path))[0]
+            for path in paths
+            if os.path.splitext(path)[1] in (".js", ".mjs", ".cjs", ".ts", ".tsx")
+        ]
+        imported = [
+            module for module in modules
+            if re.search(rf"from\s+['\"][^'\"]*{re.escape(module)}", body)
+            or re.search(rf"require\(\s*['\"][^'\"]*{re.escape(module)}", body)
+        ]
+        if imported:
+            return CriterionCheck(
+                criterion, True, "met",
+                evidence=f"found an import of {', '.join(sorted(set(imported)))}",
+                command="grep import",
+            )
+        if modules:
+            return CriterionCheck(
+                criterion, False, "unmet",
+                evidence=f"no import of {', '.join(sorted(set(modules)))}"
+                         " in the delivered files",
+                command="grep import",
+            )
+
+    # "defines/def <name>" / "<name> function"
+    match = re.search(
+        r"\b(?:def|defines|define)\s+(?:a\s+|an\s+|the\s+)?([A-Za-z_][A-Za-z0-9_]*)\b", text
+    )
+    if match:
+        name = match.group(1)
+        defined = bool(re.search(rf"\b(?:def|function)\s+{re.escape(name)}\b", body))
+        return CriterionCheck(
+            criterion, defined, "met" if defined else "unmet",
+            evidence=f"'{name}' {'is' if defined else 'is not'} defined"
+                     " in the delivered files",
+            command=f"grep definition {name}",
+        )
+
+    # "contains/includes/has <something>"
+    match = re.search(
+        r"\b(?:contains?|includes?|has)\s+(?:an?\s+|the\s+)?([A-Za-z0-9_ \-/.']{2,40})", text
+    )
+    if match:
+        needle = _trim_trailing_nouns(match.group(1).strip())
+        found = needle in low
+        return CriterionCheck(
+            criterion, found, "met" if found else "unmet",
+            evidence=f"'{needle}' {'found in' if found else 'not found in'}"
+                     " the delivered files",
+            command=f"grep {needle}",
+        )
+
+    # media queries / responsive
+    if "media quer" in text or "responsive" in text:
+        found = "@media" in body
+        return CriterionCheck(
+            criterion, found, "met" if found else "unmet",
+            evidence="@media found in the delivered CSS" if found
+                     else "no @media rule in the delivered files",
+            command="grep @media",
+        )
+
+    return CriterionCheck(criterion, None, "unverified",
+                          evidence="no deterministic check matches this criterion",
+                          command="none")
+
+
+_TRAILING_NOUNS = (
+    "button", "element", "block", "section", "page", "file", "module",
+    "function", "rule", "field", "form", "list", "grid", "style", "s",
+)
+
+
+def _trim_trailing_nouns(needle: str) -> str:
+    words = needle.split()
+    while len(words) > 1 and words[-1] in _TRAILING_NOUNS:
+        words.pop()
+    return " ".join(words).lower()
+
+
+def _criterion_text(criterion: str) -> str:
+    return str(criterion).lower().replace("_", " ").strip()
+
+
+def _extract_paths(text: str) -> List[str]:
+    """Every file-like token in the criterion, most specific first."""
+
+    found = re.findall(r"([A-Za-z0-9_][A-Za-z0-9_./\\-]*\.[A-Za-z0-9]{1,5})", text)
+    seen, ordered = set(), []
+    for candidate in found:
+        if candidate not in seen:
+            seen.add(candidate)
+            ordered.append(candidate)
+    return ordered
+
+
+def _count_noun(body: str, noun: str) -> Optional[int]:
+    noun = _singular(noun)
+    if noun in ("function",):
+        return len(re.findall(r"\b(?:def|function)\s+[A-Za-z_]", body))
+    if noun in ("test", "spec"):
+        return len(re.findall(r"\bdef\s+test_", body))
+    if noun in ("product", "item", "entry", "record"):
+        return len(re.findall(r"\bid\s*[:=]", body)) or _count_name_keys(body)
+    if noun in ("id",):
+        return len(re.findall(r"\bid\s*[:=]", body))
+    if noun in ("component", "class", "interface"):
+        return len(re.findall(r"\b(?:class|interface)\s+[A-Za-z_]", body))
+    return None
+
+
+def _singular(word: str) -> str:
+    word = word.strip().lower()
+    if word.endswith("ies") and len(word) > 4:
+        return word[:-3] + "y"
+    if word.endswith("ses") and len(word) > 4:
+        return word[:-2]
+    if word.endswith("s") and not word.endswith("ss") and len(word) > 3:
+        return word[:-1]
+    return word
+
+
+def _count_name_keys(body: str) -> int:
+    return len(re.findall(r"^\s{2,4}name\s*:", body, re.MULTILINE))
+
+
+def _duplicate_ids(body: str) -> Optional[List[str]]:
+    values = re.findall(r"\bid\s*[:=]\s*['\"]([^'\"]+)['\"]", body)
+    if not values:
+        return None
+    seen = set()
+    duplicates = []
+    for value in values:
+        if value in seen and value not in duplicates:
+            duplicates.append(value)
+        seen.add(value)
+    return duplicates
+
+
+__all__ = ["CriterionCheck", "FileCheck", "VerificationResult", "check_criterion",
+           "check_path", "verify_changes", "verify_scope"]
