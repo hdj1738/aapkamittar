@@ -704,8 +704,15 @@ than silently deleting history.
   mutation.
 
 **Commits**
-- None yet in this session. Authorisation to commit was not given; the
-  working tree keeps the earlier preserved changes alongside this work.
+- `19a117a` — "Reject incapable task assignments before any worker starts"
+  (capability model + three enforcement points + 35 tests).
+- `7dd4fb4` — "Document the capability model and the verified test count"
+  (`docs/roles.md`, `README.md`, `CHECKLIST.md`, this brief).
+- Both commits contain only this session's work. The 47 pre-existing
+  modified files from earlier sessions (orchestrator/, tests/, litellm/,
+  mcp_governance/, `AGENTS.md`, `.orchestrator/state.db`, …) are still
+  uncommitted and untouched, per the user's decision.
+- Post-commit re-verification: `Ran 582 tests in 34.6s`, `OK`, exit code 0.
 
 **Remaining issues**
 - Priority P1: commit the preserved working-tree changes together with this
