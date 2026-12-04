@@ -1,0 +1,11 @@
+/* Basic styles */
+body { font-family: Arial, sans-serif; margin: 0; padding: 0; }
+header { background: #333; color: #fff; padding: 1rem; text-align: center; }
+#menu, #contact { padding: 2rem; }
+#contact-form { display: flex; flex-direction: column; max-width: 300px; margin: auto; }
+#contact-form label { margin-top: 0.5rem; }
+#contact-form input { padding: 0.5rem; margin-top: 0.25rem; }
+#contact-form button { margin-top: 1rem; padding: 0.5rem; background: #333; color: #fff; border: none; cursor: pointer; }
+@media (max-width: 600px) {
+  #menu, #contact { padding: 1rem; }
+}

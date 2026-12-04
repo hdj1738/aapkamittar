@@ -373,6 +373,19 @@ runtime selects a pack deterministically, records a `domain_pack_selected`
 event and injects the pack's checks into the planner prompt. See
 [`docs/domains.md`](docs/domains.md).
 
+**Design intelligence** — CAT's interfaces share one model-independent design
+layer: `frontend/src/design/tokens.json` is the single source of truth,
+`tokens.css` is generated from it (no build step needed), and `patterns.mjs`
+provides the reusable markup patterns. The shipped approvals dashboard consumes
+both — it contains zero colour literals and renders every status pill through
+the pattern library — and the token file declares WCAG contrast floors the
+tests enforce. See [`docs/design.md`](docs/design.md).
+
+**Interaction voice** — CAT's personality is a documented contract
+(`orchestrator/personality.py`): voice rules, hard rules that no tone may
+soften, and a checked closing line in the CLI that names the real state and
+points at the report instead of promising anything the runtime cannot prove.
+
 
 ## Unified hub: observer popup, flow visualizer, file explorer
 
