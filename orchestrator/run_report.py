@@ -11,6 +11,7 @@ as unavailable, never filled in.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -102,6 +103,7 @@ def build_report(
         ),
         "stats": stats,
         "state": state,
+        "verification": _verification(events),
     }
     sections["markdown"] = render(sections)
     return sections
@@ -126,6 +128,55 @@ def _stats_from(events: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         "model_calls": model_calls,
         "tool_calls": tool_calls,
         "failures": failures,
+    }
+
+
+def _event_data(event: Dict[str, Any]) -> Dict[str, Any]:
+    """Payload of an event, accepting a parsed ``data`` or a raw ``data_json``."""
+
+    data = event.get("data")
+    if isinstance(data, dict):
+        return data
+    raw = event.get("data_json")
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+    return {}
+
+
+def _verification(events: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Split executed evidence from a model's word, for the kept report.
+
+    A criterion decided by a recorded command counts as verified; a criterion
+    nothing could decide counts as unverified and is listed by name, so an
+    operator can see exactly what the verdict rests on.
+    """
+
+    criteria: List[Dict[str, Any]] = []
+    file_checks: List[Dict[str, Any]] = []
+    for event in events:
+        name = str(event.get("event") or "")
+        if name == "criterion_check":
+            criteria.extend(_event_data(event).get("checks", []) or [])
+        elif name == "verification_gate":
+            file_checks.extend(_event_data(event).get("checks", []) or [])
+
+    met = [c for c in criteria if c.get("ok") is True]
+    unmet = [c for c in criteria if c.get("ok") is False]
+    unverified = [c for c in criteria if c.get("ok") is None]
+    file_failures = [c for c in file_checks if c.get("ok") is False]
+    return {
+        "criteria": criteria,
+        "criteria_total": len(criteria),
+        "file_check_details": file_checks,
+        "file_checks": len(file_checks),
+        "met": len(met),
+        "unmet": len(unmet),
+        "unverified": len(unverified),
+        "file_failures": len(file_failures),
     }
 
 
@@ -410,6 +461,63 @@ def render(sections: Dict[str, Any]) -> str:
     else:
         lines.append("_No Git repository was available for this run._")
     lines.append("")
+
+    lines.append("## Verification")
+    lines.append("")
+    verification = sections["verification"]
+    if verification["criteria_total"]:
+        lines.append(
+            f"**{verification['met']} of {verification['criteria_total']} acceptance "
+            f"criteria were decided by an executed check.** "
+            f"{verification['unmet']} failed it and "
+            f"{verification['unverified']} could not be decided mechanically, so "
+            "they rest on a reviewer's judgement."
+        )
+        lines.append("")
+        lines.append("| Acceptance criterion | Decided | Evidence | Checked by |")
+        lines.append("|---|---|---|---|")
+        for check in verification["criteria"]:
+            decided = (
+                "met" if check.get("ok") is True
+                else "not met" if check.get("ok") is False
+                else "unverified"
+            )
+            lines.append(
+                f"| {str(check.get('criterion', ''))[:120]} | {decided} | "
+                f"{str(check.get('evidence', ''))[:200]} | "
+                f"`{str(check.get('command', ''))[:60]}` |"
+            )
+        lines.append("")
+        unverified = [
+            check for check in verification["criteria"] if check.get("ok") is None
+        ]
+        if unverified:
+            lines.append(
+                "**No executed check applies to these criteria:** "
+                + "; ".join(str(c.get("criterion", ""))[:60] for c in unverified[:10])
+            )
+            lines.append("")
+    else:
+        lines.append("_No recorded checks. Nothing in this run was verified by execution._")
+        lines.append("")
+
+    if verification["file_checks"]:
+        lines.append(
+            f"**File gates:** {verification['file_checks']} delivered file(s) "
+            f"were run through a syntax or existence check; "
+            f"{verification['file_failures']} failed."
+        )
+        lines.append("")
+        lines.append("| File | Result | Command | Exit |")
+        lines.append("|---|---|---|---|")
+        for check in verification["file_check_details"]:
+            lines.append(
+                f"| {str(check.get('path', ''))[:80]} | "
+                f"{'passed' if check.get('ok') else 'failed'} | "
+                f"`{str(check.get('command', ''))[:70]}` | "
+                f"{check.get('exit_code', '-')} |"
+            )
+        lines.append("")
 
     lines.append("## Tests")
     lines.append("")
