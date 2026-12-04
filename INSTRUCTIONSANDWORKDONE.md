@@ -616,6 +616,19 @@ only when new evidence supports the change.
 -   [ ] Commit the preserved working tree (47 files) when the user authorises it.
 -   [ ] Run `./verify.sh` in full, the live gateway run and the dashboard
     behavioural suite (not run this session; gitleaks binary unavailable).
+-   [x] Lint debt triage: 21 of the 47 repo-wide ruff findings fixed in files
+    clean at HEAD (`d759bbe`); the remaining 23 all live in the preserved
+    uncommitted tree (launcher/**, models.py, conflict coordinator, hitl/store,
+    replay, litellm/**, one test file) and are deliberately untouched until the
+    user authorises that commit. Lesson recorded: the SIM118 rewrite was
+    reverted — rows there are sqlite3.Row objects whose iteration yields
+    values, not keys.
+-   [x] The Tk dashboard consumes the design tokens: Rose-noir is a named theme
+    in `tokens.json`; `orchestrator/design_tokens.py` loads it;
+    `dashboard_report.PINK_THEME` is derived from it (`ae62b05`).
+-   [x] Double-escaped JSON deliveries are repaired on the governed write path
+    (`orchestrator/tools.normalise_delivered_text`, `tool_call_normalised`
+    event, 8 tests including a previously-failing full run; `8f7c093`).
 
 ------------------------------------------------------------------------
 

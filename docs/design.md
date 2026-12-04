@@ -37,6 +37,28 @@ pair falls below its declared minimum. The test suite additionally fails when
 the committed `tokens.css` drifts from `tokens.json`, so the checked-in file
 can never silently disagree with the source.
 
+## Themes
+
+One token file can carry more than one named palette. Two exist:
+
+| Theme | Used by | Applied with |
+|---|---|---|
+| default (`:root`) | the approval control plane | — |
+| `rose-noir` | the Tk dashboard and the observer | `data-theme="rose-noir"` |
+
+Both declare their own WCAG contrast pairs, and the tests recompute every pair
+on both sides (node and Python). A web surface can opt into the desktop
+palette with one attribute; the desktop consumes the same file through the
+Python loader:
+
+```python
+from orchestrator.design_tokens import palette
+theme = palette("rose-noir")  # {name: hex}, identical to the JSON
+```
+
+`orchestrator/dashboard_report.PINK_THEME` is now derived from that call, and
+`tests/test_design_tokens.py` fails if the two ever drift.
+
 ## The accessibility floor
 
 The token file declares WCAG 2.1 contrast pairs with minimum ratios (body

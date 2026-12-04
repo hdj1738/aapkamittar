@@ -378,8 +378,10 @@ layer: `frontend/src/design/tokens.json` is the single source of truth,
 `tokens.css` is generated from it (no build step needed), and `patterns.mjs`
 provides the reusable markup patterns. The shipped approvals dashboard consumes
 both — it contains zero colour literals and renders every status pill through
-the pattern library — and the token file declares WCAG contrast floors the
-tests enforce. See [`docs/design.md`](docs/design.md).
+the pattern library — the Rose-noir desktop palette is a named theme in the
+same file that the Tk dashboard reads through `orchestrator/design_tokens.py`,
+and the token file declares WCAG contrast floors both test suites enforce. See
+[`docs/design.md`](docs/design.md).
 
 **Interaction voice** — CAT's personality is a documented contract
 (`orchestrator/personality.py`): voice rules, hard rules that no tone may
