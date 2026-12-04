@@ -3,18 +3,16 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .agents import AgentRegistry, Dispatcher
+from .capability_registry import discover_from_repo
 from .config import RuntimeConfig
 from .context import ContextLoader
 from .errors import ConfigurationError, ErrorCategory, OrchestratorError
 from .identity import verify_manifest_identity
 from .models import GatewayBackend, ModelBackend, ModelRouter
-from .observability import EventLog
-from .planner import Planner
 from .reporting import build_report, render_markdown
 from .store import RunState, Store
 from .supervisor import Supervisor
@@ -54,6 +52,12 @@ class Orchestrator:
         self.store = Store(str(config.db_path()))
         self.router = ModelRouter(backend, config)
         self.registry = AgentRegistry(config, self.manifest)
+        # The unified capability registry is built from the same sources the
+        # runtime already trusts (routing policy, gateway config, this
+        # registry's roles, the skill lockfile, the governed tool surface), so
+        # a run can record which capability it selected and why. Discovery
+        # failures fail construction here rather than at dispatch time.
+        self.capabilities = discover_from_repo(self.manifest, self.registry)
         self.tools = GovernedTools(config, self.manifest)
         self.dispatcher = Dispatcher(self.router, self.registry)
         self.supervisor = Supervisor(
@@ -63,6 +67,7 @@ class Orchestrator:
             self.registry,
             self.dispatcher,
             self.tools,
+            capabilities=self.capabilities,
         )
 
     # ------------------------------------------------------------------ intake

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .agents import AgentRegistry, Dispatcher, WorkerBrief
+from .capability_registry import CapabilityKind, CapabilityRegistry
 from .config import RuntimeConfig
 from .context import ContextLoader, ProjectContext
 from .contracts import (
@@ -31,6 +32,7 @@ from .models import (
     ModelRouter,
     StructuredResult,
     extract_json,
+    infer_complexity,
     redact,
     request_structured,
 )
@@ -79,6 +81,7 @@ class Supervisor:
         registry: AgentRegistry,
         dispatcher: Dispatcher,
         tools: GovernedTools,
+        capabilities: Optional[CapabilityRegistry] = None,
     ) -> None:
         self.config = config
         self.store = store
@@ -86,6 +89,10 @@ class Supervisor:
         self.registry = registry
         self.dispatcher = dispatcher
         self.tools = tools
+        #: Unified capability registry for selection events. Optional so the
+        #: supervisor stays constructible without one (older call sites); a
+        #: run without it simply records no capability decisions.
+        self.capabilities = capabilities
         self.planner = Planner(
             dispatcher, registry, config.workspace, config.test_commands
         )
@@ -631,6 +638,58 @@ class Supervisor:
             )
 
     # ------------------------------------------------------------- worker round
+    def _record_capability_selection(
+        self, run_id: str, task: Dict[str, Any], log: EventLog
+    ) -> None:
+        """Record which registered capability is about to serve this task.
+
+        The decision documents the *agent* selection for the assigned role and
+        the *model* tier the dispatcher will route to. It never authorizes
+        anything: the plan gate, the interceptor and the manifest stay the
+        enforcement points, and a refusal here is logged as WARN with its
+        reason rather than silently dispatching anyway.
+        """
+
+        registry = self.capabilities
+        if registry is None:
+            return
+        role = str(task.get("role") or "")
+        decisions: Dict[str, Any] = {}
+        capability: Optional[str] = None
+        try:
+            required = self.registry.capability_model().required_capabilities(
+                role,
+                task.get("scope") or (),
+                task.get("run_tests") or False,
+                task.get("test_command"),
+            )
+        except ConfigurationError:
+            required = []
+        if required:
+            capability = required[0][0].value
+        agent_selection = registry.select(
+            kind=CapabilityKind.AGENT, role=role, capability=capability
+        )
+        decisions["agent"] = agent_selection.decision.as_dict()
+        try:
+            tier = infer_complexity("worker")
+        except ConfigurationError:
+            tier = None
+        if tier:
+            model_selection = registry.select(
+                kind=CapabilityKind.MODEL, task_types=[f"tier:{tier}"]
+            )
+            decisions["model"] = model_selection.decision.as_dict()
+        log.record(
+            "capability_selected",
+            agent_selection.decision.message(),
+            level="INFO" if agent_selection.ok else "WARN",
+            role=role or None,
+            task_id=str(task.get("task_id") or "") or None,
+            payload=decisions,
+            category="governance",
+        )
+
     def _worker_round(
         self,
         run_id: str,
@@ -643,6 +702,9 @@ class Supervisor:
         task_id = task["task_id"]
         role = task["role"]
         attempt = int(task["attempts"]) + 1
+        # The capability decision is recorded before the agent-start event so
+        # the audit trail reads in cause-then-effect order.
+        self._record_capability_selection(run_id, task, log)
         log.record(
             "agent_started",
             f"{role} started {task_id} (attempt {attempt})",

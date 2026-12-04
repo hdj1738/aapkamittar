@@ -78,6 +78,9 @@ _EVENT_CATEGORY = {
     "test_completed": TOOL,
     # governance
     "permission_check": GOVERNANCE,
+    # capability intelligence — which registered capability was selected for a
+    # task, why, and what permission state the selection reached.
+    "capability_selected": GOVERNANCE,
     "access_granted": GOVERNANCE,
     "access_denied": GOVERNANCE,
     "tool_permission_denied": GOVERNANCE,

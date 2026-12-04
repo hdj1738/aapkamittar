@@ -10,12 +10,18 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from . import __version__
+from .agents import AgentRegistry
+from .capability_registry import (
+    CapabilityKind,
+    CapabilityRegistry,
+    discover_from_repo,
+)
 from .config import RuntimeConfig
 from .env import load_dotenv
 from .errors import OrchestratorError
 from .identity import identity_report
 from .models import configured_aliases, redact
-from .runtime import Orchestrator, build
+from .runtime import Orchestrator, build, load_manifest
 from .store import RunState
 
 _EXIT_CODES = {
@@ -572,6 +578,84 @@ def _cmd_report_file(args: argparse.Namespace) -> int:
     return 0
 
 
+def _capability_registry(args: argparse.Namespace) -> CapabilityRegistry:
+    """Build the capability registry the same way a run does.
+
+    Lightweight on purpose: no gateway or backend is constructed, because
+    capability discovery only reads the routing policy, the gateway
+    configuration, the manifest, the skill lockfile and the tool surface.
+    """
+
+    config = RuntimeConfig.build(
+        args.workspace, state_dir=args.state_dir, manifest_path=args.manifest_path
+    )
+    manifest = load_manifest(config.manifest_path)
+    registry = AgentRegistry(config, manifest)
+    return discover_from_repo(manifest, registry)
+
+
+def _cmd_capabilities(args: argparse.Namespace) -> int:
+    try:
+        registry = _capability_registry(args)
+    except OrchestratorError as exc:
+        return _print_error(exc.message)
+
+    action = args.capability_action
+    if action == "list":
+        kind = CapabilityKind(args.kind) if args.kind else None
+        if args.json:
+            print(json.dumps([record.as_dict() for record in registry.records(kind)], indent=2))
+            return 0
+        for record in registry.records(kind):
+            state = record.availability.value
+            if record.availability_reason:
+                state += f" ({record.availability_reason})"
+            print(f"{record.id} — {state} — risk {record.risk_level.value}")
+            if record.required_permissions:
+                needs = ", ".join(ref.as_path() for ref in record.required_permissions)
+                print(f"    needs: {needs}")
+        for note in registry.notes:
+            print(f"note: {note}")
+        return 0
+
+    if action == "show":
+        record = registry.get(args.capability_id)
+        if record is None:
+            return _print_error(f"unknown capability '{args.capability_id}'")
+        print(json.dumps(record.as_dict(), indent=2))
+        return 0
+
+    if action == "select":
+        selection = registry.select(
+            kind=CapabilityKind(args.kind),
+            task_types=list(args.task_type or []),
+            role=args.role,
+            capability=args.capability,
+        )
+        if args.json:
+            print(json.dumps(selection.decision.as_dict(), indent=2))
+        else:
+            print(selection.decision.message())
+            for item in selection.decision.alternatives:
+                print(f"    alternative: {item}")
+        return 0 if selection.ok else 1
+
+    if action == "evaluate":
+        report = registry.evaluate(args.capability_id)
+        if args.json:
+            print(json.dumps(report, indent=2))
+        elif "error" in report:
+            return _print_error(f"unknown capability '{args.capability_id}'")
+        else:
+            print(f"{report['capability_id']}: {report['availability']}")
+            if report.get("reason"):
+                print(f"    reason: {report['reason']}")
+            for check in report.get("checked", []):
+                print(f"    checked: {check}")
+        return 0
+    return _print_error(f"unknown capabilities action '{action}'")
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m orchestrator",
@@ -628,6 +712,28 @@ def _parser() -> argparse.ArgumentParser:
     dashboard.set_defaults(func=_cmd_dashboard)
 
     doctor = subparsers.add_parser("doctor", help="check runtime configuration and connectivity")
+    capabilities = subparsers.add_parser(
+        "capabilities",
+        help="inspect the unified capability registry (models, agents, skills, tools, plugins)",
+    )
+    capabilities.add_argument(
+        "capability_action",
+        choices=("list", "show", "select", "evaluate"),
+        help="list every capability, show one, run a permission-aware selection, or re-evaluate one",
+    )
+    capabilities.add_argument("capability_id", nargs="?", default=None, help="capability id for show/evaluate")
+    capabilities.add_argument("--kind", default=None, help="filter by family: model|agent|skill|tool|plugin")
+    capabilities.add_argument(
+        "--task-type",
+        action="append",
+        default=None,
+        help="task type a capability must serve (repeatable)",
+    )
+    capabilities.add_argument("--role", default=None, help="role the capability would be used as")
+    capabilities.add_argument("--capability", default=None, help="capability token the selection must provide")
+    capabilities.add_argument("--json", action="store_true")
+    _add_target_options(capabilities)
+    capabilities.set_defaults(func=_cmd_capabilities)
     _add_target_options(doctor)
     doctor.set_defaults(func=_cmd_doctor)
 
