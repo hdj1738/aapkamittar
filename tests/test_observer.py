@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from typing import Optional
 
 from orchestrator import observer
 from orchestrator.store import Store
@@ -293,6 +294,104 @@ class LifecycleTest(unittest.TestCase):
         self.assertIn("observer", command)
         self.assertIn("TASK-z", command)
 
+    def test_the_automatic_popup_asks_the_child_to_retire(self):
+        captured: list = []
+
+        def fake_popen(command, **kwargs):
+            captured.append(command)
+            return None
+
+        launched, _ = observer.launch(
+            os.path.join(self.tmpdir.name, "state.db"),
+            "TASK-auto",
+            state_dir=self.tmpdir.name,
+            enabled=True,
+            auto_close=True,
+            popen=fake_popen,
+        )
+        self.assertTrue(launched)
+        self.assertIn(observer.AUTO_CLOSE_FLAG, captured[0])
+
+    def test_an_operator_popup_is_not_told_to_retire(self):
+        captured: list = []
+
+        def fake_popen(command, **kwargs):
+            captured.append(command)
+            return None
+
+        launched, _ = observer.launch(
+            os.path.join(self.tmpdir.name, "state.db"),
+            "TASK-operator",
+            state_dir=self.tmpdir.name,
+            enabled=True,
+            popen=fake_popen,
+        )
+        self.assertTrue(launched)
+        self.assertNotIn(observer.AUTO_CLOSE_FLAG, captured[0])
+
+
+class AutoCloseTrackerTest(unittest.TestCase):
+    """The auto-opened popup must not outlive the run it follows."""
+
+    def _tracker(self, **kwargs):
+        return observer.AutoCloseTracker(**kwargs)
+
+    def test_an_operator_popup_never_closes_itself(self):
+        tracker = self._tracker(enabled=False)
+        for _ in range(20):
+            self.assertIsNone(
+                tracker.observe(db_exists=True, run_state="COMPLETED")
+            )
+
+    def test_a_terminal_run_retires_the_popup_after_the_grace_polls(self):
+        tracker = self._tracker(grace_polls=3)
+        self.assertIsNone(tracker.observe(db_exists=True, run_state="RUNNING"))
+        self.assertIsNone(tracker.observe(db_exists=True, run_state="COMPLETED"))
+        self.assertIsNone(tracker.observe(db_exists=True, run_state="COMPLETED"))
+        reason = tracker.observe(db_exists=True, run_state="COMPLETED")
+        self.assertIn("completed", reason)
+
+    def test_a_failed_run_retires_the_popup_too(self):
+        tracker = self._tracker(grace_polls=2)
+        tracker.observe(db_exists=True, run_state="FAILED")
+        reason = tracker.observe(db_exists=True, run_state="FAILED")
+        self.assertIn("failed", reason)
+
+    def test_a_cancelled_run_retires_the_popup_too(self):
+        tracker = self._tracker(grace_polls=2)
+        tracker.observe(db_exists=True, run_state="CANCELLED")
+        reason = tracker.observe(db_exists=True, run_state="CANCELLED")
+        self.assertIn("cancelled", reason)
+
+    def test_a_resumed_run_resets_the_terminal_count(self):
+        # A terminal run can be resumed; the window must wait for the new
+        # outcome instead of closing on the old one.
+        tracker = self._tracker(grace_polls=2)
+        tracker.observe(db_exists=True, run_state="COMPLETED")
+        self.assertIsNone(tracker.observe(db_exists=True, run_state="RUNNING"))
+        self.assertIsNone(tracker.observe(db_exists=True, run_state="COMPLETED"))
+        self.assertIsNotNone(tracker.observe(db_exists=True, run_state="COMPLETED"))
+
+    def test_a_missing_database_retires_the_popup(self):
+        # A temporary workspace is cleaned up, taking its database with it.
+        tracker = self._tracker(missing_db_polls=2)
+        self.assertIsNone(tracker.observe(db_exists=False, run_state="RUNNING"))
+        reason = tracker.observe(db_exists=False, run_state="RUNNING")
+        self.assertIn("state database is gone", reason)
+
+    def test_a_reappearing_database_resets_the_missing_count(self):
+        tracker = self._tracker(missing_db_polls=2)
+        tracker.observe(db_exists=False, run_state="RUNNING")
+        self.assertIsNone(tracker.observe(db_exists=True, run_state="RUNNING"))
+        self.assertIsNone(tracker.observe(db_exists=False, run_state="RUNNING"))
+        self.assertIsNotNone(tracker.observe(db_exists=False, run_state="RUNNING"))
+
+    def test_an_unknown_run_state_is_not_terminal(self):
+        tracker = self._tracker(grace_polls=2)
+        for state in (None, "", "in progress", "REVIEW"):
+            for _ in range(5):
+                self.assertIsNone(tracker.observe(db_exists=True, run_state=state))
+
 
 class ObserverPopupTest(unittest.TestCase):
     """Build the real popup and check it stays open until asked to close."""
@@ -459,6 +558,140 @@ class ObserverPopupTest(unittest.TestCase):
         self.assertTrue(os.path.exists(observer.pid_path(self.state_dir)))
         self.handles["close"]()
         self.assertFalse(os.path.exists(observer.pid_path(self.state_dir)))
+
+
+class AutoClosePopupTest(unittest.TestCase):
+    """The real popup retires itself only when it was opened automatically.
+
+    An operator who runs ``orchestrator observe`` gets the documented window:
+    it closes when they close it, even if the run finished or the workspace
+    vanished. The automatic popup gets ``--auto-close`` instead.
+    """
+
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.state_dir = os.path.join(self.tmpdir.name, "state")
+        self.workspace = os.path.join(self.tmpdir.name, "ws")
+        os.makedirs(self.state_dir)
+        os.makedirs(self.workspace)
+        self.db = os.path.join(self.state_dir, "state.db")
+        self.store = Store(self.db)
+        self.run = self.store.create_run(
+            "auto-close fixture", self.workspace, "mcp_governance/manifest.json", "mock"
+        )
+        self._terminal(self.run["run_id"], observer_status=None)
+        try:
+            import tkinter as tk
+
+            self.root = tk.Tk()
+            self.root.withdraw()
+        except Exception as exc:  # pragma: no cover - platform dependent
+            self.skipTest(f"tkinter unavailable: {exc}")
+
+        self.addCleanup(self._teardown)
+
+    def _teardown(self):
+        try:
+            if getattr(self, "root", None) is not None:
+                self.root.destroy()
+        except Exception:  # pragma: no cover - defensive
+            pass
+        try:
+            self.store.close()
+        except Exception:  # pragma: no cover - defensive
+            pass
+        self.tmpdir.cleanup()
+
+    def _terminal(self, run_id: str, observer_status):
+        from orchestrator.store import RunState
+
+        for target in (
+            RunState.ANALYZING,
+            RunState.PLANNING,
+            RunState.READY,
+            RunState.RUNNING,
+            RunState.REVIEW,
+        ):
+            self.store.set_state(run_id, target, "fixture")
+        self.store.set_state(run_id, RunState.COMPLETED, "fixture")
+
+    def _build(self, auto_close: bool, db_path: Optional[str] = None):
+        from orchestrator.observer_ui import build_observer as _build_window
+
+        return _build_window(
+            self.root,
+            db_path or self.db,
+            self.run["run_id"],
+            state_dir=self.state_dir,
+            refresh_ms=100000,
+            auto_close=auto_close,
+        )
+
+    def _pump(self, times=3):
+        for _ in range(times):
+            self.root.update()
+            self.root.update_idletasks()
+
+    def _window_gone(self) -> bool:
+        # Tk raises once the window is destroyed, which is itself the proof.
+        try:
+            return not self.root.winfo_exists()
+        except Exception:  # pragma: no cover - Tk's destroy path
+            return True
+
+    def _drive_to_close(self, handles):
+        # Each poll is one hand-driven tick, so the test never waits on the
+        # window's own timer.
+        for _ in range(observer.TERMINAL_GRACE_POLLS + 2):
+            handles["tick"]()
+
+    def test_an_automatic_popup_closes_when_its_run_is_completed(self):
+        handles = self._build(auto_close=True)
+        self._pump()
+        self.assertFalse(handles["state"]["closed"])
+        self._drive_to_close(handles)
+        self.assertTrue(handles["state"]["closed"])
+        self.assertTrue(self._window_gone())
+
+    def test_an_automatic_popup_closes_when_its_database_is_gone(self):
+        handles = self._build(auto_close=True, db_path=os.path.join(self.tmpdir.name, "gone", "state.db"))
+        self._pump()
+        for _ in range(observer.MISSING_DB_POLLS + 2):
+            handles["tick"]()
+        self.assertTrue(handles["state"]["closed"])
+        self.assertTrue(self._window_gone())
+
+    def test_an_operator_popup_stays_open_on_a_completed_run(self):
+        handles = self._build(auto_close=False)
+        self._pump()
+        for _ in range(10):
+            handles["tick"]()
+        self.assertFalse(handles["state"]["closed"])
+        self.assertFalse(self._window_gone())
+
+    def test_an_operator_popup_stays_open_without_its_database(self):
+        handles = self._build(
+            auto_close=False, db_path=os.path.join(self.tmpdir.name, "gone", "state.db")
+        )
+        self._pump()
+        for _ in range(6):
+            handles["tick"]()
+        self.assertFalse(handles["state"]["closed"])
+        self.assertFalse(self._window_gone())
+
+    def test_an_automatic_popup_does_not_close_a_live_run(self):
+        handles = self._build(auto_close=True)
+        self._pump()
+        self.assertEqual(handles["state"]["run_state"], "COMPLETED")
+
+    def test_the_pid_lock_is_released_when_an_automatic_popup_retires(self):
+        pid_file = observer.pid_path(self.state_dir)
+        handles = self._build(auto_close=True)
+        self._pump()
+        self.assertTrue(observer.is_running(pid_file))
+        self._drive_to_close(handles)
+        self._pump()
+        self.assertFalse(observer.is_running(pid_file))
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -523,6 +523,7 @@ def _cmd_observe(args: argparse.Namespace) -> int:
         args.run_id,
         workspace=getattr(args, "workspace", None),
         state_dir=getattr(args, "state_dir", None),
+        auto_close=bool(getattr(args, "auto_close", False)),
     )
 
 
@@ -719,6 +720,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     _add_target_options(observe)
     observe.add_argument("run_id", nargs="?", default="latest")
+    observe.add_argument(
+        "--auto-close",
+        action="store_true",
+        help="close this window by itself when its run finishes; used by the"
+        " automatic popup, not by an operator who opened it themselves",
+    )
     observe.set_defaults(func=_cmd_observe)
 
     report_file = subparsers.add_parser(

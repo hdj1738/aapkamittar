@@ -15,6 +15,7 @@ from __future__ import annotations
 import atexit
 import sys
 import tkinter as tk
+from pathlib import Path
 from tkinter import ttk
 from typing import Any, Dict, Optional
 
@@ -35,8 +36,13 @@ def run_observer(
     workspace: Optional[str] = None,
     state_dir: Optional[str] = None,
     refresh_ms: int = REFRESH_MS,
+    auto_close: bool = False,
 ) -> int:
-    """Open the popup and stay in the event loop until the operator closes it."""
+    """Open the popup and stay in the event loop until the operator closes it.
+
+    ``auto_close`` retires the window on its own when the run it watches ends
+    or its data disappears; only the automatic popup asks for that.
+    """
 
     try:
         root = tk.Tk()
@@ -54,6 +60,7 @@ def run_observer(
         workspace=workspace,
         state_dir=state_dir,
         refresh_ms=refresh_ms,
+        auto_close=auto_close,
     )
     root.protocol("WM_DELETE_WINDOW", handles["close"])
     root.deiconify()
@@ -71,6 +78,7 @@ def build_observer(
     workspace: Optional[str] = None,
     state_dir: Optional[str] = None,
     refresh_ms: int = REFRESH_MS,
+    auto_close: bool = False,
 ) -> Dict[str, Any]:
     """Build the popup inside *root*; returns the handles a test may drive."""
 
@@ -94,9 +102,11 @@ def build_observer(
         "rows": [],
         "subtasks": [],
         "run": None,
+        "run_state": None,
         "claimed": claimed,
         "after_id": None,
         "closed": False,
+        "tracker": observer_logic.AutoCloseTracker() if auto_close else None,
     }
 
     # ------------------------------------------------------------------ header
@@ -160,10 +170,25 @@ def build_observer(
     def tick() -> None:
         if state["closed"]:
             return
-        try:
-            reload()
-        except Exception as exc:  # noqa: BLE001 - the popup must never die
-            status_var.set(f"observer paused: {type(exc).__name__}: {exc}")
+        db_exists = Path(state["db_path"]).is_file()
+        if db_exists:
+            try:
+                reload()
+            except Exception as exc:  # noqa: BLE001 - the popup must never die
+                status_var.set(f"observer paused: {type(exc).__name__}: {exc}")
+        else:
+            # The run's workspace may be a temporary directory that was cleaned
+            # up; the data really is gone, so say so instead of blaming a bug.
+            status_var.set(f"waiting for the state database at {state['db_path']}…")
+        tracker = state.get("tracker")
+        if tracker is not None:
+            reason = tracker.observe(db_exists=db_exists, run_state=state.get("run_state"))
+            if reason:
+                status_var.set(
+                    f"{state.get('run_id') or 'run'} · closing: {reason}"
+                )
+                close()
+                return
         state["after_id"] = root.after(refresh_ms, tick)
 
     def reload() -> None:
@@ -173,6 +198,10 @@ def build_observer(
                 status_var.set(f"no run matches '{state['run_id']}'")
                 return
             state["run_id"] = run["run_id"]
+            record = service.run(run["run_id"]) or {}
+            # The run's own recorded state is authoritative: events are for
+            # display, and "COMPLETED" from a stored row is what decides.
+            state["run_state"] = record.get("state") or run.get("state")
             events = service.events(
                 run["run_id"], limit=DEFAULT_PAGE_SIZE, include_payload=False
             )["events"]
@@ -182,7 +211,7 @@ def build_observer(
                     "role": task.get("role"),
                     "state": task.get("state"),
                 }
-                for task in (service.run(run["run_id"]) or {}).get("subtasks", [])
+                for task in record.get("subtasks", [])
             ]
         state["events"] = events
         state["subtasks"] = subtasks
@@ -355,6 +384,7 @@ def build_observer(
     return {
         "reload": reload,
         "close": close,
+        "tick": tick,
         "tree": tree,
         "status": status_var,
         "state": state,

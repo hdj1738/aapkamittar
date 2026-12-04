@@ -1566,6 +1566,10 @@ class Supervisor:
                 run_id,
                 run.get("workspace"),
                 state_dir=state_dir,
+                # Auto-opened: retire itself when the run ends, so a finished
+                # run does not leave a window (and the single-instance lock)
+                # held open on its behalf.
+                auto_close=True,
             )
         except Exception:  # noqa: BLE001 - the observer must never break a run
             return

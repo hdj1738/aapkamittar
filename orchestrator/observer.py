@@ -38,6 +38,22 @@ STATUS_UNKNOWN = "Not reported"
 #: Environment variable that disables the automatic popup without code changes.
 DISABLE_ENV = "ORCHESTRATOR_OBSERVER"
 
+#: Run states the popup treats as "this run will never change again".
+TERMINAL_RUN_STATES = ("COMPLETED", "FAILED", "CANCELLED")
+
+#: Command-line flag the launcher passes so an auto-opened popup can retire.
+AUTO_CLOSE_FLAG = "--auto-close"
+
+#: Polls an auto-opened popup stays open after its run reaches a terminal
+#: state: the operator still sees the final result, then the window goes away
+#: instead of quietly holding a window and the single-instance lock forever.
+TERMINAL_GRACE_POLLS = 3
+
+#: Polls an auto-opened popup survives its state database being gone. A run's
+#: workspace can be a temporary directory that is cleaned up afterwards, which
+#: takes the database with it; the popup must not outlive its data.
+MISSING_DB_POLLS = 2
+
 #: Event name -> operator-facing status.
 _EVENT_STATUS = {
     "analysis_complete": STATUS_WORKING,
@@ -400,6 +416,7 @@ def launch(
     *,
     state_dir: Optional[str] = None,
     enabled: Optional[bool] = None,
+    auto_close: bool = False,
     popen: Any = None,
 ) -> Tuple[bool, str]:
     """Open the observer popup as a detached process.
@@ -407,6 +424,10 @@ def launch(
     Never raises and never blocks the run: a failure returns
     ``(False, reason)``. Disabled by ``ORCHESTRATOR_OBSERVER=0``. A second
     request while one window is open returns ``(False, "already open")``.
+
+    ``auto_close`` tells the child window to retire itself once its run is
+    over or its data is gone; only the automatic popup asks for that, because
+    an operator who opened the window themselves reads it until they close it.
     """
 
     explicit = enabled is not None
@@ -438,6 +459,8 @@ def launch(
             command += ["--workspace", str(workspace)]
         if state_dir:
             command += ["--state-dir", str(state_dir)]
+        if auto_close:
+            command.append(AUTO_CLOSE_FLAG)
         # Streams are detached deliberately: the popup outlives the run, so
         # inheriting stdout/stderr would keep any capturing caller (a CLI, a
         # test, a pipe) blocked until the operator closes the window.
@@ -454,6 +477,49 @@ def launch(
         return True, "observer launched"
     except Exception as exc:  # noqa: BLE001 - must never break a run
         return False, f"{type(exc).__name__}: {exc}"
+
+
+class AutoCloseTracker:
+    """Decides when an auto-opened popup should retire itself.
+
+    Holds no Tk or filesystem objects, so the rule is testable without a
+    window: one ``observe()`` call per poll, returning the reason to close or
+    ``None`` to stay open. An operator-opened popup never builds one.
+    """
+
+    def __init__(
+        self,
+        *,
+        grace_polls: int = TERMINAL_GRACE_POLLS,
+        missing_db_polls: int = MISSING_DB_POLLS,
+        enabled: bool = True,
+    ) -> None:
+        self.enabled = enabled
+        self.grace_polls = max(0, int(grace_polls))
+        self.missing_db_polls = max(0, int(missing_db_polls))
+        self._terminal = 0
+        self._missing = 0
+
+    def observe(self, *, db_exists: bool, run_state: Optional[str]) -> Optional[str]:
+        """Account for one poll and return why the popup should close, or None."""
+
+        if not self.enabled:
+            return None
+        if db_exists:
+            self._missing = 0
+        else:
+            self._missing += 1
+        if run_state is not None and run_state.strip().upper() in TERMINAL_RUN_STATES:
+            self._terminal += 1
+        else:
+            # A resumed run flips a terminal state back to working, so the
+            # window must wait for the new outcome rather than exit early.
+            self._terminal = 0
+        if self._missing >= self.missing_db_polls:
+            return "its state database is gone, so there is nothing left to watch"
+        if self._terminal >= self.grace_polls and run_state:
+            return f"the run finished as {run_state.strip().lower()}"
+        return None
 
 
 def _running_under_tests() -> bool:
