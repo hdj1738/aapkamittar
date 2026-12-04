@@ -5,7 +5,7 @@ Provides role-appropriate model selection based on task complexity,
 with free-tier-only fallback chains and safe failure behavior.
 """
 
-import json
+import contextlib
 import os
 import sys
 from typing import Any, Dict, List, Optional, Tuple
@@ -30,6 +30,23 @@ def litellm_completion(**params: Any) -> Any:
             "litellm is not installed; install requirements.txt before making model calls"
         ) from exc
     return completion(**params)
+
+
+def litellm_embedding(**params: Any) -> Any:
+    """Call the LiteLLM embedding SDK lazily.
+
+    Sibling to :func:`litellm_completion`; provides the same safe-import
+    guarantee so the embedding gateway can be inspected without the SDK installed
+    and only requires it at call time.
+    """
+
+    try:
+        from litellm import embedding
+    except ImportError as exc:  # pragma: no cover - depends on environment
+        raise RuntimeError(
+            "litellm is not installed; install requirements.txt before making embedding calls"
+        ) from exc
+    return embedding(**params)
 
 
 # Model alias constants
@@ -238,10 +255,8 @@ def resolve_model_with_fallback(
             }
 
             # Add timeout if litellm supports it
-            try:
+            with contextlib.suppress(Exception):
                 params["timeout"] = timeout
-            except Exception:
-                pass
 
             response = litellm_completion(**params)
             return response, None

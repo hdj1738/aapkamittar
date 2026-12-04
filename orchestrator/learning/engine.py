@@ -28,8 +28,14 @@ audited transition, never a silent delete.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from .embeddings import (
+    embed_with_cache,
+    embedding_enabled,
+    rank_lessons,
+    threshold_from_env,
+)
 from .models import (
     Application,
     ApplicationOutcome,
@@ -431,6 +437,47 @@ class LearningEngine:
         return self.store.transition_lesson(lesson_id, lesson.status, target, actor, reason)
 
     # --------------------------------------------------------------- retrieve
+    def _semantic_order(
+        self,
+        task_text: str,
+        scored: List[Tuple[int, Lesson, Tuple[str, ...]]],
+        on_fallback: Optional[Callable[[str], None]] = None,
+    ) -> Optional[List[Tuple[int, Lesson, Tuple[str, ...]]]]:
+        """Rerank validated candidates by embedding similarity.
+
+        Returns the reordered candidates, or ``None`` when semantic
+        retrieval is unavailable (gateway failure, cache miss with no
+        fallback) — in which case *on_fallback* has already fired and the
+        caller keeps the legacy token ordering. Never raises.
+        """
+
+        texts = [task_text]
+        texts.extend(lesson.situation + " " + lesson.scope for _, lesson, _ in scored)
+        try:
+            vectors = embed_with_cache(texts, self.store, on_fallback=on_fallback)
+        except Exception:
+            if on_fallback is not None:
+                on_fallback(
+                    "learning_retrieval_fallback: embedding error, "
+                    "falling back to token matching"
+                )
+            return None
+        if vectors is None or vectors[0] is None:
+            return None
+
+        query_vec = vectors[0]
+        lesson_vecs = vectors[1:]
+        candidates = [(lesson, float(count)) for count, lesson, _ in scored]
+        reranked = rank_lessons(
+            query_vec, candidates, lesson_vecs, threshold=threshold_from_env()
+        )
+        by_id = {
+            lesson.lesson_id: (count, lesson, matched)
+            for count, lesson, matched in scored
+        }
+        return [
+            by_id[lesson.lesson_id] for lesson, _ in reranked if lesson.lesson_id in by_id
+        ]
     def retrieve(
         self,
         task_text: str,
@@ -438,12 +485,22 @@ class LearningEngine:
         *,
         limit: int = 5,
         role: str = "planner",
+        on_fallback: Optional[Callable[[str], None]] = None,
     ) -> List[Tuple[Lesson, Tuple[str, ...]]]:
         """Validated lessons whose words match the task, best match first.
 
         Matching is deterministic token overlap on the lesson's situation and
         scope. Every match records an application, so a lesson that was
         retrieved but never mattered is visible as such.
+
+        If the environment variable ``LEARNING_EMBEDDING_MODEL`` is set,
+        semantic reranking is applied: validated candidates are reordered by
+        ``max(token_score, cosine_similarity)`` with a floor at
+        ``LEARNING_EMBEDDING_THRESHOLD`` (default 0.72), embeddings cached
+        per text hash in ``learning_embeddings``. Provider failure or
+        timeout calls *on_fallback* once (the supervisor logs it as the
+        ``learning_retrieval_fallback`` governance event) and keeps pure
+        token matching; retrieval never raises.
         """
 
         wanted = _words(task_text)
@@ -454,7 +511,19 @@ class LearningEngine:
             if not matched:
                 continue
             scored.append((len(matched), lesson, matched))
-        scored.sort(key=lambda item: (-item[0], -item[1].confidence, item[1].lesson_id))
+
+        # --- Semantic reranking (optional, env-gated) --------------------
+        # On any gateway failure the caller's on_fallback fires once and the
+        # legacy token ordering below is kept unchanged.
+        ordered: Optional[List[Tuple[int, Lesson, Tuple[str, ...]]]] = None
+        if embedding_enabled() and scored:
+            ordered = self._semantic_order(task_text, scored, on_fallback=on_fallback)
+        # ----------------------------------------------------------------
+
+        if ordered is None:
+            scored.sort(key=lambda item: (-item[0], -item[1].confidence, item[1].lesson_id))
+        else:
+            scored = ordered
         results: List[Tuple[Lesson, Tuple[str, ...]]] = []
         for _, lesson, matched in scored[: max(0, limit)]:
             self.store.insert_application(

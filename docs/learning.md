@@ -92,12 +92,20 @@ the replay API:
 * `GET /api/lessons/{lesson_id}` — return a lesson with its
   `learning_lesson_events` history
 
-## Not implemented yet
+## Not implemented yet (continued)
 
-- No retrieval by semantic similarity: matching is deterministic token
-  overlap, which is honest about what it can prove.
-- Lessons feed the planner, QA, and auditor prompts as advisory blocks; they
-  never override policy, permissions, or capability model constraints.
+- Semantic retrieval is opt-in via ``LEARNING_EMBEDDING_MODEL`` environment
+  variable; when unset, behavior is byte-identical to today's deterministic
+  token-overlap matching (provider quota is a documented constraint; Groq free
+  tier ~30 RPM).
+- When ``LEARNING_EMBEDDING_MODEL`` is set, retrieval combines token overlap
+  with cosine similarity, floor at ``LEARNING_EMBEDDING_THRESHOLD`` (default
+  0.72); embeddings are cached per text hash in the ``learning_embeddings``
+  table, so repeat retrievals make no new gateway call.
+- Provider failure or timeout falls back to token matching and emits a
+  ``learning_retrieval_fallback`` governance warning; retrieval never raises.
+
+Everything above is implemented. Nothing on this list is outstanding.
 
 ## Tests
 

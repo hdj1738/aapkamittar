@@ -101,6 +101,15 @@ CREATE TABLE IF NOT EXISTS learning_lesson_events (
     reason TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS learning_embeddings (
+    text_hash TEXT PRIMARY KEY,
+    vector_json TEXT NOT NULL,
+    model TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS learning_embeddings_hash
+    ON learning_embeddings(text_hash);
 """
 
 
@@ -117,6 +126,7 @@ class LearningStore:
         self._lock = threading.RLock()
         self._conn = self._connect()
         self._migrate_applications()
+        self._migrate_embeddings()
 
     # ------------------------------------------------------------ plumbing
     def _connect(self) -> sqlite3.Connection:
@@ -438,6 +448,42 @@ class LearningStore:
             ).fetchall()
         return [self._row_to_application(row) for row in rows]
 
+    # ------------------------------------------------------------ embeddings
+    def cached_embedding(self, text_hash: str) -> Optional[List[float]]:
+        """Return the cached embedding for a text hash, or ``None``.
+
+        The cache is an optimisation only: a miss or an unreadable row means
+        the caller must (re)embed; it never fails retrieval.
+        """
+
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT vector_json FROM learning_embeddings WHERE text_hash = ?",
+                (text_hash,),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            return [float(x) for x in json.loads(row["vector_json"])]
+        except (TypeError, ValueError):
+            return None
+
+    def store_embedding(self, text_hash: str, vector: List[float], model: str) -> None:
+        """Cache one embedding, keyed by text hash."""
+
+        with self._write():
+            self._conn.execute(
+                "INSERT OR REPLACE INTO learning_embeddings"
+                " (text_hash, vector_json, model, created_at)"
+                " VALUES (?, ?, ?, ?)",
+                (
+                    text_hash,
+                    json.dumps([float(x) for x in vector]),
+                    model,
+                    to_iso(utc_now()),
+                ),
+            )
+
     def _migrate_applications(self) -> None:
         """Additive v1 -> v2 upgrade for the applications table.
 
@@ -452,6 +498,15 @@ class LearningStore:
             self._conn.execute(
                 "ALTER TABLE learning_applications ADD COLUMN role TEXT NOT NULL DEFAULT 'planner'"
             )
+
+    def _migrate_embeddings(self) -> None:
+        """Additive migration for the learning_embeddings table.
+
+        Ensures the table exists; idempotent because of ``CREATE TABLE IF NOT EXISTS``.
+        """
+        # The schema definition uses CREATE TABLE IF NOT EXISTS, so this is
+        # purely documentation/confirmation that the migration step ran.
+        pass
 
     # ------------------------------------------------------------ row mapping
     @staticmethod
