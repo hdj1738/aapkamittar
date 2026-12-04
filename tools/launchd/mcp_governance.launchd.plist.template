@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>mcp_governance</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>{{PYTHON}}</string>
+		<string>{{KIT_DIR}}/mcp_governance/launcher/daemon.py</string>
+		<string>--socket</string>
+		<string>{{SOCKET_DIR}}/launcher.sock</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>{{KIT_DIR}}</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>UserName</key>
+	<string>root</string>
+	<key>GroupName</key>
+	<string>{{GROUP}}</string>
+	<key>ServiceDescription</key>
+	<string>MCP Governance Trusted Launcher daemon</string>
+</dict>
+</plist>
