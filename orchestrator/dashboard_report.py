@@ -16,44 +16,25 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
+from .design_tokens import DESKTOP_THEME
+from .design_tokens import palette as _token_palette
 from .eventtypes import CATEGORIES
 
-#: Rose-noir palette: black ink, rose light. Kept in one place so the dashboard,
-#: the observer popup and the exported report cannot drift apart.
-PINK_THEME: Dict[str, str] = {
-    # surfaces
-    "bg": "#0d0a0c",
-    "panel": "#171114",
-    "panel_alt": "#1f171b",
-    "field": "#120d10",
-    "stripe": "#161013",
-    # type
-    "text": "#f7edf2",
-    "muted": "#a98a97",
-    "accent": "#ff4d8d",
-    "accent_soft": "#3a1f2b",
-    "accent_alt": "#ffb3cf",
-    "border": "#38262f",
-    "on_accent": "#1a0b12",
-    # semantic status
-    "failed": "#ff6b81",
-    "denied": "#ff6b81",
-    "error": "#ff6b81",
-    "blocked": "#ff8fa3",
-    "warning": "#ffbf69",
-    "cancelled": "#ffbf69",
-    "started": "#8fd6c8",
-    "completed": "#ff9ec4",
-    "lifecycle": "#ff9ec4",
-    "model": "#8fd6c8",
-    "tool": "#c9a7ff",
-    "governance": "#ff6b81",
-    "working": "#ff4d8d",
-    "planning": "#c9a7ff",
-    "reviewing": "#8fd6c8",
-    "waiting": "#ffbf69",
-    "idle": "#8a7280",
-}
+
+def _load_desktop_palette() -> Dict[str, str]:
+    """The Rose-noir palette, read from the design token file.
+
+    The tokens are the single source of truth, so the desktop dashboard, the
+    observer and the web frontend cannot drift apart; a broken token file fails
+    loudly here instead of silently falling back to a second palette.
+    """
+
+    return _token_palette(DESKTOP_THEME)
+
+
+#: Rose-noir palette: black ink, rose light. Read from the design tokens so the
+#: dashboard, the observer popup and the exported report cannot drift apart.
+PINK_THEME: Dict[str, str] = _load_desktop_palette()
 
 CAT_BANNER = "Multi-Agent Orchestrator — read-only dashboard"
 

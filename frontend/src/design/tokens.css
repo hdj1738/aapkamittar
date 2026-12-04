@@ -50,3 +50,36 @@
   --warn-border: rgba(210, 153, 34, 0.4); /* status pill border: warning */
   --z-modal: 20; /* modal stacking level */
 }
+
+/* CAT's desktop palette (the Tk dashboard and observer). Apply with data-theme="rose-noir". */
+[data-theme="rose-noir"] {
+  --accent: #ff4d8d;
+  --accent_alt: #ffb3cf;
+  --accent_soft: #3a1f2b;
+  --bg: #0d0a0c;
+  --blocked: #ff8fa3;
+  --border: #38262f;
+  --cancelled: #ffbf69;
+  --completed: #ff9ec4;
+  --denied: #ff6b81;
+  --error: #ff6b81;
+  --failed: #ff6b81;
+  --field: #120d10;
+  --governance: #ff6b81;
+  --idle: #8a7280;
+  --lifecycle: #ff9ec4;
+  --model: #8fd6c8;
+  --muted: #a98a97;
+  --on_accent: #1a0b12;
+  --panel: #171114;
+  --panel_alt: #1f171b;
+  --planning: #c9a7ff;
+  --reviewing: #8fd6c8;
+  --started: #8fd6c8;
+  --stripe: #161013;
+  --text: #f7edf2;
+  --tool: #c9a7ff;
+  --waiting: #ffbf69;
+  --warning: #ffbf69;
+  --working: #ff4d8d;
+}

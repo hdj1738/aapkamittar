@@ -24,7 +24,7 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict
 
 os.environ.setdefault("ORCHESTRATOR_ENABLE_MOCK_BACKEND", "1")
 
@@ -117,8 +117,11 @@ class NormalisedRunTest(unittest.TestCase):
             if request.purpose == "plan":
                 return plan
             if request.purpose == "worker":
-                task_id = re.search(r"task_id: (\S+)", request.prompt).group(1)
-                role = re.search(r"assigned_role: (\S+)", request.prompt).group(1)
+                task_match = re.search(r"task_id: (\S+)", request.prompt)
+                role_match = re.search(r"assigned_role: (\S+)", request.prompt)
+                assert task_match is not None and role_match is not None
+                task_id = task_match.group(1)
+                role = role_match.group(1)
                 return {
                     "task_id": task_id,
                     "assigned_agent": role,
