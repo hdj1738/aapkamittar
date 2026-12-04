@@ -130,6 +130,84 @@ class ReportVerificationSectionTest(unittest.TestCase):
         self.assertIn("1 of 2 acceptance criteria", markdown)
         self.assertIn("the tone feels friendly", markdown)
 
+    def test_the_report_counts_files_no_check_applied_to(self):
+        events = [
+            _event(
+                "verification_gate",
+                ok=True,
+                checks=[
+                    {
+                        "path": "src/components/site/index.html",
+                        "kind": "unchecked",
+                        "ok": None,
+                        "command": "",
+                        "exit_code": None,
+                    },
+                    {
+                        "path": "src/api/greeting.py",
+                        "kind": "parsed",
+                        "ok": True,
+                        "command": "python -m py_compile greeting.py",
+                        "exit_code": 0,
+                    },
+                ],
+            )
+        ]
+        report = build_report(RUN, subtasks=[], events=events)
+        verification = report["verification"]
+        self.assertEqual(verification["file_checks"], 2)
+        self.assertEqual(verification["file_executed"], 1)
+        self.assertEqual(verification["file_passed"], 1)
+        self.assertEqual(verification["file_failures"], 0)
+        self.assertEqual(verification["file_unverified"], 1)
+
+    def test_the_markdown_names_files_nothing_could_decide(self):
+        events = [
+            _event(
+                "verification_gate",
+                ok=True,
+                checks=[
+                    {
+                        "path": "src/components/site/index.html",
+                        "kind": "unchecked",
+                        "ok": None,
+                        "command": "",
+                        "exit_code": None,
+                    }
+                ],
+            )
+        ]
+        report = build_report(RUN, subtasks=[], events=events)
+        markdown = report["markdown"]
+        self.assertIn("1 could not be checked", markdown)
+        self.assertIn("No executed check applies to these files", markdown)
+        self.assertIn("index.html", markdown)
+        # A file nothing checked must never be rendered as a pass or a failure.
+        self.assertNotIn("| src/components/site/index.html | passed |", markdown)
+        self.assertIn("not checked", markdown)
+
+    def test_a_failing_file_check_still_counts_as_a_failure(self):
+        events = [
+            _event(
+                "verification_gate",
+                ok=False,
+                checks=[
+                    {
+                        "path": "src/api/greeting.py",
+                        "kind": "syntax",
+                        "ok": False,
+                        "command": "python -m py_compile greeting.py",
+                        "exit_code": 1,
+                    }
+                ],
+            )
+        ]
+        report = build_report(RUN, subtasks=[], events=events)
+        verification = report["verification"]
+        self.assertEqual(verification["file_failures"], 1)
+        self.assertEqual(verification["file_unverified"], 0)
+        self.assertIn("| src/api/greeting.py | failed |", report["markdown"])
+
     def test_a_run_with_no_verification_events_still_renders(self):
         report = build_report(RUN, subtasks=[], events=[])
         self.assertEqual(report["verification"]["criteria_total"], 0)

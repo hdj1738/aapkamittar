@@ -13,6 +13,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 from orchestrator import verification
 
@@ -94,6 +95,74 @@ class JavascriptGateTest(unittest.TestCase):
         path = self._write("mod.js", "export const products = [];\n")
         result = verification.check_path(path)
         self.assertTrue(result.ok)
+
+
+class UnverifiedIsNotAPassTest(unittest.TestCase):
+    """A file no check applies to must read as "not checked", never as passed.
+
+    The storefront bug that started this module was an unchecked JavaScript
+    file reported as present. The opposite mistake is just as dangerous: a file
+    type the gate cannot parse must not be recorded as a pass either, because
+    silence then looks like evidence.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(self.tmp, ignore_errors=True))
+
+    def _write(self, relative, content):
+        path = os.path.join(self.tmp, relative)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(content)
+        return path
+
+    def test_an_unchecked_file_type_is_neither_pass_nor_failure(self):
+        for name in ("site/index.html", "site/styles.css", "app/App.tsx", "api/types.ts"):
+            path = self._write(name, "content that nobody parsed\n")
+            result = verification.check_path(path)
+            self.assertIsNone(result.ok, f"{name} must not read as checked")
+            self.assertFalse(result.ok)
+            self.assertEqual(result.kind, "unchecked")
+            self.assertTrue(result.detail, "the report must say why nothing ran")
+
+    def test_a_javascript_file_without_node_is_unverified_not_passed(self):
+        path = self._write("app.js", "export const products = [];\n")
+        with unittest.mock.patch.object(verification.shutil, "which", return_value=None):
+            result = verification.check_path(path)
+        self.assertIsNone(result.ok)
+        self.assertEqual(result.kind, "skipped")
+        self.assertIn("node", result.detail)
+
+    def test_the_batch_verdict_lists_what_could_not_be_checked(self):
+        self._write("docs/readme.md", "# hello\n")
+        self._write("api/good.py", "x = 1\n")
+        gate = verification.verify_changes(
+            ["docs", "api"], workspace=self.tmp, changed=["docs/readme.md", "api/good.py"]
+        )
+        self.assertTrue(gate.ok, "an unchecked file must not fail the run")
+        self.assertEqual(gate.failures, [])
+        self.assertEqual(len(gate.unverified), 1)
+        self.assertIn("readme.md", gate.unverified[0])
+        self.assertIn("unchecked", gate.unverified[0])
+
+    def test_a_real_syntax_failure_still_fails_the_gate(self):
+        self._write("api/bad.py", "def broken(:\n")
+        self._write("docs/readme.md", "# hello\n")
+        gate = verification.verify_changes(
+            ["api", "docs"], workspace=self.tmp, changed=["api/bad.py", "docs/readme.md"]
+        )
+        self.assertFalse(gate.ok)
+        self.assertTrue(gate.failures)
+        self.assertEqual(len(gate.unverified), 1)
+
+    def test_every_recorded_payload_carries_the_three_state(self):
+        self._write("site/index.html", "<html></html>")
+        gate = verification.verify_changes(["site"], workspace=self.tmp, changed=["site/index.html"])
+        payload = gate.as_event_data()
+        self.assertIn("unverified", payload)
+        self.assertEqual(payload["checks"][0]["ok"], None)
+        self.assertEqual(payload["checks"][0]["kind"], "unchecked")
 
 
 class BatchTest(unittest.TestCase):

@@ -794,11 +794,20 @@ class Supervisor:
                 workspace=self.config.workspace,
                 changed=files_written,
             )
+            gate_message = "; ".join(gate.failures[:2])
+            if gate.ok and not gate.unverified:
+                gate_message = "delivered files passed their checks"
+            elif gate.ok:
+                # Only the files that actually ran a check count as checked;
+                # the rest are named so silence never reads as evidence.
+                gate_message = (
+                    f"{len(gate.checks) - len(gate.unverified)} of"
+                    f" {len(gate.checks)} delivered file(s) were checked and"
+                    " passed; " + "; ".join(gate.unverified[:2])
+                )
             log.record(
                 "verification_gate",
-                "delivered files passed their checks"
-                if gate.ok
-                else "; ".join(gate.failures[:2]),
+                gate_message,
                 level="INFO" if gate.ok else "WARN",
                 role=role,
                 task_id=task_id,

@@ -33,11 +33,18 @@ _SYNTAX_CHECKERS = {
 
 @dataclass
 class FileCheck:
-    """The outcome of gating one delivered file."""
+    """The outcome of gating one delivered file.
+
+    ``ok`` is three-valued, like a criterion verdict: ``True`` = an executed
+    check passed, ``False`` = it failed, ``None`` = no executed check applied
+    (unchecked file type, or the checker's tool is unavailable). A ``None``
+    must never be rendered as a pass, and never as a failure: the gate only
+    fails on ``False``.
+    """
 
     path: str
-    ok: bool
-    kind: str                       # missing | empty | syntax | parsed
+    ok: Optional[bool]
+    kind: str                       # missing | empty | syntax | parsed | unchecked | skipped
     command: str = ""
     exit_code: Optional[int] = None
     detail: str = ""
@@ -58,10 +65,16 @@ class FileCheck:
 
 @dataclass
 class VerificationResult:
-    """Every gate run for one task's changes, plus the overall verdict."""
+    """Every gate run for one task's changes, plus the overall verdict.
+
+    ``failures`` are checks that ran and failed — the only ones that force
+    rework. ``unverified`` are files no executed check applied to: they are
+    reported by name so the verdict never rests on a check that did not run.
+    """
 
     checks: List[FileCheck] = field(default_factory=list)
     failures: List[str] = field(default_factory=list)
+    unverified: List[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -72,6 +85,7 @@ class VerificationResult:
             "ok": self.ok,
             "checks": [check.as_event_data() for check in self.checks],
             "failures": self.failures,
+            "unverified": self.unverified,
         }
 
 
@@ -130,7 +144,7 @@ def check_path(path: str) -> FileCheck:
     if checker == "node-check":
         node = shutil.which("node")
         if node is None:
-            return FileCheck(path=path, ok=True, kind="skipped",
+            return FileCheck(path=path, ok=None, kind="skipped",
                              checker=checker,
                              detail="node is not installed; syntax not gated")
         code, output = _run([node, "--check", path])
@@ -152,7 +166,8 @@ def check_path(path: str) -> FileCheck:
         return FileCheck(path=path, ok=True, kind="parsed",
                          command="json-parse", exit_code=0, checker=checker)
 
-    return FileCheck(path=path, ok=True, kind="unchecked", checker="",
+    # No checker exists for this file type: nothing ran, so nothing passed.
+    return FileCheck(path=path, ok=None, kind="unchecked", checker="",
                      detail=f"no syntax checker for {extension or 'no extension'}")
 
 
@@ -191,7 +206,7 @@ def verify_changes(
     checks = verify_scope(scope, workspace=workspace, changed=changed)
     result = VerificationResult(checks=checks)
     for check in checks:
-        if not check.ok:
+        if check.ok is False:
             if check.kind == "missing":
                 result.failures.append(
                     f"declared file {os.path.basename(check.path)} does not exist"
@@ -205,6 +220,23 @@ def verify_changes(
                     f"{os.path.basename(check.path)} failed its syntax check"
                     f" ({check.command}, exit {check.exit_code}): {check.detail.strip()[:400]}"
                 )
+            elif check.kind == "unreadable":
+                result.failures.append(
+                    f"{os.path.basename(check.path)} could not be read:"
+                    f" {check.detail.strip()[:200]}"
+                )
+            else:
+                result.failures.append(
+                    f"{os.path.basename(check.path)} failed its"
+                    f" {check.kind or 'delivery'} check"
+                )
+        elif check.ok is None:
+            # Nothing executed for this file. Report it by name rather than
+            # letting the gate's silence read as a pass.
+            result.unverified.append(
+                f"{os.path.basename(check.path)} was not checked"
+                f" ({check.kind}: {check.detail.strip()[:120]})"
+            )
     return result
 
 

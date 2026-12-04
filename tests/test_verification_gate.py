@@ -309,3 +309,137 @@ class GateWiringTest(unittest.TestCase):
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
+
+# --------------------------------------------- unchecked file types (run level)
+class UncheckedFilesInARunTest(unittest.TestCase):
+    """A delivered file nothing can check must never read as a pass.
+
+    The gate used to record ``ok: true`` for an unchecked file type and log
+    "delivered files passed their checks", which is the same silent pass the
+    module was written to prevent. It now reports "not checked" and names the
+    file, without failing a run for a defect-free deliverable.
+    """
+
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.workspace = Path(self.tmpdir.name)
+        for relative in ("src/components/site", ".orchestrator"):
+            (self.workspace / relative).mkdir(parents=True, exist_ok=True)
+        (self.workspace / "AGENTS.md").write_text("# Test\n", encoding="utf-8")
+        self.addCleanup(self.tmpdir.cleanup)
+
+    def _run(self, path: str, content: str) -> Dict[str, Any]:
+        plan = {
+            "notes": "unchecked file type",
+            "tasks": [
+                {
+                    "task_id": "T1",
+                    "description": "Build the storefront page",
+                    "role": "frontend_engineer",
+                    "dependencies": [],
+                    "scope": ["src/components/site"],
+                    "acceptance_criteria": ["the page is delivered to the workspace"],
+                    "expected_output": [path],
+                    "run_tests": False,
+                    "verification": "inspect the file",
+                }
+            ],
+        }
+
+        def handler(request: ModelRequest) -> Dict[str, Any]:
+            if request.purpose == "plan":
+                return plan
+            if request.purpose == "worker":
+                return {
+                    "task_id": "T1",
+                    "assigned_agent": "frontend_engineer",
+                    "objective": "Complete T1",
+                    "input_artifacts": [],
+                    "allowed_directories": [],
+                    "forbidden_directories": [],
+                    "expected_output": [path],
+                    "dependencies": [],
+                    "acceptance_criteria": ["page delivered"],
+                    "completion_status": "completed",
+                    "files_modified": [path],
+                    "test_results": [],
+                    "file_changes": [{"path": path, "content": content}],
+                }
+            if request.purpose == "qa":
+                return {
+                    "decision": "ACCEPT",
+                    "summary": "accepted",
+                    "acceptance_criteria": [],
+                    "tests_run": [],
+                    "findings": [],
+                }
+            if request.purpose == "audit":
+                return {
+                    "decision": "APPROVE",
+                    "summary": "approved",
+                    "findings": [],
+                    "scope_violations": [],
+                    "acceptance_blocked": False,
+                }
+            raise AssertionError(f"unexpected purpose: {request.purpose}")
+
+        orchestrator = build(
+            str(self.workspace),
+            state_dir=str(self.workspace / ".orchestrator"),
+            model_backend="mock",
+            backend=MockBackend(handler),
+            max_rework=2,
+            max_parallel=1,
+        )
+        try:
+            result = orchestrator.run_task("Unchecked type task", quiet=True)
+        finally:
+            orchestrator.close()
+        result["events"] = self._events()
+        return result
+
+    def _events(self) -> List[Dict[str, Any]]:
+        db = sqlite3.connect(
+            f"file:{self.workspace}/.orchestrator/state.db?mode=ro", uri=True
+        )
+        db.row_factory = sqlite3.Row
+        rows = []
+        for row in db.execute("SELECT event, level, message, data_json FROM events"):
+            try:
+                payload = json.loads(row["data_json"] or "{}")
+            except ValueError:
+                payload = {}
+            rows.append(
+                {
+                    "event": row["event"],
+                    "level": row["level"],
+                    "message": row["message"],
+                    "data": payload,
+                }
+            )
+        db.close()
+        return rows
+
+    def test_an_unchecked_file_does_not_fail_the_run(self):
+        result = self._run("src/components/site/index.html", "<html><body>hi</body></html>\n")
+        self.assertEqual(result["run"]["state"], "COMPLETED")
+
+    def test_the_gate_records_not_checked_not_passed(self):
+        result = self._run("src/components/site/index.html", "<html><body>hi</body></html>\n")
+        gates = [e for e in result["events"] if e["event"] == "verification_gate"]
+        self.assertTrue(gates, "no verification_gate event was recorded")
+        payload = gates[0]["data"]
+        self.assertTrue(payload.get("ok"), "an unchecked file must not fail the run")
+        self.assertEqual(payload["checks"][0]["ok"], None)
+        self.assertEqual(payload["checks"][0]["kind"], "unchecked")
+        self.assertEqual(len(payload.get("unverified")), 1)
+        self.assertIn("index.html", payload["unverified"][0])
+
+    def test_the_event_message_does_not_claim_a_pass(self):
+        result = self._run("src/components/site/styles.css", "body { color: red }\n")
+        gates = [e for e in result["events"] if e["event"] == "verification_gate"]
+        self.assertTrue(gates)
+        message = gates[0]["message"]
+        self.assertNotIn("passed their checks", message)
+        self.assertIn("not checked", message)
+        self.assertIn("styles.css", message)

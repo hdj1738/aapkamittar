@@ -167,12 +167,21 @@ def _verification(events: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     met = [c for c in criteria if c.get("ok") is True]
     unmet = [c for c in criteria if c.get("ok") is False]
     unverified = [c for c in criteria if c.get("ok") is None]
-    file_failures = [c for c in file_checks if c.get("ok") is False]
+    # A file check with ok=None had no executed check: it counts neither as a
+    # pass nor as a failure, and the report names it instead of hiding it.
+    file_executed = [c for c in file_checks if c.get("ok") is not None]
+    file_passed = [c for c in file_executed if c.get("ok") is True]
+    file_failures = [c for c in file_executed if c.get("ok") is False]
+    file_unverified = [c for c in file_checks if c.get("ok") is None]
     return {
         "criteria": criteria,
         "criteria_total": len(criteria),
         "file_check_details": file_checks,
         "file_checks": len(file_checks),
+        "file_executed": len(file_executed),
+        "file_passed": len(file_passed),
+        "file_unverified": len(file_unverified),
+        "file_unverified_details": file_unverified,
         "met": len(met),
         "unmet": len(unmet),
         "unverified": len(unverified),
@@ -503,17 +512,32 @@ def render(sections: Dict[str, Any]) -> str:
 
     if verification["file_checks"]:
         lines.append(
-            f"**File gates:** {verification['file_checks']} delivered file(s) "
-            f"were run through a syntax or existence check; "
-            f"{verification['file_failures']} failed."
+            f"**File gates:** {verification['file_checks']} delivered file(s); "
+            f"{verification['file_executed']} had a check that executed "
+            f"({verification['file_passed']} passed, "
+            f"{verification['file_failures']} failed); "
+            f"{verification['file_unverified']} could not be checked."
         )
         lines.append("")
+        if verification["file_unverified"]:
+            lines.append(
+                "**No executed check applies to these files:** "
+                + "; ".join(
+                    f"{str(c.get('path', ''))[:60]} ({c.get('kind', '?')})"
+                    for c in verification["file_unverified_details"][:10]
+                )
+            )
+            lines.append("")
         lines.append("| File | Result | Command | Exit |")
         lines.append("|---|---|---|---|")
         for check in verification["file_check_details"]:
+            resolved = (
+                "passed" if check.get("ok") is True
+                else "failed" if check.get("ok") is False
+                else "not checked"
+            )
             lines.append(
-                f"| {str(check.get('path', ''))[:80]} | "
-                f"{'passed' if check.get('ok') else 'failed'} | "
+                f"| {str(check.get('path', ''))[:80]} | {resolved} | "
                 f"`{str(check.get('command', ''))[:70]}` | "
                 f"{check.get('exit_code', '-')} |"
             )
