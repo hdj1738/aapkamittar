@@ -595,6 +595,12 @@ only when new evidence supports the change.
     validate → retrieve (validated only, advisory prompt block) → measure
     (scored applications); integrated into planning and run end; 21 tests
     including the end-to-end proof; commit `c3ad04d`.
+-   [x] Assigned-to-Human **execution gate**: plan fields
+    `requires_human_assignment` / `requires_human_decision`, durable
+    `RUNNING → PAUSED` pause, auto-proposal, transitive waiting, safe resume
+    (re-check, not replay), revision loop, unknown/cancelled assignment
+    blocking, restart-safe state; `resume_after_revision` added to the human
+    workspace; 11 tests in `tests/test_human_gate.py`; see §12 session entry.
 -   [ ] §13.5 model-independent design intelligence — not started.
 -   [x] §13.6 multi-domain domain packs: `orchestrator/domains/` + `domains/*.json`
     (software default, data_science first non-software pack), deterministic
@@ -1202,6 +1208,79 @@ checked when nothing checked it**
   either the preserved uncommitted files or the frontend build, and neither
   may be smuggled into this session's commits. §13.7 was deferred because a
   personality module with no runtime consumer is an empty framework.
+
+### Session 2026-12-04 (human gate) --- the runtime honours the Assigned-to-Human workspace
+
+**Starting Git state**
+- Branch `main` @ `8a796eb`; the 47 preserved earlier-session files still
+  uncommitted and untouched; suite at 741 tests, `OK`.
+
+**Work completed**
+1. *Plan contract* (`orchestrator/contracts.py`): `PlannedTask` gained
+   `requires_human_assignment` (an existing `HAT-…` id) and
+   `requires_human_decision` (a reason; CAT proposes the assignment).
+   `normalize_plan` refuses a malformed id, an empty reason, and declaring
+   both. Both fields survive `as_dict`, so the plan persists with the gate.
+2. *Run state* (`orchestrator/store.py`): new `PAUSED` state — active, not
+   terminal — with `RUNNING → PAUSED` and `PAUSED → RUNNING | CANCELLED`.
+3. *Supervisor gate* (`orchestrator/supervisor.py`, new `_human_gate` family):
+   - every loop iteration re-evaluates the gates from durable state;
+   - `requires_human_decision` auto-proposes and assigns an assignment
+     (`human_assignment_proposed`) built from the task's own declared fields,
+     idempotent per run+task;
+   - a gated task is never dispatched; tasks with no gate continue;
+   - when every remaining task waits (directly or transitively), the run
+     transitions to `PAUSED` with `execution_paused`, the waiting reason
+     persisted on the subtask, and **no finalization**;
+   - unknown or cancelled/expired assignments block that task
+     (`human_assignment_unknown` / `human_assignment_unusable`) instead of
+     pausing forever;
+   - `_drive` re-checks the gate for a `PAUSED` run: satisfied →
+     `execution_resumed` + `PAUSED → RUNNING`; not satisfied → paused again,
+     nothing dispatched.
+4. *Workspace addition* (`orchestrator/human_tasks/service.py`):
+   `resume_after_revision` (`needs_revision → in_progress`) — the lifecycle
+   edge existed but had no method, which made revision a dead end.
+5. *Resume path* (`orchestrator/runtime.py`): `Orchestrator.resume` accepts a
+   `PAUSED` run and resumes it (a re-check, not a replay).
+6. *Tests* (`tests/test_human_gate.py`, 11): plan contract refusals; pause with
+   independent continuation; premature resume; acceptance resume to COMPLETED;
+   revision loop; unknown and cancelled assignments; transitive dependent
+   waiting; a full restart with fresh store/service/orchestrator objects;
+   `waiting_on` reporting. `tests/test_human_assignments.py` (38) unchanged and
+   green.
+
+**Tests and verification**
+- Command: `.venv/bin/python -m unittest discover -s tests -p "test_*.py"`
+  → `Ran 752 tests in 36.2s`, `OK`, exit 0 (741 before, 11 new).
+- Targeted: `tests.test_human_gate` (11) and `tests.test_human_assignments`
+  (38) → `OK`.
+- Command: `.venv/bin/ruff check` on every touched file → clean; whole-repo
+  count unchanged (47 pre-existing, none in touched files).
+- Command: `.venv/bin/pyright` on every touched file → `0 errors`.
+- Manual: a full CLI walkthrough (run → pause → `assignments waiting-on` →
+  submit → decide accept → resume → completed).
+- Not run this session: `./verify.sh` as a whole script, the live gateway run,
+  the dashboard suite, gitleaks (binary not installed).
+
+**Security**
+- The gate can only *delay* work; it never grants a permission and never
+  dispatches a gated task. A pause writes run state and subtask reasons only —
+  no worker dispatch, no file mutation. Auto-proposed assignments are derived
+  from the task's declared fields and carry no secrets.
+
+**Commits**
+- The gate work is committed as one coherent unit (contracts, store state,
+  supervisor gate, workspace method, resume path, 11 tests, docs, this entry);
+  the 47-file preserved tree stays uncommitted per the user's standing
+  instruction.
+
+**Remaining issues**
+- Priority P1: §13.5 design intelligence (next per the user's order) and
+  §13.7 personality.
+- Priority P2: `human_gate_waiting` is registered in the event taxonomy but
+  the pause path records `execution_paused`; the reserved name stays for a
+  finer-grained per-task event if one is ever needed.
 - Priority P2: §13.5 model-independent design intelligence and §13.6
   multi-domain domain packs are still unimplemented (see the note added to
   §13); §13.7 personality guidance is not yet written down anywhere the

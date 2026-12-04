@@ -94,6 +94,8 @@ HANDOFF_FIELD_TYPES: Dict[str, str] = {
 }
 
 _TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
+#: Assigned-to-Human assignment ids, as produced by the human workspace.
+_ASSIGNMENT_ID_RE = re.compile(r"^HAT-[0-9a-f]{6,32}$")
 
 
 def _is_str_list(value: Any) -> bool:
@@ -271,6 +273,13 @@ class PlannedTask:
     run_tests: bool = False
     test_command: Optional[str] = None
     verification: str = ""
+    #: A pre-created Assigned-to-Human assignment (``HAT-...``) this task waits
+    #: for. The supervisor will not dispatch the task until that assignment is
+    #: ACCEPTED.
+    requires_human_assignment: Optional[str] = None
+    #: Why this task cannot proceed without a human decision. The supervisor
+    #: proposes and assigns an Assigned-to-Human task for it, then pauses.
+    requires_human_decision: Optional[str] = None
 
     def as_dict(self) -> Dict[str, Any]:
         return {
@@ -284,6 +293,8 @@ class PlannedTask:
             "run_tests": self.run_tests,
             "test_command": self.test_command,
             "verification": self.verification,
+            "requires_human_assignment": self.requires_human_assignment,
+            "requires_human_decision": self.requires_human_decision,
         }
 
 
@@ -482,6 +493,34 @@ def normalize_plan(
             errors.append(f"{label}.verification must be a string")
             verification = ""
 
+        requires_assignment = raw.get("requires_human_assignment")
+        if requires_assignment is not None:
+            if not isinstance(requires_assignment, str) or not _ASSIGNMENT_ID_RE.match(
+                requires_assignment.strip()
+            ):
+                errors.append(
+                    f"{label}.requires_human_assignment must be an assignment id"
+                    " like 'HAT-abc123'"
+                )
+                requires_assignment = None
+            else:
+                requires_assignment = requires_assignment.strip()
+
+        requires_decision = raw.get("requires_human_decision")
+        if requires_decision is not None:
+            if not isinstance(requires_decision, str) or not requires_decision.strip():
+                errors.append(
+                    f"{label}.requires_human_decision must be a non-empty string"
+                )
+                requires_decision = None
+            else:
+                requires_decision = requires_decision.strip()
+        if requires_assignment and requires_decision:
+            errors.append(
+                f"{label} cannot declare both requires_human_assignment and"
+                " requires_human_decision; name one assignment or one reason"
+            )
+
         tasks.append(
             PlannedTask(
                 task_id=task_id,
@@ -494,6 +533,8 @@ def normalize_plan(
                 run_tests=bool(run_tests),
                 test_command=test_command,
                 verification=verification,
+                requires_human_assignment=requires_assignment,
+                requires_human_decision=requires_decision,
             )
         )
 

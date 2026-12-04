@@ -29,6 +29,17 @@ from .errors import (
     ErrorCategory,
     OrchestratorError,
 )
+from .human_tasks.models import (
+    AssignmentStatus,
+)
+from .human_tasks.models import (
+    TransitionError as HumanTransitionError,
+)
+from .human_tasks.models import (
+    ValidationError as HumanValidationError,
+)
+from .human_tasks.service import AssignmentService
+from .human_tasks.store import AssignmentStore, default_db_path
 from .learning.engine import LearningEngine
 from .models import (
     ModelRouter,
@@ -104,6 +115,7 @@ class Supervisor:
         self._model_logged = 0
         self._learning: Optional[LearningEngine] = None
         self._domains: Optional[DomainRegistry] = None
+        self._assignments: Optional[AssignmentService] = None
 
     def _domain_registry(self) -> DomainRegistry:
         """The domain packs for this repository, discovered once.
@@ -137,7 +149,312 @@ class Supervisor:
             )
         return block
 
-    # ------------------------------------------------------------------ learning
+    # --------------------------------------------------------------- human gate
+    def _assignment_service(self) -> Optional[AssignmentService]:
+        """The Assigned-to-Human workspace for this run's state directory.
+
+        Built lazily and cached. If the workspace cannot be opened, the gate
+        returns ``None`` and the supervisor blocks gated tasks honestly rather
+        than dispatching work that is supposed to wait for a human.
+        """
+
+        if self._assignments is not None:
+            return self._assignments
+        state_dir = getattr(self.config, "state_dir", None)
+        if not state_dir:
+            return None
+        try:
+            self._assignments = AssignmentService(
+                AssignmentStore(str(default_db_path(str(state_dir))))
+            )
+        except Exception:
+            return None
+        return self._assignments
+
+    def _planned_tasks(self, run_id: str) -> Dict[str, Dict[str, Any]]:
+        """The plan's declared task fields, keyed by task id."""
+
+        run = self.store.get_run(run_id)
+        if run is None:
+            return {}
+        raw_plan = run.get("plan")
+        if not raw_plan:
+            return {}
+        if isinstance(raw_plan, dict):
+            plan = raw_plan
+        else:
+            try:
+                plan = json.loads(raw_plan)
+            except (TypeError, json.JSONDecodeError):
+                return {}
+        tasks = plan.get("tasks") if isinstance(plan, dict) else None
+        if not isinstance(tasks, list):
+            return {}
+        return {
+            task["task_id"]: task
+            for task in tasks
+            if isinstance(task, dict) and isinstance(task.get("task_id"), str)
+        }
+
+    def _gate_assignment_for(
+        self,
+        service: AssignmentService,
+        run_id: str,
+        task: Dict[str, Any],
+        planned: Dict[str, Any],
+        log: EventLog,
+    ) -> Optional[Any]:
+        """Resolve the human assignment that gates *task*, proposing one when
+        the plan only declared that a human decision is required.
+
+        Pre-created assignments are looked up by id: a plan that names an
+        assignment the workspace does not have is an operator error and the
+        caller blocks the task instead of waiting forever.
+        """
+
+        requires_id = planned.get("requires_human_assignment")
+        if requires_id:
+            assignment = service.store.get_assignment(str(requires_id))
+            if assignment is None:
+                log.warn(
+                    "human_assignment_unknown",
+                    f"task {task['task_id']} waits on assignment"
+                    f" '{requires_id}', which does not exist",
+                    role=task.get("role"),
+                    task_id=task["task_id"],
+                )
+                return None
+            return assignment
+
+        # ``requires_human_decision``: find the assignment CAT already proposed
+        # for this run+task, or propose and assign one now. The proposal is
+        # derived from the task's own declared fields, and every field the
+        # workspace requires is filled from recorded data.
+        for assignment in service.store.list_assignments(
+            linked_run_id=run_id, limit=200
+        ):
+            if assignment.linked_task_id == task["task_id"]:
+                return assignment
+        reason = str(planned.get("requires_human_decision") or "").strip()
+        criteria = [
+            str(item)
+            for item in planned.get("acceptance_criteria") or []
+            if isinstance(item, str) and item.strip()
+        ]
+        expected = [
+            str(item)
+            for item in planned.get("expected_output") or []
+            if isinstance(item, str) and item.strip()
+        ]
+        instructions = [
+            f"Review what task {task['task_id']} needs and record your decision.",
+        ]
+        if criteria:
+            instructions.append(
+                "The task's acceptance criteria are: " + "; ".join(criteria[:6])
+            )
+        instructions.append(
+            "Submit your decision as a 'decision' submission so CAT can resume."
+        )
+        try:
+            created = service.create(
+                {
+                    "title": f"Decision needed for task {task['task_id']}",
+                    "objective": str(planned.get("description") or "").strip()
+                    or f"decide how task {task['task_id']} should proceed",
+                    "why_human": reason,
+                    "instructions": instructions,
+                    "expected_output": "; ".join(expected[:4])
+                    or "a decision that unblocks the task",
+                    "acceptance_criteria": criteria[:4]
+                    or ["the submission states the decision CAT should follow"],
+                    "estimated_minutes": 10,
+                    "difficulty": "easy",
+                    "priority": "high",
+                    "linked_run_id": run_id,
+                    "linked_task_id": task["task_id"],
+                },
+                actor="cat",
+            )
+            created = service.assign(created.assignment_id, "operator")
+        except (HumanValidationError, HumanTransitionError) as exc:
+            log.warn(
+                "human_assignment_unknown",
+                f"could not propose an assignment for task {task['task_id']}: {exc}",
+                role=task.get("role"),
+                task_id=task["task_id"],
+            )
+            return None
+        log.info(
+            "human_assignment_proposed",
+            f"assignment {created.assignment_id} proposed for task"
+            f" {task['task_id']} and assigned to the operator",
+            role="orchestrator",
+            task_id=task["task_id"],
+            data={
+                "assignment_id": created.assignment_id,
+                "reason": reason,
+                "status": created.status.value,
+            },
+        )
+        return created
+
+    def _human_gate(
+        self, run_id: str, subtasks: Sequence[Dict[str, Any]], log: EventLog
+    ) -> Tuple[Dict[str, Any], List[Tuple[str, str]]]:
+        """Evaluate every unfinished task against its human gate.
+
+        Returns ``(waiting, blocked)``: *waiting* maps task id to the
+        assignment it waits on (its status is neither ACCEPTED nor terminal),
+        and *blocked* carries ``(task_id, reason)`` pairs the gate has already
+        marked BLOCKED because the assignment is unknown or unusable — a plan
+        naming a nonexistent or cancelled assignment must fail loudly for that
+        task, not pause the run forever.
+        """
+
+        service = self._assignment_service()
+        planned = self._planned_tasks(run_id)
+        waiting: Dict[str, Any] = {}
+        blocked: List[Tuple[str, str]] = []
+        for task in subtasks:
+            if task["state"] not in ("PENDING", "READY", "REWORK"):
+                continue
+            fields = planned.get(task["task_id"], {})
+            requires_id = fields.get("requires_human_assignment")
+            requires_reason = fields.get("requires_human_decision")
+            if not requires_id and not requires_reason:
+                continue
+            if service is None:
+                blocked.append(
+                    (task["task_id"], "the human assignment workspace is unavailable")
+                )
+                continue
+            assignment = self._gate_assignment_for(service, run_id, task, fields, log)
+            if assignment is None:
+                blocked.append(
+                    (task["task_id"], "its human assignment does not exist")
+                )
+                continue
+            if assignment.status is AssignmentStatus.ACCEPTED:
+                continue
+            if assignment.status in (
+                AssignmentStatus.CANCELLED,
+                AssignmentStatus.EXPIRED,
+            ):
+                log.warn(
+                    "human_assignment_unusable",
+                    f"assignment {assignment.assignment_id} for task"
+                    f" {task['task_id']} is {assignment.status.value};"
+                    " the task cannot wait for it",
+                    role=task.get("role"),
+                    task_id=task["task_id"],
+                )
+                blocked.append(
+                    (
+                        task["task_id"],
+                        f"its human assignment {assignment.assignment_id} is"
+                        f" {assignment.status.value}",
+                    )
+                )
+                continue
+            waiting[task["task_id"]] = assignment
+        for task_id, reason in blocked:
+            current = next(
+                (task for task in subtasks if task["task_id"] == task_id), None
+            )
+            if current is None or current["state"] in ("BLOCKED",):
+                continue
+            self.store.set_subtask_state(run_id, task_id, "BLOCKED", reason)
+            self.store.save_subtask_results(run_id, task_id, last_error=reason)
+        return waiting, blocked
+
+    @staticmethod
+    def _expand_transitive_wait(
+        waiting: Dict[str, Any], subtasks: Sequence[Dict[str, Any]]
+    ) -> set:
+        """Task ids that cannot run because they (transitively) wait on a human.
+
+        A task depending on a gated task can never proceed until the human
+        accepts, so pausing the run must cover it too — otherwise the run would
+        finalize with a permanently unfinished dependent task.
+        """
+
+        waiting_ids = set(waiting)
+        by_id = {task["task_id"]: task for task in subtasks}
+        changed = True
+        while changed:
+            changed = False
+            for task in subtasks:
+                task_id = task["task_id"]
+                if task_id in waiting_ids:
+                    continue
+                if task["state"] not in ("PENDING", "READY", "REWORK"):
+                    continue
+                dependencies = by_id.get(task_id, {}).get("dependencies") or ()
+                if any(dep in waiting_ids for dep in dependencies):
+                    waiting_ids.add(task_id)
+                    changed = True
+        return waiting_ids
+
+    def _pause_for_human(
+        self,
+        run_id: str,
+        waiting: Dict[str, Any],
+        waiting_ids: set,
+        log: EventLog,
+    ) -> None:
+        """Pause the run until its human assignments are ACCEPTED.
+
+        The pause is durable: the run state, the per-task waiting reason and
+        the assignment statuses all live in persisted stores, so a restart
+        resumes from exactly this point. Nothing is dispatched while paused.
+        """
+
+        assignments = [
+            {
+                "assignment_id": assignment.assignment_id,
+                "status": assignment.status.value,
+                "title": assignment.title,
+            }
+            for assignment in waiting.values()
+        ]
+        for task_id, assignment in waiting.items():
+            self.store.save_subtask_results(
+                run_id,
+                task_id,
+                last_error=(
+                    f"waiting on human assignment {assignment.assignment_id}"
+                    f" ({assignment.status.value}); resume after it is accepted"
+                ),
+            )
+        self._transition(
+            run_id,
+            RunState.PAUSED,
+            f"waiting on {len(waiting)} human assignment(s)",
+            log,
+        )
+        log.record(
+            "execution_paused",
+            f"run paused: {len(waiting)} task(s) wait on human input;"
+            f" {len(waiting_ids) - len(waiting)} dependent task(s) wait with them",
+            role="orchestrator",
+            payload={
+                "assignments": assignments,
+                "waiting_tasks": sorted(waiting),
+                "dependent_tasks": sorted(waiting_ids - set(waiting)),
+            },
+        )
+
+    def _human_gate_satisfied(
+        self, run_id: str, log: EventLog
+    ) -> Tuple[bool, Dict[str, Any]]:
+        """Whether every gate on this run is satisfied (assignments ACCEPTED)."""
+
+        waiting, blocked = self._human_gate(run_id, self.store.subtasks(run_id), log)
+        return (not waiting), waiting
+
+
+# ------------------------------------------------------------------ learning
     def _learning_engine(self) -> Optional[LearningEngine]:
         """The learning engine for this run's state directory, built once.
 
@@ -402,6 +719,42 @@ class Supervisor:
             self._transition(run_id, RunState.RUNNING, "starting execution", log)
             state = RunState.RUNNING
 
+        if state == RunState.PAUSED:
+            # Resuming a paused run: the human gate is re-evaluated from
+            # durable state, never from this process's memory.
+            satisfied, waiting = self._human_gate_satisfied(run_id, log)
+            if satisfied:
+                log.record(
+                    "execution_resumed",
+                    "human assignments accepted; resuming execution",
+                    role="orchestrator",
+                    payload={"resumed_tasks": sorted(waiting) or []},
+                )
+                self._transition(
+                    run_id, RunState.RUNNING, "human assignments accepted", log
+                )
+                state = RunState.RUNNING
+            else:
+                log.record(
+                    "execution_paused",
+                    "still paused: human assignment(s) not accepted yet: "
+                    + ", ".join(
+                        f"{task_id}={assignment.status.value}"
+                        for task_id, assignment in sorted(waiting.items())
+                    ),
+                    role="orchestrator",
+                    payload={
+                        "assignments": [
+                            {
+                                "assignment_id": assignment.assignment_id,
+                                "status": assignment.status.value,
+                            }
+                            for assignment in waiting.values()
+                        ]
+                    },
+                )
+                return
+
         if state in (RunState.RUNNING, RunState.REVIEW, RunState.REWORK):
             context, render = self._load_context(run_id, log)
             self._execute_plan(run_id, context, render, log)
@@ -556,6 +909,11 @@ class Supervisor:
             subtasks = self.store.subtasks(run_id)
             self._propagate_dependency_blocks(run_id, subtasks, log)
             subtasks = self.store.subtasks(run_id)
+            # The human gate runs every iteration: a task whose assignment was
+            # accepted since the last check becomes eligible, and a task whose
+            # assignment turned out unusable is blocked instead of waiting.
+            waiting, _gate_blocked = self._human_gate(run_id, subtasks, log)
+            subtasks = self.store.subtasks(run_id)
 
             if all(task["state"] in ("COMPLETED", "FAILED", "BLOCKED") for task in subtasks):
                 break
@@ -576,6 +934,7 @@ class Supervisor:
                 for task in subtasks
                 if task["state"] in ("PENDING", "READY", "REWORK")
                 and task["task_id"] not in review_only_done
+                and task["task_id"] not in waiting
                 and all(
                     self._dep_state(subtasks, dep) == "COMPLETED"
                     for dep in task["dependencies"]
@@ -585,6 +944,13 @@ class Supervisor:
                 unfinished = [
                     task for task in subtasks if task["state"] not in ("COMPLETED", "FAILED", "BLOCKED")
                 ]
+                if unfinished and waiting:
+                    waiting_ids = self._expand_transitive_wait(waiting, subtasks)
+                    if all(task["task_id"] in waiting_ids for task in unfinished):
+                        # Nothing else can run and everything that remains waits
+                        # on a human: pause instead of failing the run.
+                        self._pause_for_human(run_id, waiting, waiting_ids, log)
+                        return
                 if unfinished:
                     log.warn(
                         "no_eligible_tasks",

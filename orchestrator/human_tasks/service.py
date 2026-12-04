@@ -133,6 +133,27 @@ class AssignmentService:
             "work started",
         )
 
+    def resume_after_revision(self, assignment_id: str, actor: str) -> Assignment:
+        """Move a ``needs_revision`` assignment back to ``in_progress``.
+
+    The lifecycle has always allowed this edge; without a method for it a
+    human whose work was sent back had no way to continue, which made
+    ``needs_revision`` a dead end in practice.
+    """
+
+        assignment = self._get(assignment_id)
+        if assignment.status is not AssignmentStatus.NEEDS_REVISION:
+            raise TransitionError(
+                assignment_id, assignment.status.value, "in_progress"
+            )
+        return self.store.transition(
+            assignment_id,
+            AssignmentStatus.NEEDS_REVISION,
+            AssignmentStatus.IN_PROGRESS,
+            actor,
+            "continuing after requested revision",
+        )
+
     def block(self, assignment_id: str, actor: str, reason: str) -> Assignment:
         assignment = self._get(assignment_id)
         target = AssignmentStatus.BLOCKED

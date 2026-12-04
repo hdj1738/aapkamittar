@@ -112,6 +112,12 @@ class Orchestrator:
                 f"task {run['run_id']} is BLOCKED; fix the external condition and"
                 " start a new run, or inspect it with 'show'",
             )
+        if run["state"] == RunState.PAUSED:
+            # Paused on human input: resumable by design. The supervisor
+            # re-evaluates the human gate from durable state, so the resume is
+            # a no-op that pauses again when the assignments are not accepted
+            # yet, and continues when they are.
+            return self.execute(run["run_id"], resume=True, quiet=quiet)
         return self.execute(run["run_id"], resume=True, quiet=quiet)
 
     # ------------------------------------------------------------------- query

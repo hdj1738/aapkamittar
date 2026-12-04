@@ -149,7 +149,59 @@ python -m orchestrator.human_tasks decide HAT-... accept --feedback "clear"
 python -m orchestrator.human_tasks expire
 ```
 
-## 9. Not implemented yet
+## 9. The execution gate — the supervisor consumes waiting_on
+
+The workspace is not a side notebook: the runtime honours it. A plan task may
+declare one of two gate fields:
+
+| Plan field | Meaning |
+|---|---|
+| `requires_human_assignment` | waits for a **pre-created** assignment id (`HAT-…`) |
+| `requires_human_decision` | states *why* a human is needed; CAT proposes and assigns an assignment for the task, then waits |
+
+Semantics, all enforced in `orchestrator/supervisor.py`:
+
+- **No dispatch while waiting.** A gated task is never dispatched to a worker
+  until its assignment is `accepted`.
+- **Independent work continues.** Tasks with no gate keep running; the run only
+  pauses when every remaining task (directly or through a dependency) waits on
+  a human. Dependents of a gated task wait transitively.
+- **The pause is durable.** The run moves `RUNNING → PAUSED` (a new, resumable
+  state — not terminal), the waiting reason is persisted on the subtask, and
+  the assignment status lives in the assignments database. A restart resumes
+  from exactly this point; nothing is replayed.
+- **Resume is a re-check, not a command.** `orchestrator resume RUN-…` (or
+  `Orchestrator.resume`) re-evaluates the gate from durable state: not accepted
+  yet → the run pauses again and nothing is dispatched; accepted → the run
+  transitions `PAUSED → RUNNING` and the gated task executes.
+- **Revision keeps the pause.** A `needs_revision` review leaves the run paused
+  until the human continues (`resume_after_revision`), resubmits, and the
+  submission is accepted.
+- **Unusable assignments fail loudly.** A plan naming an assignment that does
+  not exist, or one that is `cancelled`/`expired`, blocks that task
+  (`human_assignment_unknown` / `human_assignment_unusable` events) instead of
+  pausing the run forever; other tasks still finish.
+
+Run events (all in the taxonomy): `human_assignment_proposed`,
+`human_assignment_unknown`, `human_assignment_unusable`, `human_gate_waiting`,
+`execution_paused`, `execution_resumed`.
+
+CLI flow:
+
+```bash
+python -m orchestrator run "..."                 # pauses when it needs you
+python -m orchestrator assignments waiting-on --run RUN-...
+python -m orchestrator assignments submit HAT-... --kind decision --content "..."
+python -m orchestrator assignments decide HAT-... accept --feedback "..."
+python -m orchestrator resume RUN-...            # continues the paused run
+```
+
+Tests: `tests/test_human_gate.py` (11) covers the plan contract, pause with an
+auto-proposed assignment, independent continuation, transitive waiting,
+premature resume, acceptance resume, the revision loop, unknown and cancelled
+assignments, a full restart with fresh objects, and `waiting_on` reporting.
+
+## 10. Not implemented yet
 
 - HTTP API for human_tasks: the workspace is currently only accessible via CLI and
   the `AssignmentService` API; no HTTP endpoints are exposed in this slice.
@@ -158,7 +210,7 @@ python -m orchestrator.human_tasks expire
 - Multi-operator support: `assigned_to` is stored as free text; there is no
   principal/identity layer beyond the name.
 
-## 10. Code location
+## 11. Code location
 
 - **Models + state machine**: `orchestrator/human_tasks/models.py` (≈530 lines)
 - **Persistence (SQLite)**: `orchestrator/human_tasks/store.py` (≈490 lines)

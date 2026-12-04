@@ -109,6 +109,12 @@ _EVENT_CATEGORY = {
     "execution_resumed": LIFECYCLE,
     "execution_resume_failed": LIFECYCLE,
     "execution_aborted": LIFECYCLE,
+    # lifecycle — the Assigned-to-Human execution gate. A task waits for a
+    # human assignment; CAT proposes one when the plan declares a decision.
+    "human_assignment_proposed": GOVERNANCE,
+    "human_assignment_unknown": GOVERNANCE,
+    "human_assignment_unusable": GOVERNANCE,
+    "human_gate_waiting": LIFECYCLE,
 }
 
 

@@ -8,15 +8,14 @@ inspectable. All writes are serialised through a lock in this process.
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from .contracts import Plan, PlannedTask
+from .contracts import Plan
 from .errors import ErrorCategory, OrchestratorError
 from .eventtypes import categorize, is_failure, label_for, status_for
 
@@ -36,6 +35,9 @@ class RunState:
     BLOCKED = "BLOCKED"
     REVIEW = "REVIEW"
     REWORK = "REWORK"
+    #: Paused on genuine human input: at least one task waits for an
+    #: Assigned-to-Human assignment to be ACCEPTED. Resumable, not terminal.
+    PAUSED = "PAUSED"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
     CANCELLED = "CANCELLED"
@@ -49,13 +51,14 @@ class RunState:
         BLOCKED,
         REVIEW,
         REWORK,
+        PAUSED,
         COMPLETED,
         FAILED,
         CANCELLED,
     )
 
     TERMINAL = (COMPLETED, FAILED, CANCELLED)
-    ACTIVE = (CREATED, ANALYZING, PLANNING, READY, RUNNING, REVIEW, REWORK, BLOCKED)
+    ACTIVE = (CREATED, ANALYZING, PLANNING, READY, RUNNING, REVIEW, REWORK, BLOCKED, PAUSED)
 
 
 TRANSITIONS: Dict[str, Tuple[str, ...]] = {
@@ -89,6 +92,7 @@ TRANSITIONS: Dict[str, Tuple[str, ...]] = {
         RunState.FAILED,
         RunState.BLOCKED,
         RunState.CANCELLED,
+        RunState.PAUSED,
     ),
     RunState.REVIEW: (
         RunState.REWORK,
@@ -105,6 +109,9 @@ TRANSITIONS: Dict[str, Tuple[str, ...]] = {
         RunState.CANCELLED,
     ),
     RunState.BLOCKED: (RunState.CANCELLED,),
+    #: A paused run resumes into RUNNING once its human assignments are
+    #: ACCEPTED; it can also be cancelled, but never silently expires.
+    RunState.PAUSED: (RunState.RUNNING, RunState.CANCELLED),
     RunState.COMPLETED: (),
     RunState.FAILED: (),
     RunState.CANCELLED: (),
