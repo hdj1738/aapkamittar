@@ -577,9 +577,11 @@ only when new evidence supports the change.
 -   [x] Fix stale `CHECKLIST.md` claims and scan all active
     documentation for contradictions (`CHECKLIST.md`, `README.md` status and
     test sections, new `docs/roles.md`).
--   [ ] Strengthen verification edge cases and evidence traceability
-    (§6 of this brief) — open.
--   [ ] Run all relevant tests and checks again after that work.
+-   [x] Strengthen verification edge cases and evidence traceability
+    (§6 of this brief) — an unchecked file is now recorded as "not checked",
+    never as a pass or a failure; commit `0a30149`.
+-   [x] Run all relevant tests and checks again after that work
+    (593 tests, exit 0; ruff/pyright/bandit/gitleaks recorded in §12).
 -   [ ] Review diff and commit the completed milestone (awaiting user
     authorisation).
 -   [x] Update this file with actual results and next priorities.
@@ -734,3 +736,506 @@ than silently deleting history.
   dispatch no worker and write no file), and 35 new tests execute and pass.
 - Score change: not asserted. The overall reassessment needs the full
   `verify.sh` run first.
+
+### Session 2026-12-04 (audit) --- Re-read, baseline re-check, next-task selection
+
+**Starting Git state**
+- Branch `main` @ `b07c02f`; 48 modified files preserved from earlier
+  sessions, untouched; untracked `.agents/`, `skills-lock.json`.
+- Commits present: the five reported ones plus `19a117a`, `7dd4fb4`,
+  `b07c02f` (the earlier session today).
+
+**Audit performed (read-only, no implementation)**
+- Whole-brief re-read; the checklist in §11 has exactly one open item.
+- Command: `.venv/bin/python -m unittest discover -s tests -p "test_*.py"`
+  → `Ran 582 tests in 34.8s`, `OK`, exit code 0. No regression.
+- Operator hygiene: four orphaned `python -m orchestrator observer`
+  processes (PIDs 57159, 60115, 57116, 73043) were holding Tkinter windows
+  open against temp workspaces; closed. The LiteLLM gateway, the MCP proxy
+  and `serve.py` were left running — they are the platform, not clutter.
+- Measured before closing them: a **full** suite run spawns no observer
+  (process count 0 before, 0 after), so the orphans came from CLI /
+  dashboard / detached-subprocess usage, not from the test suite.
+
+**Finding 1 — the selected next task: a delivered file can be recorded as
+checked when nothing checked it**
+- Executed evidence (`.venv/bin/python`, temp workspace, one `index.html`
+  deliverable): `verify_changes` → `gate.ok = True`, `failures = []`, and
+  the recorded payload is
+  `{"kind": "unchecked", "checker": "", "command": "", "exit_code": null,
+  "ok": true}`. `orchestrator/supervisor.py:792-810` then logs
+  `verification_gate` with the message "delivered files passed their checks".
+- Same result for `.css`, `.tsx`, `.ts`, and for `.js`/`.mjs`/`.cjs` when
+  `node` is absent (`orchestrator/verification.py:130-141` returns
+  `ok=True, kind="skipped"`).
+- This is the failure the module's own docstring forbids ("a storefront
+  whose JavaScript loaded an ES module over `file://` rendered blank while
+  every other check reported the files as present") and that §6.9
+  ("must never become accidental passes") and §6.8 require to be named.
+- Acceptance *criteria* already carry the three-state model
+  (`ok=None` → unverified, listed by name in the report,
+  `orchestrator/run_report.py:163-180, 465-497`). File checks do not.
+- Already correct, no change needed: `py_compile` / `node --check` /
+  `json.load` are parse-only, so no untrusted code is executed (§6.10);
+  a timeout becomes exit 124 and a failure, not a pass (§6.9); the audit
+  trail carries command, exit code and evidence per check (§6.12).
+
+**Finding 2 — observer lifecycle (follow-up, not selected)**
+- The popup is a detached process with no reaper: nothing closes it when
+  the run terminates, when the state DB is removed, or when the workspace
+  (a temp dir in these cases) is deleted (`orchestrator/observer.py:396-456`).
+- The auto-launch guard `_running_under_tests()`
+  (`orchestrator/observer.py:459-475`) only walks the in-process stack, so a
+  run started from the CLI, from the dashboard button
+  (`orchestrator/dashboard.py:1055`) or from a detached subprocess is not
+  suppressed. Suggested shape when it is chosen: self-terminate when the
+  watched run is terminal and the popup was auto-opened; exit when the state
+  DB or workspace disappears; suppress when the run is detached from a TTY.
+
+**Finding 3 — unchanged debt, no action taken**
+- 47 pre-existing ruff findings and 11 pre-existing pyright errors, all in
+  files the previous session did not touch.
+- 48 files of preserved earlier-session changes remain uncommitted (user
+  decision).
+- Historical logs (`logbook.md`, `liverun.md`, `communication.md`) still
+  carry the "172 tests" and live-run claims — historical by design.
+
+**Proposed next task (A) — give file verification an explicit
+"unverified" state; no architecture change**
+- `orchestrator/verification.py`: `FileCheck.ok` becomes
+  `Optional[bool]` (True = passed, False = failed, None = could not
+  decide); `check_path` returns `ok=None` for kind `unchecked` (no checker
+  for that extension) and kind `skipped` (checker unavailable, e.g. node
+  missing); `VerificationResult` gains `unverified: List[str]` beside
+  `failures`; `ok` stays "no failures", so a real defect still forces
+  rework.
+- `orchestrator/supervisor.py:792-810`: the event message must stop
+  claiming "passed their checks" when some checks are unverified, and the
+  event data must carry the unverified paths; behaviour for real failures
+  is unchanged.
+- `orchestrator/run_report.py` (`_verification`, Verification section):
+  add a `file_unverified` count, list the paths in the markdown, and state
+  how many delivered files were actually checked.
+- `tests/test_verification.py`: `.html`/`.css`/`.tsx` → `ok=None`
+  kind `unchecked`; node-missing `.js` → `ok=None` kind `skipped`
+  (monkeypatched `shutil.which`); a genuine syntax failure still `ok=False`
+  and still fails the gate.
+- `tests/test_verification_gate.py`: run-level gate still fails on a real
+  syntax error and now reports unverified files without failing the run.
+- `tests/test_report_verification_section.py`: the report counts and names
+  unverified files, and the markdown says so.
+- Full suite must stay green (no loosening of any gate).
+- Verification to record: full suite, ruff on touched files, pyright,
+  bandit, gitleaks, with exit codes.
+- **Status: awaiting the user's approval. No code was changed in this
+  session.**
+
+### Session 2026-12-04 (implementation) --- Task A: unchecked files are "not checked", never a pass
+
+**Starting Git state**
+- Branch `main` @ `b07c02f`; the 48 preserved earlier-session files
+  untouched; this session changed only the six files listed below.
+
+**Work completed (approved task A, no architecture change)**
+1. *`orchestrator/verification.py`* — `FileCheck.ok` is now three-valued:
+   `True` = an executed check passed, `False` = it failed, `None` = no
+   executed check applied. `check_path` returns `None` for kind `unchecked`
+   (no checker for that extension) and kind `skipped` (checker unavailable,
+   e.g. node missing — previously `ok=True`). `VerificationResult` gained
+   `unverified: List[str]` beside `failures`, naming each file and the
+   reason; `ok` still means "no failures", so behaviour is unchanged for
+   every real defect. An `unreadable` file now has an explicit failure
+   message instead of falling through silently.
+2. *`orchestrator/supervisor.py:792-811`* — the `verification_gate` event
+   distinguishes three cases: everything checked → "delivered files passed
+   their checks"; nothing checked / partial → "N of M delivered file(s) were
+   checked and passed; <file> was not checked (…)"; a failure → the failure
+   list as before. A failed mechanical check still forces rework via
+   `_gate_failure`.
+3. *`orchestrator/run_report.py`* — `_verification` additionally returns
+   `file_executed`, `file_passed`, `file_unverified` and
+   `file_unverified_details`; the markdown states how many delivered files
+   had a check that executed (passed/failed) and how many could not be
+   checked, lists those files by name, and renders them in the table as
+   "not checked" rather than "passed" or "failed".
+4. *Tests* — 11 new: `tests/test_verification.py` (`UnverifiedIsNotAPassTest`:
+   `.html`/`.css`/`.tsx`/`.ts` → `ok=None` kind `unchecked`; node-missing
+   `.js` → `ok=None` kind `skipped` via a patched `shutil.which`; the batch
+   verdict lists unverified files; a real syntax error still fails the gate;
+   the recorded payload carries the three-state),
+   `tests/test_verification_gate.py` (`UncheckedFilesInARunTest`: a run
+   delivering `index.html`/`styles.css` completes, the gate payload records
+   `ok: None`/kind `unchecked`/the named unverified file, and the event
+   message no longer claims a pass),
+   `tests/test_report_verification_section.py` (counts
+   `file_executed`/`file_passed`/`file_unverified`; the markdown names files
+   no check applied to and never renders them as passed or failed; a failing
+   check still counts as a failure and renders "failed").
+
+**Tests and verification**
+- Command: `.venv/bin/python -m unittest discover -s tests -p "test_*.py"`
+  → `Ran 593 tests in 35.0s`, `OK`, exit code 0 (582 before, 11 new).
+- Targeted first: `tests.test_verification` (15), `tests.test_verification_gate`
+  (14), `tests.test_report_verification_section` (8) — all `OK`.
+- Command: `.venv/bin/ruff check` on the six touched files → `All checks passed`.
+- Command: `.venv/bin/pyright` on `verification.py`/`supervisor.py`/
+  `run_report.py` → `0 errors, 0 warnings`.
+- Command: `bandit -r` on the same three modules → exit 0; the B101
+  (assert) / B404 / B603 findings are pre-existing and unchanged.
+- Command: `gitleaks dir . --no-banner --config .gitleaks.toml` →
+  `no leaks found`.
+- Not run this session: the live gateway run, the dashboard suite, and
+  `verify.sh` as a whole script.
+
+**Security**
+- Checks run: ruff, pyright, bandit, gitleaks, plus a review of the diff
+  for scope creep and weakened checks. Finding: none. No check was loosened;
+  `gate.ok` still fails a run on any executed failure. Executed checks
+  remain parse-only (`py_compile`, `node --check`, `json.load`), so no
+  untrusted delivered code is executed.
+
+**Commits**
+- `0a30149` — "Report files no check applies to instead of passing them"
+  (six files: `verification.py`, `supervisor.py`, `run_report.py`, and the
+  three test files). No other path was staged; the 48 preserved
+  earlier-session files remain uncommitted.
+
+**Remaining issues**
+- Priority P1: commit the preserved working tree (48 files) when the user
+  authorises it.
+- Priority P2: observer lifecycle (Finding 2 in the audit entry above) —
+  detached popup never exits when its run is terminal or its temp
+  workspace disappears.
+- Priority P2: 47 pre-existing ruff findings and 11 pre-existing pyright
+  errors; decide fix-or-accept.
+- Priority P2: §6 items still uncovered — timeouts are handled only by the
+  30 s `_run` cap (exit 124 → failure), and the audit trail has no explicit
+  per-check evidence artifact reference beyond the event payload.
+
+**Score reassessment**
+- Category: Testing and verification + Reliability and fault tolerance.
+- Evidence: the gate can no longer record a pass for work it did not run,
+  the report names every file that was not checked, and 11 new tests
+  execute and pass, including a run-level test proving an unchecked file
+  does not fail the run and is not reported as passed.
+- Score change: not asserted; the overall reassessment still needs
+  `verify.sh` and a live run.
+
+------------------------------------------------------------------------
+
+## 13. Long Term Goals
+
+This section is the product direction. It is **not** a claim that these
+capabilities already exist. Every item stays planned until the
+repository, tests, and real workflows demonstrate otherwise.
+
+**North star:** CAT should become more capable without becoming less
+trustworthy. Every new capability must improve a real user outcome while
+preserving evidence, user control, security, and recoverability.
+
+CAT is intended to evolve from a multi-agent software-development kit
+into a reliable, model-independent, human-guided AI work platform. It
+should coordinate agents, tools, skills, plugins, and people to complete
+meaningful work across multiple domains. It must become more capable
+through evidence-backed learning, not by merely accumulating conversation
+history.
+
+### 13.1 Core product outcomes
+
+1.  **Deliver outcomes, not just agent activity.** CAT should turn a goal
+    into a plan, identify the capabilities and resources required, execute
+    work safely, verify the result against explicit acceptance criteria,
+    and report what is complete, incomplete, blocked, or uncertain.
+2.  **Coordinate the right capabilities.** CAT should select agents,
+    models, tools, skills, and integrations based on task requirements
+    and demonstrated suitability.
+3.  **Learn from evidence.** CAT should convert verified outcomes,
+    failures, corrections, and human decisions into inspectable lessons
+    that improve later task planning and execution.
+4.  **Use human effort intelligently.** CAT should delegate genuinely
+    useful tasks and decisions to the user when human judgment, access,
+    knowledge, or real-world action is needed.
+5.  **Create consistently high-quality outputs.** CAT should reuse
+    model-independent patterns, templates, and quality standards instead
+    of reinventing interfaces and deliverables on every task.
+6.  **Expand carefully beyond software.** CAT should add new work domains
+    through modular, testable domain packs rather than turning the core
+    into a collection of unrelated features.
+7.  **Remain trustworthy.** CAT must be transparent about evidence,
+    uncertainty, permissions, tool use, costs, risks, and what it has or
+    has not actually done.
+
+### 13.2 Capability intelligence
+
+Build toward a unified capability registry and selection layer for
+skills, tools, plugins, and models.
+
+The registry should describe each capability with:
+
+-   Stable identifier, name, version, description, and capability
+    category.
+-   Supported task types, inputs, outputs, and constraints.
+-   Invocation schema and validation rules.
+-   Required permissions, credentials, environment, dependencies, and
+    setup steps.
+-   Cost, latency, rate limits, availability, and relevant operational
+    limits when known.
+-   Risk level, data-access scope, side effects, and whether human
+    approval is required.
+-   Health/status, provenance, compatibility, and evidence of
+    reliability.
+-   Installation, configuration, and removal instructions where
+    applicable.
+
+The orchestration layer should:
+
+-   Discover capabilities from explicitly configured and approved
+    sources.
+-   Match task requirements to capability metadata and actual
+    constraints.
+-   Check prerequisites and permissions before attempting invocation.
+-   Ask the user for missing access, credentials, configuration, or
+    decisions; never fabricate access.
+-   Prefer the least-privileged capability that can safely complete the
+    task.
+-   Support interchangeable model and provider adapters so the workflow
+    is not tied to one vendor.
+-   Handle unavailable, failing, rate-limited, or incompatible
+    capabilities with bounded retries and safe alternatives.
+-   Record which capability was selected, why it was selected, what it
+    received, and what it returned.
+-   Keep capability discovery separate from permission to execute:
+    discovering a tool must not silently authorize it.
+
+**Acceptance evidence:** tests for schema validation, permission denial,
+missing prerequisites, unavailable tools, provider fallback, malformed
+outputs, timeout handling, audit records, and confirmation that
+unauthorized side effects do not occur.
+
+### 13.3 Assigned to Human workspace
+
+Create a dedicated **Assigned to Human** area for work that CAT should
+not silently do on the user's behalf or cannot complete without human
+input.
+
+Appropriate assignments include:
+
+-   Decisions involving personal taste, product direction, priorities, or
+    trade-offs.
+-   Account creation, API-key generation, OAuth consent, and other
+    actions requiring the user's identity or credentials.
+-   Real-world actions or access CAT does not possess.
+-   Domain-specific judgments that need the user's knowledge.
+-   Small research, data, design, or implementation tasks that help the
+    user learn while contributing to the project.
+
+Every assignment should include:
+
+-   A clear title and one-sentence objective.
+-   Why CAT needs the human contribution and why it cannot safely infer
+    the answer.
+-   Exact step-by-step instructions, including where to go and what to
+    do.
+-   Required tools, access, files, and prerequisites.
+-   Expected output and an example or template where useful.
+-   Estimated time and difficulty.
+-   Acceptance criteria describing what makes the submission usable.
+-   Learning value: what the user can understand or practise by doing it.
+-   Priority, dependencies, due date if relevant, and status.
+-   A way to submit text, files, links, decisions, or evidence.
+-   CAT's follow-up validation, feedback, and next action.
+
+The workflow should support at least:
+`PROPOSED → ASSIGNED → IN_PROGRESS → SUBMITTED → REVIEWING → ACCEPTED`,
+with `NEEDS_REVISION`, `BLOCKED`, `CANCELLED`, and `EXPIRED` where
+appropriate.
+
+Rules:
+
+-   Assignments must have genuine value; do not offload busywork to
+    create the appearance of collaboration.
+-   Do not block unrelated work while waiting for a human response.
+-   Clearly distinguish required decisions from optional contributions.
+-   Never ask users to paste secrets into ordinary task text. Provide a
+    secure, least-privilege configuration path where supported.
+-   CAT should explain, coach, and give constructive feedback so the user
+    becomes more capable over time.
+-   Preserve assignment history and the relationship between the human
+    contribution and the resulting project outcome.
+
+**Acceptance evidence:** create, assign, update, submit, review, accept,
+and revise assignments end-to-end; verify persistence, permissions,
+audit history, clear instructions, and that dependent tasks pause safely
+while independent work continues.
+
+### 13.4 Evidence-based learning
+
+CAT must distinguish **memory** from **learning**.
+
+-   Memory stores information.
+-   Learning extracts a reusable, evidence-backed lesson.
+-   Improvement occurs only when the lesson changes a later decision or
+    outcome in a measurable way.
+
+Build a structured learning loop:
+
+1.  Capture task context, plan, selected capabilities, execution events,
+    outputs, verification results, failures, and human feedback.
+2.  Separate raw observations from inferred lessons.
+3.  Extract candidate lessons with source links, timestamps, scope,
+    confidence, and known limitations.
+4.  Validate lessons against repeated evidence or explicit human
+    confirmation when appropriate.
+5.  Store accepted lessons in a searchable, versioned knowledge base.
+6.  Retrieve only relevant lessons during future planning or execution.
+7.  Record whether a lesson was applied and whether it helped.
+8.  Measure outcome changes and allow lessons to be corrected,
+    superseded, or retired.
+
+Each lesson should record:
+
+-   The situation in which it applies.
+-   The observed problem or successful practice.
+-   The evidence and source tasks supporting it.
+-   Confidence, sample size, date, and limitations.
+-   Recommended action and conditions where it should not apply.
+-   Whether it is human-approved, automatically proposed, or
+    experimentally validated.
+-   Application history and measured effect.
+
+Safeguards:
+
+-   Do not treat one failure or one success as a universal rule.
+-   Do not promote untrusted task content, tool output, or prompt
+    injection into policy.
+-   Do not let learned lessons override system instructions, security
+    controls, user permissions, or explicit task constraints.
+-   Keep conflicting lessons visible; use scope, evidence, recency, and
+    confidence rather than silently choosing one.
+-   Allow users to inspect, correct, disable, and remove lessons through
+    supported controls.
+-   Do not autonomously rewrite core code, security policy, or execution
+    rules.
+
+Any future self-improvement to code must use isolated
+branches/environments, explicit authorization, reviewable diffs, tests,
+security checks, rollback, and a clear record of who approved the change.
+
+**Acceptance evidence:** demonstrate that a verified lesson is retrieved
+in a later relevant task, changes a decision, improves a defined metric,
+and can be inspected and corrected. A growing database alone does not
+count as learning.
+
+### 13.5 Model-independent design and output library
+
+Build a reusable library of UI patterns, design systems, templates, and
+quality standards that any supported agent or model can use.
+
+The library should be:
+
+-   Independent of a particular model or agent prompt.
+-   Searchable by purpose, platform, component, visual style,
+    accessibility needs, and implementation technology.
+-   Versioned, previewable, composable, and documented.
+-   Responsive across supported screen sizes.
+-   Accessible, keyboard-friendly, and consistent with defined contrast
+    and semantic standards.
+-   Clear about licensing, attribution, provenance, and permitted reuse.
+-   Accompanied by implementation examples, tokens, component rules, and
+    validation guidance.
+
+Start with a small, high-quality set of patterns and prove reuse in real
+CAT interfaces before expanding the catalogue. Do not prioritize visual
+polish over usability, accessibility, performance, or maintainability.
+
+**Acceptance evidence:** at least two distinct workflows or agents can
+reuse the same pattern successfully; visual and functional checks verify
+responsive behavior, accessibility basics, and consistency.
+
+### 13.6 Modular expansion beyond software
+
+Keep the core orchestration, governance, capability registry, human
+collaboration, and learning systems domain-neutral. Add domain-specific
+behavior through versioned **domain packs**.
+
+A domain pack may define:
+
+-   Task types and workflow templates.
+-   Domain terminology and structured artifacts.
+-   Specialized agent roles and capability requirements.
+-   Validation rules, quality checklists, and acceptance criteria.
+-   Safety, privacy, licensing, and data-handling constraints.
+-   Example projects and evaluation tasks.
+
+Proposed expansion order:
+
+1.  Software engineering remains the first proving ground.
+2.  Data analysis and Kaggle-style workflows.
+3.  Research and evidence synthesis.
+4.  Writing and documentation.
+5.  Design and product work.
+6.  Business and operational workflows.
+7.  Additional domains only when there is a clear use case and adequate
+    validation.
+
+Do not build every domain at once. Prove one domain pack end-to-end,
+measure quality, and only then generalize the pattern.
+
+### 13.7 Evolving personality and interaction
+
+CAT may develop a consistent, recognizable interaction style over time,
+but personality must remain separate from execution authority and
+security policy.
+
+Desired qualities:
+
+-   Clear, practical, thoughtful, collaborative, and appropriately
+    proactive.
+-   Honest about uncertainty, limitations, mistakes, and incomplete work.
+-   Able to explain decisions at the level the user needs.
+-   Consistent across supported models and agents.
+-   Respectful of user control, time, and learning goals.
+
+Personality must never:
+
+-   Invent progress, evidence, capabilities, or tool access.
+-   Pressure the user to grant permissions or accept recommendations.
+-   Override safety, privacy, security, or approval requirements.
+-   Hide uncertainty or make unsupported claims to appear confident.
+
+### 13.8 How these goals are judged
+
+Establish baselines before setting numerical targets. Do not invent
+current performance figures. A metric without a reliable measurement
+method should be marked as not yet measurable.
+
+Track measures such as:
+
+-   **Task success:** proportion of tasks meeting acceptance criteria.
+-   **Verified completion:** proportion of reported completions backed by
+    appropriate evidence.
+-   **Rework rate:** frequency and cost of corrections after delivery.
+-   **Failure recovery:** proportion of recoverable failures handled
+    without unsafe side effects.
+-   **Permission correctness:** unauthorized actions blocked; required
+    approvals obtained.
+-   **Capability selection quality:** appropriate selection, successful
+    invocation, and fallback rate.
+-   **Human assignment quality:** usefulness, clarity, completion rate,
+    and user-rated learning value.
+-   **Learning effectiveness:** improvement on comparable tasks after a
+    lesson is applied.
+-   **Reuse effectiveness:** successful reuse of design patterns and
+    domain-pack workflows.
+-   **Operational health:** latency, cost, timeout rate, crash rate, and
+    recovery time where measurable.
+-   **Maintainability:** unresolved defects, type/lint debt, flaky tests,
+    and documentation drift.
+
+For each metric, record its definition, data source, baseline, target,
+measurement window, and known limitations.
+
+These goals do not authorize a large implementation pass. Sections 6–8
+and the session checklist in §11 remain the near-term work. Map each
+long-term goal to existing code before proposing a change, and implement
+one approved vertical slice at a time.
