@@ -557,8 +557,16 @@ class Supervisor:
         engine = self._learning_engine()
         if engine is None:
             return ""
+        def _lesson_fallback_warning(message: str) -> None:
+            log.warn("learning_retrieval_fallback", message, role="orchestrator")
+
         try:
-            matches = engine.retrieve(task, run_id, role=role)
+            matches = engine.retrieve(
+                task,
+                run_id,
+                role=role,
+                on_fallback=_lesson_fallback_warning,
+            )
         except Exception as exc:  # learning must never break planning
             log.warn(
                 "learning_capture_failed",
