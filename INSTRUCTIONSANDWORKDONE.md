@@ -585,6 +585,22 @@ only when new evidence supports the change.
 -   [ ] Review diff and commit the completed milestone (awaiting user
     authorisation).
 -   [x] Update this file with actual results and next priorities.
+-   [x] Capability intelligence (§13.2): discover/register/evaluate/select
+    with permission awareness; integrated into runs (`capability_selected`
+    events) and the CLI; 59 tests; commit `8fb41b1`.
+-   [x] Assigned-to-Human workspace (§13.3): audited lifecycle, dependency
+    pausing, redacted submissions, deterministic expiry, `waiting_on`; CLI and
+    38 tests; commit `0e07445`.
+-   [x] Evidence-based learning (§13.4): capture → propose (≥2 runs) →
+    validate → retrieve (validated only, advisory prompt block) → measure
+    (scored applications); integrated into planning and run end; 21 tests
+    including the end-to-end proof; commit `c3ad04d`.
+-   [ ] §13.5 model-independent design intelligence — not started.
+-   [ ] §13.6 multi-domain domain packs — not started.
+-   [ ] §13.7 personality guidance — not written into any runtime surface.
+-   [ ] Commit the preserved working tree (47 files) when the user authorises it.
+-   [ ] Run `./verify.sh` in full, the live gateway run and the dashboard
+    behavioural suite (not run this session; gitleaks binary unavailable).
 
 ------------------------------------------------------------------------
 
@@ -1035,6 +1051,166 @@ checked when nothing checked it**
 
 ------------------------------------------------------------------------
 
+### Session 2026-12-04 (long-term vision) --- Capability intelligence, Assigned-to-Human workspace, learning engine
+
+**Starting Git state**
+- Branch `main` @ `6d80310`; 47 preserved earlier-session files uncommitted and
+  untouched (user decision, kept); untracked `.agents/`, `skills-lock.json`.
+- Baseline reproduced: `.venv/bin/python -m unittest discover -s tests -p "test_*.py"`
+  → `Ran 609 tests`, `OK`, exit 0.
+- Mission: progress the §13 long-term vision in the user's priority order
+  (capability intelligence → human workspace → learning → design intelligence
+  → multi-domain → personality), working autonomously.
+
+**Work completed (three committed slices; the user's priority order 1-3)**
+
+1. *Capability intelligence --- `8fb41b1`* (+ docs commit `78ae23b`).
+   - New `orchestrator/capability_registry.py`: `CapabilityRecord` (stable
+     `kind:name` id, task types, provides, required manifest permissions,
+     credentials, availability + reason, risk, side effects, evidence,
+     metadata), `CapabilityRegistry.discover/select/evaluate/describe`.
+   - Discovery reads only sources CAT already owns: `litellm/routing.py` +
+     `litellm/config.yaml` (models), `orchestrator/capabilities.py` + the
+     permission manifest (agents), `skills-lock.json` (skills),
+     `orchestrator/tools.py`'s governed surface (tools), an optional
+     `plugins/` directory (none configured → reported, never invented).
+   - Availability is evaluated, not assumed: a missing provider credential
+     makes a model alias `unavailable` with the variable named; an alias the
+     routing policy names but the gateway config does not configure is
+     `unavailable`; a missing interceptor disables the whole tool family.
+   - Selection is deterministic and least-privileged; denied candidates are
+     removed and listed with reasons; an approval-gated use is selected but
+     `authorized=False`; a declared fallback substitutes for an unavailable
+     primary only with `fallback_used=True` recorded (and
+     `allow_fallback=False` refuses it). Discovery never authorizes: the
+     manifest and interceptor stay the only enforcement points.
+   - Real path: `Orchestrator.capabilities` is built in
+     `orchestrator/runtime.py` (`discover_from_repo`, shared by the CLI); the
+     supervisor emits a `capability_selected` governance event (new name in
+     `orchestrator/eventtypes.py`) with the agent + model decisions **before**
+     every worker starts; CLI `python -m orchestrator capabilities
+     list|show|select|evaluate`.
+   - Tests: `tests/test_capability_registry.py` (55) +
+     `tests/test_capability_selection_events.py` (4), including run-level
+     tests proving a rejected plan produces no capability event and no worker.
+2. *Assigned-to-Human workspace --- `0e07445`*.
+   - New package `orchestrator/human_tasks/` (models, store, service, cli):
+     assignments carry title, one-sentence objective, `why_human`, exact
+     instructions, prerequisites, expected output, example, effort estimate,
+     difficulty, acceptance criteria, learning value, priority, dependencies,
+     due date and run linkage.
+   - Lifecycle `PROPOSED → ASSIGNED → IN_PROGRESS → SUBMITTED → REVIEWING →
+     ACCEPTED` with `NEEDS_REVISION`, `BLOCKED`, `CANCELLED`, `EXPIRED`; only
+     the tabled transitions exist (`TransitionError` otherwise); terminal
+     states never transition.
+   - Persistence: own SQLite DB `<state_dir>/assignments.db`, `human_tasks_`
+     tables, append-only audit per transition in the same transaction, guarded
+     status updates.
+   - Rules enforced in code: dependencies pause safely (a dependent assignment
+     cannot start until every dependency is ACCEPTED; independent work is
+     unaffected); submissions are redacted of credential-shaped content before
+     storage (`orchestrator.models.redact`); only auto-expirable states expire
+     past their due date, deterministically; `waiting_on(run_id)` reports human
+     work still gating a run.
+   - CLI: `python -m orchestrator.human_tasks ...` and
+     `python -m orchestrator assignments ...` (forwarded in
+     `orchestrator/cli.py`).
+   - Tests: `tests/test_human_assignments.py` (38) covering validation,
+     lifecycle, audit survival across reopen, redaction (including DB-byte
+     inspection), dependencies, expiry, CLI end-to-end and determinism.
+3. *Evidence-based learning --- `c3ad04d`* (+ docs commit `80f5795`).
+   - New package `orchestrator/learning/` (models, store, engine, cli).
+   - Capture: a finished run's recorded facts become observations with
+     deterministic signatures classified from structured fields (qa/audit
+     decisions, rework counts, test outcomes, scope/verification events).
+   - Propose: a signature from ≥2 independent runs proposes a lesson from a
+     fixed template table (idempotent). Validate: ≥2 distinct runs or an
+     explicit human confirmation (`origin: human_confirmed`); single-run
+     automated rules are refused with the missing evidence named. Retrieve:
+     only validated lessons, deterministic token match, every retrieval writes
+     an application. Render: an advisory `<verified_lessons>` block that states
+     in the prompt that it never overrides rules, the manifest, the capability
+     model or explicit constraints. Measure: each application scored by a fixed
+     rule at run end (helped / neutral / hurt / unknown).
+   - Real path: the supervisor retrieves lessons at the `PLANNING` state and
+     passes the block to the planner prompt (`Planner.plan(lessons=...)` →
+     `Dispatcher.planning_prompt`), captures observations and proposes lessons
+     at run end, and records outcomes; events `lessons_retrieved`,
+     `learning_captured`, `learning_outcomes_recorded`,
+     `learning_capture_failed`. A learning failure logs a warning and never
+     fails the run.
+   - Tests: `tests/test_learning_loop.py` (21), including an end-to-end run
+     proving a validated lesson reaches a later run's planner prompt with a
+     recorded, scored application, and that the first run alone proposes
+     nothing.
+
+**Tests and verification**
+- Command: `.venv/bin/python -m unittest discover -s tests -p "test_*.py"`
+  → after slice 1 `Ran 667 tests`, after slice 2 `Ran 706 tests`, after slice 3
+  `Ran 727 tests in 35.6s`, `OK`, exit 0 (609 baseline + 118 new). Date:
+  2026-12-04.
+- Targeted: `tests.test_capability_registry` (55), `tests.test_capability_selection_events`
+  (4), `tests.test_human_assignments` (38), `tests.test_learning_loop` (21) —
+  all `OK`.
+- Command: `.venv/bin/ruff check .` → 47 findings, the same pre-existing set as
+  the baseline (verified none in any file this session created or touched;
+  touched-file scans are clean).
+- Command: `.venv/bin/pyright` on every created/touched module →
+  `0 errors, 0 warnings`; whole-package `orchestrator/` retains the 11
+  pre-existing errors in dashboard/HITL/reporting files.
+- Bandit on new modules: only the established B101 test-file pattern; no new
+  findings.
+- Gitleaks: **not run** — the `gitleaks` binary is not installed in this
+  environment. Recorded as not run, not passed.
+- Manual CLI verification of every documented command (capabilities,
+  human_tasks/assignments, learning) against real repo sources, with state
+  under `/tmp`; the verification artifact the docs subagent accidentally created
+  in the repo (`.orchestrator/assignments.db`) was removed before committing.
+- Not run this session: `./verify.sh` as a whole script, the live gateway run,
+  the dashboard behavioural suite, the OpenCode MCP connection check.
+
+**Security**
+- Checks run: ruff, pyright, bandit, plus review of every diff for secrets,
+  scope creep and weakened checks. Findings: none.
+- Capability discovery never authorizes: selection records permission state
+  and `authorized` only when the manifest allows; the interceptor and manifest
+  remain the only enforcement points (unchanged).
+- Human-assignment submissions are redacted before storage; the workspace never
+  asks for a credential and never keeps one.
+- Learning can only add advisory prompt text from recorded facts; lessons
+  cannot override system instructions, and the outcome rule is fixed in code.
+
+**Commits**
+- `8fb41b1` capability registry (+ tests, runtime, supervisor, CLI, eventtypes).
+- `78ae23b` `docs/capabilities.md`.
+- `0e07445` Assigned-to-Human workspace (+ tests, CLI forwarding, README).
+- `c3ad04d` learning engine (+ tests, supervisor/planner/prompt wiring).
+- `80f5795` `docs/learning.md` + README section.
+- Each commit contains only its own slice; the 47 preserved earlier-session
+  files remain uncommitted, per the user's standing instruction.
+
+**Remaining issues**
+- Priority P1: commit the preserved working tree (47 files) when the user
+  authorises it.
+- Priority P2: §13.5 model-independent design intelligence and §13.6
+  multi-domain domain packs are still unimplemented (see the note added to
+  §13); §13.7 personality guidance is not yet written down anywhere the
+  runtime reads.
+- Priority P2: the supervisor does not yet pause a run on `waiting_on` — the
+  human workspace exposes the query, but no execution gate consumes it.
+- Priority P2: pre-existing 47 ruff findings / 11 pyright errors (fix or accept).
+- Priority P2: no HTTP API for capabilities, human assignments or lessons
+  (CLI + events only).
+
+**Score reassessment**
+- Categories: Core functionality, Security and governance, Architecture and
+  system design, Testing and verification, Documentation.
+- Evidence: three capabilities exist in code, are reached from the real
+  execution path (proved by run-level tests and CLI demos), fail safely
+  (unavailable/denied/illegal-transition cases tested), and are documented
+  with their limits. Score change: not asserted; the overall reassessment
+  still needs the full `verify.sh` run and a live run.
+
 ## 13. Long Term Goals
 
 This section is the product direction. It is **not** a claim that these
@@ -1078,6 +1254,15 @@ history.
     has not actually done.
 
 ### 13.2 Capability intelligence
+
+**[IMPLEMENTED 2026-12-04 — commit `8fb41b1`, docs `docs/capabilities.md`,
+59 tests.]** The unified capability registry now exists and is consulted on
+the real execution path (a `capability_selected` governance event is recorded
+before every worker starts). Discovery reads only CAT's own sources; a missing
+credential or interceptor makes a capability unavailable with the reason;
+selection is deterministic, least-privileged and never authorizes execution.
+Not yet built: plugin entries (no `plugins/` directory is configured), an HTTP
+query API, and semantic (as opposed to exact-token) selection.
 
 Build toward a unified capability registry and selection layer for
 skills, tools, plugins, and models.
@@ -1125,6 +1310,14 @@ outputs, timeout handling, audit records, and confirmation that
 unauthorized side effects do not occur.
 
 ### 13.3 Assigned to Human workspace
+
+**[IMPLEMENTED 2026-12-04 — commit `0e07445`, docs `docs/human-tasks.md`,
+38 tests.]** The workspace persists assignments with the full contract the
+section requires, enforces the documented lifecycle, audits every transition,
+redacts credential-shaped submissions, pauses dependent work safely and
+exposes `waiting_on(run_id)`. Not yet built: an HTTP API, and a supervisor gate
+that actually pauses a run on `waiting_on` (the query exists; no execution gate
+consumes it).
 
 Create a dedicated **Assigned to Human** area for work that CAT should
 not silently do on the user's behalf or cannot complete without human
@@ -1181,6 +1374,14 @@ audit history, clear instructions, and that dependent tasks pause safely
 while independent work continues.
 
 ### 13.4 Evidence-based learning
+
+**[IMPLEMENTED 2026-12-04 — commit `c3ad04d`, docs `docs/learning.md`,
+21 tests.]** The loop captures recorded facts, proposes a lesson only from two
+independent runs, validates (human confirmation can substitute), retrieves
+only validated lessons as an advisory planner block, and scores every
+application at run end. Proved end-to-end: a validated lesson reaches a later
+run's planner prompt. Not yet built: semantic retrieval, lessons in the QA /
+auditor prompts, and an HTTP API.
 
 CAT must distinguish **memory** from **learning**.
 
