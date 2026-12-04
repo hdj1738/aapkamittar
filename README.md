@@ -6,9 +6,11 @@ workers, verifies through QA and an independent auditor, and writes a report.
 
 ## Status
 
-**Verified end-to-end against live models.** A real run of the orchestrator —
-planner → worker → QA → auditor → report, through the LiteLLM gateway — built a
-static website and completed with verdict `verified_success`. See
+**Verified end-to-end against live models** *(historical evidence, not
+re-run)*. A real run of the orchestrator — planner → worker → QA → auditor →
+report, through the LiteLLM gateway — built a static website and completed with
+verdict `verified_success`: `TASK-20261126100256-5AD98C`. That run needs model
+credentials and a running gateway, so it has not been reproduced since. See
 [`liverun.md`](liverun.md) for the full monitored report, and
 [`.orchestrator/reports/`](.orchestrator/reports/) for runtime-generated reports.
 
@@ -310,6 +312,30 @@ the runtime state directory. Design notes: [`docs/hitl/`](docs/hitl/) and
 [`docs/conflict_detection/`](docs/conflict_detection/); the implementation
 record is [`humanloop.md`](humanloop.md).
 
+## Role capabilities and plan validation
+
+A plan is untrusted input, so it is checked against what each role may actually
+do before a worker is dispatched. Two independent layers must both pass:
+
+1. **Capabilities** — what kind of work a role may be assigned
+   (`orchestrator/capabilities.py`). A non-empty task `scope` means "the paths
+   this task will write" and requires the ability to deliver files; a scope
+   inside `src/components/` or `src/api/` requires `implement_source_code`,
+   which only the two engineer roles hold; `run_tests`/`test_command` requires
+   the matching permissions. A task's prose description is deliberately **not**
+   treated as evidence of intent.
+2. **Paths** — the permission manifest
+   (`mcp_governance/manifest.json`) still decides which directories each role
+   may write, and the interceptor enforces those paths at write time.
+
+Rejections are structured (`task`, `role`, `capability`, `reason`, eligible
+roles) and name the roles that could take the work. Enforcement happens in the
+planner's bounded replan loop, again at the execution boundary (so a resumed
+run cannot execute a persisted plan the model forbids), and once more in the
+dispatcher as defence in depth. Full matrix and rules:
+[`docs/roles.md`](docs/roles.md); tests:
+`tests/test_plan_capability_validation.py`.
+
 
 ## Unified hub: observer popup, flow visualizer, file explorer
 
@@ -426,10 +452,13 @@ authenticates against the trusted launcher instead and ignores that variable.
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Current state: **492 tests, all passing** (~34 s) — 172 runtime/governance,
-35 Phase 1 observability, 17 dashboard replay/export, 51 dashboard debugger,
-16 dashboard human-in-the-loop, 31 observer, 27 agent-flow/file/report, and
-143 HITL/conflict tests.
+Current state: **582 tests, all passing** (~35 s), re-verified 2026-12-04 with
+the command above (exit code 0). The largest groups are the permission
+interceptor (77), the dashboard replay/debugger (68), plan capability
+validation (35), file conflict detection (33), the observer (32),
+agent-flow/file/report checks (27), agent identity (25) and the HITL control
+plane (124). Ruff, Pyright, Bandit and Gitleaks are run by
+[`verify.sh`](verify.sh); they were not re-run on that date.
 
 Some launcher/proxy tests use a temporary Unix socket and local key material.
 They do not require `/var/run/mcp_governance` or OS service users.

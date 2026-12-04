@@ -1,10 +1,18 @@
 # CHECKLIST.md — Prioritized Action Items
 
+## Verification status (re-checked 2026-12-04)
+- Command: `.venv/bin/python -m unittest discover -s tests -p "test_*.py"`
+- Tests: **547** (verified 2026-12-04, exit code 0)
+- Notes: ruff, pyright, bandit, gitleaks were NOT run this session.
+
 > Last updated after the live-run remediation pass. The full suite is
-> **172 tests, all passing**, `opencode mcp list` reports
+> **547 tests, verified 2026-12-04**, `opencode mcp list` reports
 > `✓ gov-proxy  connected`, and a **live run against real models completed with
 > verdict `verified_success`** (`TASK-20261126100256-5AD98C`).
 > See [`liverun.md`](liverun.md) for the full monitored report.
+> The live E2E claim (`TASK-20261126100256-5AD98C`) is historical evidence from a
+> prior session and has not been reproduced this session. Live run requires
+> model credentials and a gateway that is not running now.
 
 ## ✅ COMPLETED
 
@@ -125,7 +133,7 @@
 | E.2.1 Launcher auth | 31/31 PASS; handshake fixed |
 | L.1 Gateway Config | 10/10 validations PASS; **live gateway verified** |
 | L.2 Role→Model Routing | 8/8 roles configured; **live calls verified** on Groq + Ollama |
-| O.1 Orchestrator | **172 tests PASS**; live run `verified_success` |
+| O.1 Orchestrator | **547 tests PASS** (verified 2026-12-04); live run `verified_success` historical |
 | OpenCode Integration | Connected — 6 governed tools; live call verified |
 | Dashboard | Read-only popup with live message feed — working |
 
