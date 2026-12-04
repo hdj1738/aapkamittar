@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple
+from typing import Any, List, Optional, Sequence, Tuple
 
 from .models import DomainError, DomainPack, ValidationError, validate_pack_payload
 
@@ -34,15 +34,48 @@ _PACK_ORDER = (
 _WORD_MIN = 3
 
 
+def _normalize(text: str) -> str:
+    """Lowercase and collapse every non-alphanumeric run to one space."""
+
+    return " ".join(
+        "".join(char if char.isalnum() else " " for char in (text or "").lower()).split()
+    )
+
+
 def _tokens(text: str) -> Tuple[str, ...]:
     words = {
         word
-        for word in "".join(
-            char if char.isalnum() else " " for char in (text or "").lower()
-        ).split()
+        for word in _normalize(text).split()
         if len(word) >= _WORD_MIN
     }
     return tuple(sorted(words))
+
+
+def _match_score(
+    pack: Any, text_normalized: str, wanted: frozenset
+) -> Tuple[int, Tuple[str, ...]]:
+    """Score a pack against a task, preferring exact phrase matches.
+
+    A declared multi-word task type ("data analysis") must appear as a phrase;
+    a single generic word ("data") is weak evidence on its own. Without this
+    weighting a website task mentioning a "data array" would select the
+    data-science pack, which is exactly the failure this scoring prevents.
+    """
+
+    score = 0
+    matched: List[str] = []
+    for weight, items in ((10, pack.task_types), (1, pack.terminology)):
+        for item in items:
+            phrase = _normalize(item)
+            words = phrase.split()
+            if len(words) > 1:
+                if phrase in text_normalized:
+                    score += weight
+                    matched.append(item)
+            elif words and words[0] in wanted:
+                score += weight
+                matched.append(item)
+    return score, tuple(sorted(set(matched)))
 
 
 class DomainRegistry:
@@ -108,21 +141,19 @@ class DomainRegistry:
         wanted = _tokens(task_text)
         if not wanted:
             return None, "task text carried no matchable words"
-        scored: List[Tuple[int, int, DomainPack]] = []
+        text_normalized = _normalize(task_text)
+        wanted_set = frozenset(wanted)
+        scored: List[Tuple[int, int, DomainPack, Tuple[str, ...]]] = []
         for order, pack in enumerate(self.ordered()):
-            pack_words = {
-                word
-                for item in list(pack.task_types) + list(pack.terminology)
-                for word in _tokens(item)
-            }
-            matched = [word for word in wanted if word in pack_words]
-            if matched:
-                scored.append((len(matched), order, pack))
+            score, matched = _match_score(pack, text_normalized, wanted_set)
+            if score > 0:
+                scored.append((score, order, pack, matched))
         if scored:
             scored.sort(key=lambda item: (-item[0], item[1]))
-            best = scored[0]
-            return best[2], (
-                f"matched {best[0]} declared term(s) of pack '{best[2].pack_id}'"
+            best_score, _order, best_pack, matched = scored[0]
+            return best_pack, (
+                f"matched {best_score} point(s) of pack '{best_pack.pack_id}':"
+                f" {', '.join(matched) if matched else 'none'}"
             )
         software = self.get("software")
         if software is not None:

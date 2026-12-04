@@ -137,6 +137,28 @@ class RepoPackTests(unittest.TestCase):
         self.assertEqual(pack.pack_id, "software")
         self.assertIn("matched", reason)
 
+    def test_a_website_mentioning_data_does_not_select_data_science(self) -> None:
+        # Regression: token-only matching let the word "data" (from
+        # data_analysis) pull a website task into the data-science pack. A
+        # multi-word declared type must now appear as a phrase.
+        _block, pack, reason = self.registry.render_for(
+            "Build a marketing website: index.html with a hero, a menu section"
+            " and a contact section, styles.css, app.js rendering the menu from"
+            " a data array, and menu.json with the menu data"
+        )
+        self.assertEqual(pack.pack_id, "software")
+        self.assertIn("default", reason)
+
+    def test_a_real_data_analysis_task_selects_the_data_science_pack(self) -> None:
+        _block, pack, reason = self.registry.render_for(
+            "do exploratory data analysis on the kaggle dataset, engineer"
+            " features and train a model"
+        )
+        assert pack is not None
+        self.assertEqual(pack.pack_id, "data_science")
+        self.assertIn("data_analysis", reason)
+        self.assertIn("kaggle", reason)
+
     def test_selection_is_deterministic(self) -> None:
         text = "explore the kaggle dataset and prepare a submission"
         first = self.registry.select(text)

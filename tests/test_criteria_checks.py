@@ -15,6 +15,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from typing import Any, List
 
 from orchestrator import verification
 
@@ -154,6 +155,81 @@ class CriterionCheckTest(unittest.TestCase):
             "the cart total updates", workspace=self.tmp, files=[]
         )
         self.assertIn(check.kind, ("unverified", "not-found"))
+
+
+class NeedlePhrasingTests(unittest.TestCase):
+    """A planner's prose around a literal must not become part of the search.
+
+    Regression: a criterion like ``contains the literal 'const menuItems'``
+    used to search for the filler word and the lower-cased quotes, so correct
+    work failed its mechanical check on every rework attempt.
+    """
+
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        self.tmp = self.tmpdir.name
+        with open(os.path.join(self.tmp, "app.js"), "w", encoding="utf-8") as handle:
+            handle.write(
+                "const menuItems = [];\n"
+                "document.addEventListener('submit', () => {});\n"
+            )
+        with open(os.path.join(self.tmp, "page.html"), "w", encoding="utf-8") as handle:
+            handle.write(
+                '<section id="menu"></section>'
+                '<section id="contact"></section>'
+                '<form id="contact-form"><input></form>'
+            )
+
+    def _check(self, criterion: str, files: List[str]) -> Any:
+        return verification.check_criterion(criterion, workspace=self.tmp, files=files)
+
+    def test_a_quoted_literal_matches_despite_filler_words(self) -> None:
+        check = self._check(
+            "app.js contains the literal 'const menuItems'", ["app.js"]
+        )
+        self.assertTrue(check.ok)
+        self.assertIn("menuitems", check.evidence.lower())
+
+    def test_a_camel_case_identifier_still_matches(self) -> None:
+        check = self._check("app.js contains an addEventListener call", ["app.js"])
+        self.assertTrue(check.ok, check.evidence)
+
+    def test_several_named_literals_must_all_be_present(self) -> None:
+        check = self._check(
+            'page.html contains the sections id="menu" and id="contact"',
+            ["page.html"],
+        )
+        self.assertTrue(check.ok, check.evidence)
+        self.assertIn("menu", check.evidence)
+
+    def test_a_named_literal_that_is_absent_fails(self) -> None:
+        check = self._check('page.html contains the literal id="nope"', ["page.html"])
+        self.assertFalse(check.ok)
+
+    def test_a_quantity_phrase_is_not_treated_as_a_literal(self) -> None:
+        check = self._check("menu.json contains at least 3 menu entries", [])
+        self.assertIsNone(check.ok, "a count the checker cannot take is unverified")
+
+    def test_a_single_quoted_literal_with_an_equals_sign(self) -> None:
+        check = self._check('page.html contains the literal id="menu"', ["page.html"])
+        self.assertTrue(check.ok, check.evidence)
+
+    def test_prose_before_a_trailing_literal_is_not_searched(self) -> None:
+        # "contains a form with id=..." means the attribute, not the sentence.
+        check = self._check(
+            'page.html contains a form with id="contact-form"', ["page.html"]
+        )
+        self.assertTrue(check.ok, check.evidence)
+        self.assertIn('id="contact-form"', check.evidence)
+
+    def test_the_evidence_never_claims_a_hit_the_verdict_denies(self) -> None:
+        # Regression: the case-insensitive fallback used to label a miss as
+        # "found in (case-insensitively)", so a rework loop was told the
+        # needle was present while the check failed.
+        check = self._check('page.html contains the literal id="absent"', ["page.html"])
+        self.assertFalse(check.ok)
+        self.assertIn("not found", check.evidence)
 
 
 if __name__ == "__main__":  # pragma: no cover

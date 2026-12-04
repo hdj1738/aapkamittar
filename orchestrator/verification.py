@@ -405,22 +405,8 @@ def check_criterion(
             command=f"grep definition {name}",
         )
 
-    # "contains/includes/has <something>"
-    match = re.search(
-        r"\b(?:contains?|includes?|has)\s+(?:an?\s+|the\s+)?([A-Za-z0-9_ \-/.']{2,40})", text
-    )
-    if match:
-        needle = _trim_trailing_nouns(match.group(1).strip())
-        found = needle in low
-        return CriterionCheck(
-            criterion, found, "met" if found else "unmet",
-            evidence=f"'{needle}' {'found in' if found else 'not found in'}"
-                     " the delivered files",
-            command=f"grep {needle}",
-        )
-
     # media queries / responsive
-    if "media quer" in text or "responsive" in text:
+    if "media quer" in text or "responsive" in text or "@media" in text:
         found = "@media" in body
         return CriterionCheck(
             criterion, found, "met" if found else "unmet",
@@ -428,6 +414,52 @@ def check_criterion(
                      else "no @media rule in the delivered files",
             command="grep @media",
         )
+
+    # "contains/includes/has <something>"
+    match = re.search(
+        r"\b(?:contains?|includes?|has)\s+(?:an?\s+|the\s+)?([A-Za-z0-9_ \-/.'\"=]{2,80})", text
+    )
+    if match:
+        captured = match.group(1)
+        quoted = re.findall(r"['\"`]([^'\"`]{1,60})['\"`]", captured)
+        if len(quoted) >= 2:
+            # Several literals named at once ("the literal \"name\" and
+            # \"price\" keys") means all of them must be present.
+            missing = [
+                item for item in quoted if item.lower() not in low
+            ]
+            found = not missing
+            return CriterionCheck(
+                criterion, found, "met" if found else "unmet",
+                evidence=(
+                    f"all named literals present: {', '.join(quoted)}"
+                    if found
+                    else f"missing: {', '.join(missing)}"
+                ),
+                command=f"grep {', '.join(quoted)}",
+            )
+        needle = _clean_needle(captured)
+        if needle and not re.match(
+            r"(at least|at most|exactly|no more than|no fewer than)\b", needle
+        ):
+            # Case-sensitive first: an identifier like 'const menuItems' must
+            # match its real spelling, and a needle that only differs in case
+            # is reported as such instead of being silently lower-cased away.
+            found = needle in body
+            if found:
+                how = "found in"
+            elif needle.lower() in low:
+                found = True
+                how = "found in (case-insensitively) in"
+            else:
+                # Never report a miss as a hit: the evidence must match the
+                # verdict, or a rework loop cannot trust what it is told.
+                how = "not found in"
+            return CriterionCheck(
+                criterion, found, "met" if found else "unmet",
+                evidence=f"'{needle}' {how} the delivered files",
+                command=f"grep {needle}",
+            )
 
     return CriterionCheck(criterion, None, "unverified",
                           evidence="no deterministic check matches this criterion",
@@ -437,7 +469,54 @@ def check_criterion(
 _TRAILING_NOUNS = (
     "button", "element", "block", "section", "page", "file", "module",
     "function", "rule", "field", "form", "list", "grid", "style", "s",
+    # "contains an addEventListener call" means the identifier, not the noun.
+    "call",
 )
+
+#: Filler words a planner puts between "contains" and the thing itself.
+_NEEDLE_FILLER = ("literal", "text", "string", "value", "exact", "word")
+
+#: Words too generic to search for: a needle this weak would "match" almost
+#: anything and turn an unverifiable criterion into a false pass.
+_NEEDLE_STOPWORDS = frozenset(
+    {"the", "and", "for", "with", "from", "that", "this", "an", "a", "of", "in"}
+)
+
+
+def _clean_needle(raw: str) -> str:
+    """Extract the thing a criterion says a file contains.
+
+    A planner writes ``contains the literal 'const menuItems'`` and means the
+    identifier, not the English around it: the filler word and the quoting
+    characters are prose, so they are stripped before the search. Without this
+    the checker searches for ``literal 'const menuitems'`` and every rework
+    attempt fails identically on work that is actually correct.
+    """
+
+    needle = _trim_trailing_nouns(raw.strip())
+    words = needle.split()
+    while words and words[0].lower() in _NEEDLE_FILLER:
+        words = words[1:]
+    needle = " ".join(words).strip()
+    # A phrase ending in a literal ("a form with id=\"contact-form\"") means
+    # that literal: the words before it are the planner's prose, not the
+    # search target.
+    trailing_literal = re.search(
+        r"([A-Za-z_][\w.-]*\s*=\s*['\"][^'\"]{1,60}['\"])$", needle
+    ) or re.search(r"(['\"][^'\"]{1,60}['\"])$", needle)
+    if trailing_literal:
+        needle = trailing_literal.group(1).strip()
+    if len(needle) >= 2 and needle[0] == needle[-1] and needle[0] in "'\"`":
+        needle = needle[1:-1].strip()
+    elif needle.startswith(("'", '"', "`")):
+        needle = needle[1:].strip()
+        if needle.endswith(("'", '"', "`")):
+            needle = needle[:-1].strip()
+    if len(needle) < 3 or needle.lower() in _NEEDLE_STOPWORDS:
+        # Nothing searchable survived the cleanup; the caller reports the
+        # criterion as unverified rather than "matching" a stop word.
+        return ""
+    return needle
 
 
 def _trim_trailing_nouns(needle: str) -> str:
