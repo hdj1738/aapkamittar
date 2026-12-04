@@ -1,1 +1,1 @@
-export interface ApiResponse { data: any; }
+export interface ApiResponse<T> { data: T; error?: string; }

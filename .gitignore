@@ -2,6 +2,8 @@
 __pycache__/
 *.py[cod]
 .DS_Store
+node_modules/
+src/dist/
 
 # Local secrets and environment overrides.
 .env
