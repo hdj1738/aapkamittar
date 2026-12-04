@@ -24,6 +24,7 @@ This module intentionally uses only the Python standard library.
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import json
 import os
@@ -691,17 +692,23 @@ def _required_approval_reason(
         if _DESTRUCTIVE_GIT_RE.search(target or "") and enabled("git_push_and_publishing"):
             return "git_push_and_publishing"
 
-    if category == "network":
-        if enabled("unrestricted_network_access"):
-            return "unrestricted_network_access"
+    if category == "network" and enabled("unrestricted_network_access"):
+        return "unrestricted_network_access"
 
-    if category == "environment":
-        if (not target or _SECRET_NAME_RE.search(target)) and enabled("modifying_secrets_or_credentials"):
-            return "modifying_secrets_or_credentials"
+    if (
+        category == "environment"
+        and (not target or _SECRET_NAME_RE.search(target))
+        and enabled("modifying_secrets_or_credentials")
+    ):
+        return "modifying_secrets_or_credentials"
 
-    if category == "mcp" and target_lower:
-        if any(marker in target_lower for marker in _GOVERNANCE_SUFFIXES) and enabled("modifying_governance_rules"):
-            return "modifying_governance_rules"
+    if (
+        category == "mcp"
+        and target_lower
+        and any(marker in target_lower for marker in _GOVERNANCE_SUFFIXES)
+        and enabled("modifying_governance_rules")
+    ):
+        return "modifying_governance_rules"
 
     return None
 
@@ -837,10 +844,8 @@ def _audit(
             with os.fdopen(descriptor, "a", encoding="utf-8") as handle:
                 handle.write(line + "\n")
                 handle.flush()
-                try:
+                with contextlib.suppress(OSError):
                     os.fsync(handle.fileno())
-                except OSError:
-                    pass
         return True
     except Exception:
         # A logging failure must never be silent to the policy engine. The

@@ -11,6 +11,7 @@ a human approval is required or valid.
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import json
 import os
@@ -163,10 +164,8 @@ def _norm_target(target: str, workspace: str = "") -> str:
     if not raw:
         return ""
     if os.path.isabs(raw) and workspace:
-        try:
+        with contextlib.suppress(OSError, ValueError):
             raw = os.path.relpath(os.path.realpath(raw), os.path.realpath(workspace))
-        except (OSError, ValueError):
-            pass
     normalized = posixpath.normpath(raw)
     while normalized.startswith("./"):
         normalized = normalized[2:]
@@ -572,9 +571,7 @@ class EscalationPolicyEngine:
             return True
         if lowered == "changes_outside_assigned_workspace_boundaries" and _outside_workspace(context):
             return True
-        if str(context.metadata.get("approval_key") or "").lower() == lowered:
-            return True
-        return False
+        return str(context.metadata.get("approval_key") or "").lower() == lowered
 
     def authorize_execution(
         self,

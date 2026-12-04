@@ -21,6 +21,7 @@ The dashboard labels the tab that can write; the other tabs stay read-only.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 from datetime import datetime, timezone
@@ -81,7 +82,9 @@ def _decision_of(row: Any) -> Optional[Dict[str, Any]]:
     if row is None:
         return None
     try:
-        columns = {key: row[key] for key in row.keys()}
+        # ``row.keys()`` is deliberate: rows may be sqlite3.Row objects, whose
+        # plain iteration yields values, not keys.
+        columns = {key: row[key] for key in row.keys()}  # noqa: SIM118
     except (AttributeError, IndexError):  # pragma: no cover - defensive
         return None
     return columns
@@ -279,10 +282,8 @@ def decide(
         return False, str(exc)
     finally:
         if store is not None:
-            try:
+            with contextlib.suppress(Exception):  # pragma: no cover - defensive
                 store.close()
-            except Exception:  # pragma: no cover - defensive
-                pass
 
 
 def summarise(pending: Sequence[Dict[str, Any]], history: Sequence[Dict[str, Any]]) -> Dict[str, Any]:

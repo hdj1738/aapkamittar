@@ -615,7 +615,7 @@ def _file_covered_by_ownership(
     file_path: str, record: OwnershipRecord
 ) -> bool:
     """Return True if a file path is covered by an ownership record."""
-    for entry, scope in zip(record.files, record.scope):
+    for entry, scope in zip(record.files, record.scope, strict=False):
         norm_entry = _normalize_path(entry)
         norm_file = _normalize_path(file_path)
         if scope == OwnershipScope.EXACT.value:

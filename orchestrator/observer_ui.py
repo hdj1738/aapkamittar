@@ -13,6 +13,7 @@ its own.
 from __future__ import annotations
 
 import atexit
+import contextlib
 import sys
 import tkinter as tk
 from pathlib import Path
@@ -357,16 +358,12 @@ def build_observer(
     def close() -> None:
         state["closed"] = True
         if state["after_id"] is not None:
-            try:
+            with contextlib.suppress(Exception):  # pragma: no cover - already fired
                 root.after_cancel(state["after_id"])
-            except Exception:  # pragma: no cover - already fired
-                pass
         if state["claimed"]:
             observer_logic.release(pid_file)
-        try:
+        with contextlib.suppress(Exception):  # pragma: no cover - already destroyed
             root.destroy()
-        except Exception:  # pragma: no cover - already destroyed
-            pass
 
     tree.bind("<Double-1>", lambda _e: show_detail())
 

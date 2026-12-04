@@ -24,6 +24,7 @@ it with cancellable ``after`` callbacks so the UI never blocks.
 
 from __future__ import annotations
 
+import contextlib
 import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
@@ -103,10 +104,8 @@ def apply_pink_theme(root: Any) -> None:
     root.option_add("*Menu.activeBackground", theme["accent_soft"])
     root.option_add("*Menu.activeForeground", theme["text"])
     style = ttk.Style(root)
-    try:
+    with contextlib.suppress(Exception):  # pragma: no cover - platform dependent
         style.theme_use("clam")
-    except Exception:  # pragma: no cover - platform dependent
-        pass
     style.configure(
         ".",
         background=theme["bg"],
@@ -1014,10 +1013,8 @@ def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
 
     def cancel_tick() -> None:
         for after_id in state["after_ids"]:
-            try:
+            with contextlib.suppress(Exception):  # pragma: no cover - already-fired callback
                 parent.after_cancel(after_id)
-            except Exception:  # pragma: no cover - already-fired callback
-                pass
         state["after_ids"] = []
 
     def playback_tick() -> None:
@@ -1264,10 +1261,8 @@ def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
     activity_tree.bind("<<TreeviewSelect>>", on_activity_selected)
     run_combo.bind("<<ComboboxSelected>>", lambda _e: refresh())
     for variable in (category_var, errors_only, include_payloads, detail_var):
-        try:
+        with contextlib.suppress(Exception):  # pragma: no cover - Tk variable plumbing
             variable.trace_add("write", lambda *_a: refresh())
-        except Exception:  # pragma: no cover - Tk variable plumbing
-            pass
     agent_var.trace_add("write", lambda *_a: parent.after_idle(refresh))
 
     def _on_speed_changed(*_args: Any) -> None:
@@ -1282,10 +1277,8 @@ def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
         if state["playback"].playing:
             playback_state.set(f"playing {state['playback'].speed:g}x")
 
-    try:
+    with contextlib.suppress(Exception):  # pragma: no cover - Tk variable plumbing
         speed_var.trace_add("write", lambda *_a: _on_speed_changed())
-    except Exception:  # pragma: no cover - Tk variable plumbing
-        pass
 
     # debugger bindings
     play_button.configure(command=lambda: toggle_play())

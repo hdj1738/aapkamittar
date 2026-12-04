@@ -130,9 +130,10 @@ def search_events(
         if any(needle in _text(event.get(name)).casefold() for name in wanted):
             matches.append(index)
             continue
-        if "payload" in wanted or set(wanted) >= set(SEARCH_FIELDS):
-            if needle in _payload_text(event).casefold():
-                matches.append(index)
+        if ("payload" in wanted or set(wanted) >= set(SEARCH_FIELDS)) and needle in _payload_text(
+        event
+    ).casefold():
+            matches.append(index)
     return matches
 
 

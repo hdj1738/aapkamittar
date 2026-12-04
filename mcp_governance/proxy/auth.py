@@ -58,22 +58,6 @@ class AgentCredential:
         }
         return cbor2.dumps(payload)
 
-    @classmethod
-    def from_cbor(cls, data: bytes) -> "AgentCredential":
-        """Deserialize from CBOR."""
-        data = cbor2.loads(data)
-        return cls(
-            role=data["role"],
-            uid=data["uid"],
-            pid=data["pid"],
-            session_id=data["session_id"],
-            nonce=data["nonce"],
-            issued_at=data["issued_at"],
-            expires_at=data["expires_at"],
-            key_id=data["key_id"],
-            signature=data["signature"],
-        )
-
 
 class ProxyAuth:
     """Proxy-side authentication for the trusted launcher."""
@@ -188,7 +172,7 @@ class ProxyAuth:
             raise ValueError(f"Key ID mismatch: expected {expected_key_id}, got {credential.key_id}")
 
         # Check expiry
-        now = int(time.time())
+        int(time.time())
         if credential.expires_at <= int(time.time()):
             raise ValueError("Credential expired")
 
@@ -214,8 +198,8 @@ class ProxyAuth:
 
         try:
             self.public_key.verify(credential.signature, payload_bytes)
-        except InvalidSignature:
-            raise ValueError("Invalid signature")
+        except InvalidSignature as exc:
+            raise ValueError("Invalid signature") from exc
 
         # Check PID/UID binding
         if credential.pid != os.getpid():

@@ -75,7 +75,7 @@ class ServiceLifecycleTest(unittest.TestCase):
         self.assertEqual(len(self.emitter.of_type("APPROVAL_CANCELLED")), 1)
 
     def test_expiry_is_deterministic(self):
-        created = self._create(expires_in=60)
+        self._create(expires_in=60)
         self.clock.advance(120)
         expired = self.service.expire_due()
         self.assertEqual(len(expired), 1)

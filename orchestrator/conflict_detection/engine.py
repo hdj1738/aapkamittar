@@ -427,10 +427,7 @@ class ConflictEngine:
             if norm == protected_dir or norm.startswith(protected_dir + "/"):
                 return True
         # Glob pattern match for protected files
-        for pattern in self.config.all_protected_files:
-            if fnmatch.fnmatch(norm, pattern):
-                return True
-        return False
+        return any(fnmatch.fnmatch(norm, pattern) for pattern in self.config.all_protected_files)
 
     def _is_shared_contract(self, file_path: str) -> bool:
         norm = file_path.replace("\\", "/").strip("/")

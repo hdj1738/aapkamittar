@@ -8,6 +8,7 @@ changes a run, so it is safe to leave open while work is in progress.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sqlite3
 import sys
@@ -1116,10 +1117,9 @@ def run_dashboard(
         import sys as _sys
 
         opener = "open" if _sys.platform == "darwin" else "xdg-open"
-        try:
+        # Best effort: a platform without a usable opener must not break opening a report.
+        with contextlib.suppress(Exception):  # pragma: no cover - platform dependent
             subprocess.Popen([opener, str(path)], start_new_session=True)
-        except Exception:  # pragma: no cover - platform dependent
-            pass
 
     hub = ttk.Frame(top, padding=(0, 0, 0, 0))
     hub.pack(side=tk.RIGHT, padx=(0, 8))

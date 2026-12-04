@@ -121,7 +121,6 @@ def _handler(plan: Dict[str, Any]) -> Any:
         task["task_id"]: (task["expected_output"] or [None])[0]
         for task in plan["tasks"]
     }
-    qa_calls: Dict[str, int] = {}
 
     def handler(request: ModelRequest) -> Dict[str, Any]:
         if request.purpose == "plan":
