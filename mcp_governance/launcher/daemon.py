@@ -1,34 +1,30 @@
 #!/usr/bin/env python3
 """Trusted launcher daemon for MCP governance proxy."""
 
+import base64
+import contextlib
+import logging
 import os
-import sys
-import json
+import secrets
+import signal
 import socket
 import struct
+import sys
 import threading
 import time
-import logging
-import signal
 import uuid
-import secrets
-import base64
+from typing import Any, Dict, Optional
+
 import cbor2
-from pathlib import Path
-from typing import Optional, Dict, Any, List
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from session import SessionRegistry
 from credential import (
-    CredentialManager,
-    AgentCredential,
-    generate_nonce,
-    compute_key_id,
-    load_private_key,
-    load_public_key,
     KEY_ID_PREFIX,
+    AgentCredential,
+    CredentialManager,
 )
+from session import SessionRegistry
 
 # Constants
 SOCKET_PATH = "/var/run/mcp_governance/launcher.sock"
@@ -95,17 +91,15 @@ class TrustedLauncher:
         os.makedirs(os.path.dirname(self.socket_path), exist_ok=True)
 
         # Remove stale socket
-        try:
+        with contextlib.suppress(FileNotFoundError):
             os.unlink(self.socket_path)
-        except FileNotFoundError:
-            pass
 
         self.server_socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.server_socket.bind(self.socket_path)
 
         # Set socket permissions: owner=rw, group=rw, other=none
-        os.chmod(self.socket_path, 0o660)
+        os.chmod(self.socket_path, 0o660)  # nosec B103
         # Set group ownership to mcp_agents
         try:
             import grp
@@ -176,10 +170,8 @@ class TrustedLauncher:
                     break
         except Exception as e:
             logger.error(f"Error handling connection: {e}")
-            try:
+            with contextlib.suppress(Exception):
                 self._send_error(conn, "INTERNAL_ERROR", str(e))
-            except Exception:
-                pass
         finally:
             conn.close()
 
@@ -358,10 +350,8 @@ class TrustedLauncher:
         self.running = False
         if self.server_socket:
             self.server_socket.close()
-        try:
+        with contextlib.suppress(FileNotFoundError):
             os.unlink(self.socket_path)
-        except FileNotFoundError:
-            pass
 
 
 def main():
@@ -378,7 +368,6 @@ def main():
     uid_role_map = {}
     for role in ["orchestrator", "pm", "sa", "tp", "fe", "be", "qa", "ca"]:
         try:
-            user = f"mcp_{role}"
             uid = pwd.getpwnam(f"mcp_{role}").pw_uid
             role_name = {
                 "orchestrator": "orchestrator",

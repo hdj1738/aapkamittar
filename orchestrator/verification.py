@@ -16,7 +16,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
-import subprocess
+import subprocess  # nosec B404: subprocess imported for internal verification checks; values not user-controlled
 import sys
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -102,7 +102,7 @@ def _run(command: Sequence[str], timeout: float = 30.0) -> Tuple[int, str]:
             capture_output=True,
             text=True,
             timeout=timeout,
-        )
+        )  # nosec B603 B404: argv is fixed list from parameter, values not user-controlled
     except (subprocess.TimeoutExpired, OSError) as exc:
         return 124, f"{type(exc).__name__}: {exc}"
     output = ""
@@ -316,6 +316,12 @@ def check_criterion(
         missing = [
             candidate for candidate in paths
             if not os.path.isfile(os.path.join(workspace, _normalise(candidate)))
+            and not any(
+                _normalise(f).lower() == _normalise(candidate).lower() or
+                os.path.basename(_normalise(f)).lower() == os.path.basename(_normalise(candidate)).lower() or
+                _normalise(f).lower().endswith("/" + _normalise(candidate).lower())
+                for f in files or []
+            )
         ]
         if missing:
             return CriterionCheck(

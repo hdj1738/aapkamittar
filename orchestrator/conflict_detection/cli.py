@@ -20,24 +20,10 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Optional, Sequence
 
 from .coordinator import (
-    AgentBranchInfo,
     IntegrationCoordinator,
-    IntegrationPlan,
-)
-from .gates import GateConfig, IntegrationGateEngine
-from .models import (
-    ConflictSeverity,
-    ConflictState,
-    GateOutcome,
-    IntegrationReadiness,
-    OwnershipScope,
-    utc_now,
-    validate_agent_id,
-    validate_branch,
-    validate_file_path,
 )
 from .store import ConflictStore, default_db_path
 
@@ -337,7 +323,9 @@ def _cmd_integration_check(args: argparse.Namespace) -> int:
             return 0
 
         print(f"Integration Check for agent '{args.agent}'")
-        print(f"Branch: {coordinator.get_agent_branch(args.agent).branch}")
+        agent_branch = coordinator.get_agent_branch(args.agent)
+        branch = agent_branch.branch if agent_branch else "unknown"
+        print(f"Branch: {branch}")
         print(f"Readiness: {result.readiness.decision}")
         print(f"Explanation: {result.readiness.explanation}")
         print()

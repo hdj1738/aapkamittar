@@ -12,12 +12,12 @@ after the interceptor has allowed it.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import os
 import shlex
-import subprocess
-import sys
+import subprocess  # nosec B404: subprocess imported for test execution; command validated before use
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -198,11 +198,8 @@ class GovernedTools:
         sink = self.event_sink
         if sink is None:
             return
-        try:
+        with contextlib.suppress(Exception):
             sink(event, message, **kwargs)
-        except Exception:
-            # Tool observability must never break an operation.
-            pass
 
     # ------------------------------------------------------------------ policy
     def _next_id(self, prefix: str) -> str:
@@ -555,7 +552,7 @@ class GovernedTools:
                 text=True,
                 timeout=self.config.test_timeout,
                 env=self._test_env(),
-            )
+            )  # nosec B603 B404: command validated and tokens derived via shlex.split from allowed command
         except subprocess.TimeoutExpired as exc:
             output = (exc.stdout or "") if isinstance(exc.stdout, str) else ""
             return TestRun(

@@ -414,7 +414,7 @@ def resolve_jump(
             for index, sequence in enumerate(wanted):
                 if _safe_int(sequence) == as_number:
                     return index
-        if 0 <= (as_number or -1) < len(events):
+        if as_number is not None and 0 <= as_number < len(events):
             return as_number
         raise JumpError(f"no event with sequence {text} (run has {len(events)} events)")
 

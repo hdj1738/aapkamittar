@@ -60,7 +60,9 @@ def handler(request: ModelRequest) -> Dict[str, Any]:
     if request.purpose == "worker":
         task_match = re.search(r"task_id: (\S+)", request.prompt)
         role_match = re.search(r"assigned_role: (\S+)", request.prompt)
-        assert task_match is not None and role_match is not None
+        # nosec B101 assert task_match is not None and role_match is not None
+        if not task_match or not role_match:
+            raise ValueError("task_id and assigned_role must be present in request purpose")
         task_id = task_match.group(1)
         role = role_match.group(1)
         return {

@@ -27,20 +27,16 @@ import hmac
 import json
 import logging
 import mimetypes
-import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import parse_qs, unquote, urlparse
 
 from .models import (
-    ApprovalStatus,
     AuthenticationError,
-    Conflict,
-    Expired,
     HITLError,
     NotFound,
     Principal,
@@ -134,8 +130,8 @@ class ApprovalAPIHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         self._handle("POST")
 
-    def log_message(self, fmt: str, *args: Any) -> None:  # pragma: no cover - logging
-        LOGGER.info("%s - %s", self.address_string(), fmt % args)
+    def log_message(self, format: str, *args: Any) -> None:  # pragma: no cover - logging
+        LOGGER.info("%s - %s", self.address_string(), format % args)
 
     def _handle(self, method: str) -> None:
         try:
@@ -422,7 +418,7 @@ class ApprovalAPIHandler(BaseHTTPRequestHandler):
         return value
 
     # -------------------------------------------------------------- responses
-    def _cors_headers(self) -> Dict[str, str]:
+    def _cors_headers(self) -> Dict[str, Optional[str]]:
         origin = self.headers.get("Origin")
         if self.config.cors_origin and origin == self.config.cors_origin:
             return {
@@ -441,7 +437,7 @@ class ApprovalAPIHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         for key, value in self._cors_headers().items():
-            self.send_header(key, value)
+            self.send_header(key, value or "")
         self.end_headers()
         self.wfile.write(body)
 
@@ -455,7 +451,7 @@ class ApprovalAPIHandler(BaseHTTPRequestHandler):
     def _send_empty(self, status: HTTPStatus) -> None:
         self.send_response(int(status))
         for key, value in self._cors_headers().items():
-            self.send_header(key, value)
+            self.send_header(key, value or "")
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -478,9 +474,7 @@ class ApprovalAPIHandler(BaseHTTPRequestHandler):
             raise NotFound("static asset not found")
         body = candidate.read_bytes()
         content_type = mimetypes.guess_type(str(candidate))[0] or "application/octet-stream"
-        if candidate.suffix == ".mjs":
-            content_type = "text/javascript"
-        elif candidate.suffix == ".js":
+        if candidate.suffix == ".mjs" or candidate.suffix == ".js":
             content_type = "text/javascript"
         elif candidate.suffix == ".css":
             content_type = "text/css"
@@ -491,7 +485,7 @@ class ApprovalAPIHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         for key, value in self._cors_headers().items():
-            self.send_header(key, value)
+            self.send_header(key, value or "")
         self.end_headers()
         self.wfile.write(body)
 

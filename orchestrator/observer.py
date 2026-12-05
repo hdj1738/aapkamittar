@@ -441,7 +441,7 @@ def launch(
         # launch unit tests) still works.
         return False, "observer disabled while running tests"
     if popen is None:
-        import subprocess
+        import subprocess  # nosec B404: subprocess imported for observer launch; command list is fixed
 
         popen = subprocess.Popen
     try:
@@ -464,7 +464,7 @@ def launch(
         # Streams are detached deliberately: the popup outlives the run, so
         # inheriting stdout/stderr would keep any capturing caller (a CLI, a
         # test, a pipe) blocked until the operator closes the window.
-        import subprocess
+        import subprocess  # nosec B404: subprocess imported for observer launch; command list is fixed
 
         popen(
             command,

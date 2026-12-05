@@ -17,7 +17,7 @@ command supports.
 
 from __future__ import annotations
 
-import subprocess
+import subprocess  # nosec B404: subprocess imported for git operations; commands are constructed with fixed argv
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 RECORDED = "recorded"
@@ -194,7 +194,7 @@ def _git(args: Sequence[str], cwd: Optional[str], timeout: float = 5.0) -> Tuple
             capture_output=True,
             text=True,
             timeout=timeout,
-        )
+        )  # nosec B603 B404 B607: argv is fixed list with git executable; values not user-controlled; git is a standard system utility
     except (OSError, subprocess.SubprocessError):
         return False, ""
     if result.returncode != 0:

@@ -252,8 +252,6 @@ CREATE TABLE IF NOT EXISTS checkpoints (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_events_run ON events(run_id, id);
-CREATE INDEX IF NOT EXISTS idx_events_sequence ON events(run_id, sequence);
-CREATE INDEX IF NOT EXISTS idx_checkpoints_run ON checkpoints(run_id, sequence);
 CREATE INDEX IF NOT EXISTS idx_subtasks_run ON subtasks(run_id);
 CREATE INDEX IF NOT EXISTS idx_transitions_run ON transitions(run_id, id);
 CREATE INDEX IF NOT EXISTS idx_runs_state ON runs(state, updated_at);
@@ -327,6 +325,12 @@ class Store:
                 self._conn.execute(
                     f"ALTER TABLE events ADD COLUMN {name} {declaration}"
                 )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_events_sequence ON events(run_id, sequence)"
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_checkpoints_run ON checkpoints(run_id, sequence)"
+        )
         rows = self._conn.execute(
             "SELECT id, level, event, role, data_json, sequence, event_id,"
             " agent_id, category, status, payload_json FROM events"

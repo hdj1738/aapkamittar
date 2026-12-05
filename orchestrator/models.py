@@ -15,6 +15,7 @@ Constraints enforced here:
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import os
@@ -25,7 +26,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .errors import (
     ConfigurationError,
@@ -194,9 +195,12 @@ class GatewayBackend(ModelBackend):
     def health(self) -> Tuple[bool, str]:
         base = self.base_url.rstrip("/")
         health_url = base + "/health/liveliness"
+        # Validate URL scheme is http/https to prevent SSRF via file:// or other schemes
+        if not health_url.startswith(("http://", "https://")):
+            return False, f"invalid URL scheme for health check: {health_url}"
         try:
             request = urllib.request.Request(health_url, method="GET")
-            with urllib.request.urlopen(request, timeout=5) as response:  # noqa: S310 - configured URL
+            with urllib.request.urlopen(request, timeout=5) as response:  # nosec B310: URL scheme validated to http/https
                 response.read(256)
             return True, "gateway reachable"
         except Exception as exc:  # pragma: no cover - depends on environment
@@ -222,15 +226,18 @@ class GatewayBackend(ModelBackend):
         http_request = urllib.request.Request(
             self.endpoint, data=body, headers=headers, method="POST"
         )
+        # Validate URL scheme is http/https to prevent SSRF via file:// or other schemes
+        if not self.endpoint.startswith(("http://", "https://")):
+            raise ConfigurationError(
+                f"invalid URL scheme for model request: {self.endpoint}",
+            )
         try:
-            with urllib.request.urlopen(http_request, timeout=timeout) as response:  # noqa: S310
+            with urllib.request.urlopen(http_request, timeout=timeout) as response:  # nosec B310: URL scheme validated to http/https
                 raw = response.read()
         except urllib.error.HTTPError as exc:
             detail = ""
-            try:
+            with contextlib.suppress(Exception):
                 detail = exc.read().decode("utf-8", "replace")[:500]
-            except Exception:
-                pass
             if exc.code == 429:
                 raise OrchestratorError(
                     ErrorCategory.RATE_LIMITED,
@@ -316,10 +323,7 @@ class MockBackend(ModelBackend):
     def complete(self, request: ModelRequest, timeout: float) -> ModelResponse:
         self.requests.append(request)
         result = self.handler(request)
-        if isinstance(result, str):
-            text = result
-        else:
-            text = json.dumps(result)
+        text = result if isinstance(result, str) else json.dumps(result)
         return ModelResponse(
             text=text,
             model_alias=request.model_alias,
@@ -565,10 +569,7 @@ def request_structured(
         )
         raws.append(response.text)
         payload, parse_error = extract_json(response.text)
-        if payload is None:
-            errors = [parse_error or "invalid JSON"]
-        else:
-            errors = validator(payload)
+        errors = [parse_error or "invalid JSON"] if payload is None else validator(payload)
 
         if not errors:
             return StructuredResult(payload=payload, attempts=attempt + 1, raw_responses=raws)

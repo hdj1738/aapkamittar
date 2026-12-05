@@ -17,13 +17,12 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
-from dataclasses import dataclass, field
+import subprocess  # nosec B404: subprocess imported for git operations; commands are constructed with fixed argv
+from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from .models import GitChange, utc_now
+from .models import GitChange
 
 
 def utc_now_str() -> str:
@@ -47,7 +46,7 @@ def _run_git(
             capture_output=capture,
             text=True,
             check=False,
-        )
+        )  # nosec B603 B404 B607: argv is fixed list with git executable; git is a standard system utility
     except FileNotFoundError as exc:
         raise GitError("git executable not found") from exc
     if result.returncode != 0:

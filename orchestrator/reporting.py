@@ -145,10 +145,10 @@ def build_report(
     agents_used = sorted(set(agents_used + ["orchestrator"]))
 
     qa_decisions = sorted(
-        {(task.get("qa") or {}).get("decision") for task in subtasks if task.get("qa")}
+        {d for task in subtasks if task.get("qa") for d in [task.get("qa", {}).get("decision")] if d}
     )
     audit_decisions = sorted(
-        {(task.get("audit") or {}).get("decision") for task in subtasks if task.get("audit")}
+        {d for task in subtasks if task.get("audit") for d in [task.get("audit", {}).get("decision")] if d}
     )
 
     unresolved: List[str] = []

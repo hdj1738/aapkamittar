@@ -7,7 +7,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import __version__
 from .agents import AgentRegistry
@@ -62,6 +62,39 @@ def _print_error(message: str) -> int:
     return 2
 
 
+def _run_logs(state_dir: str, run_id: str) -> Tuple[str, str]:
+    """The (log, pid) paths a detached run writes to inside its state dir."""
+
+    runs_dir = Path(state_dir) / "runs"
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    return str(runs_dir / f"{run_id}.log"), str(runs_dir / f"{run_id}.pid")
+
+
+def _spawn_detached(child_argv: Sequence[str], *, log_path: str, pid_path: str) -> int:
+    """Run the rest of a run in a detached child that outlives this shell.
+
+    ``start_new_session=True`` detaches the child from the controlling
+    terminal, so a parent shell exiting no longer kills a live run (the
+    limitation ``resume`` was built to recover from). Output goes to a log file
+    and the pid is recorded, so the operator can monitor with ``status`` and
+    kill with the recorded pid if needed.
+    """
+
+    import subprocess  # nosec B404: subprocess imported for CLI operations; commands are validated
+
+    with open(log_path, "a", encoding="utf-8") as log_handle:
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "orchestrator", *child_argv],
+            stdout=log_handle,
+            stderr=log_handle,
+            stdin=subprocess.DEVNULL,
+            cwd=os.getcwd(),
+            start_new_session=True,
+        )  # nosec B603 B404: argv is fixed list with sys.executable and orchestrator module
+    Path(pid_path).write_text(f"{proc.pid}\n", encoding="utf-8")
+    return proc.pid
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     task = " ".join(args.task).strip()
     if not task:
@@ -69,8 +102,38 @@ def _cmd_run(args: argparse.Namespace) -> int:
     orchestrator = _builder(args)
     try:
         run = orchestrator.submit(task)
-        print(f"task {run['run_id']} accepted in {run['workspace']}", file=sys.stderr)
-        result = orchestrator.execute(run["run_id"], quiet=args.quiet)
+    except OrchestratorError as exc:
+        orchestrator.close()
+        return _print_error(exc.message)
+    run_id = run["run_id"]
+
+    if getattr(args, "detach", False):
+        # Detach: the parent only creates the run and hands execution to a
+        # detached child (``resume`` re-enters the normal execution path), so
+        # the run survives the parent shell exiting.
+        log_path, pid_path = _run_logs(str(orchestrator.config.state_dir), run_id)
+        pid = _spawn_detached(
+            [
+                "resume",
+                run_id,
+                "--quiet",
+                "--workspace",
+                str(orchestrator.config.workspace),
+                "--state-dir",
+                str(orchestrator.config.state_dir),
+            ],
+            log_path=log_path,
+            pid_path=pid_path,
+        )
+        orchestrator.close()
+        print(f"task {run_id} detached (pid {pid})", file=sys.stderr)
+        print(f"log: {log_path}")
+        print(f"pid: {pid_path}")
+        print(f"monitor with: python -m orchestrator status {run_id}")
+        return 0
+
+    try:
+        result = orchestrator.execute(run_id, quiet=args.quiet)
     except OrchestratorError as exc:
         return _print_error(exc.message)
     finally:
@@ -209,6 +272,25 @@ def _cmd_cancel(args: argparse.Namespace) -> int:
     print(result["message"])
     run = result["run"]
     print(f"state: {run['state']}")
+    return 0
+
+
+def _cmd_approvals(args: argparse.Namespace) -> int:
+    """List pending run-loop approvals from the interceptor's audit log.
+
+    Read-only: it reports what the runtime requested and never consumed, and
+    names the trusted out-of-band channel that grants each one. The interceptor
+    remains the only enforcer.
+    """
+
+    from .approvals import audit_log_path, pending_approvals, render_pending
+
+    path = getattr(args, "audit_log", None) or audit_log_path()
+    pending = pending_approvals(path)
+    if args.json:
+        print(json.dumps([item.as_dict() for item in pending], indent=2))
+    else:
+        print(render_pending(pending))
     return 0
 
 
@@ -579,10 +661,10 @@ def _cmd_report_file(args: argparse.Namespace) -> int:
         return _print_error("unable to write the report")
     print(path)
     if args.open:
-        import subprocess
+        import subprocess  # nosec B404: subprocess imported for report opening; opener is system default
         import sys
         opener = "open" if sys.platform == "darwin" else "xdg-open"
-        subprocess.Popen([opener, str(path)])
+        subprocess.Popen([opener, str(path)])  # nosec B603 B404: argv is fixed list, opener is system default (open/xdg-open)
     return 0
 
 
@@ -677,6 +759,12 @@ def _parser() -> argparse.ArgumentParser:
     _add_target_options(run)
     _add_control_options(run)
     run.add_argument("--quiet", action="store_true", help="suppress progress and report output")
+    run.add_argument(
+        "--detach",
+        action="store_true",
+        help="run in a detached child process that survives the parent shell"
+        " exiting; monitor with 'status' and recover with 'resume'",
+    )
     run.set_defaults(func=_cmd_run)
 
     status = subparsers.add_parser("status", help="show task status and recent events")
@@ -708,6 +796,19 @@ def _parser() -> argparse.ArgumentParser:
     cancel.add_argument("task_id")
     _add_target_options(cancel)
     cancel.set_defaults(func=_cmd_cancel)
+
+    approvals = subparsers.add_parser(
+        "approvals",
+        help="list pending run-loop approvals from the interceptor audit log (read-only)",
+    )
+    approvals.add_argument(
+        "--audit-log",
+        dest="audit_log",
+        default=None,
+        help="audit log path (defaults to MCP_AUDIT_LOG or ./mcp_audit.log)",
+    )
+    approvals.add_argument("--json", action="store_true")
+    approvals.set_defaults(func=_cmd_approvals)
 
     dashboard = subparsers.add_parser(
         "dashboard", help="open the read-only live dashboard"

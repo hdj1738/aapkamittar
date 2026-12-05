@@ -172,38 +172,34 @@ def build_files_tab(parent: Any, db_path: str) -> Dict[str, Any]:
         commits = file_activity.commits_for_paths(
             [row["path"]], workspace=state["workspace"]
         )
-        detail.insert(
-            tk.END,
+        history_lines = [
+            f"  · {str(item.get('ts'))[:19]} {item['action']} by {item.get('agent', '')} for task {item.get('task_id') or '-'} — {item['status']}"
+            for item in own
+        ]
+        all_lines: list[str] = [
+            f"File: {row['path']}",
+            f"Recorded actions: {len(own)}",
+            "",
+            "History (from the run's events):",
+            "",
+        ] + history_lines + ["\n", "Git diff:"]
+        git_diff: str | None = diff.get("diff") if diff.get("available") else None
+        if git_diff is not None:
+            all_lines += [git_diff]
+        else:
+            all_lines += [f"  ({diff.get('reason')})"]
+        all_lines += "\n"
+        all_lines += "Git commits:"
+        _commits_text = (
             "\n".join(
-                [
-                    f"File: {row['path']}",
-                    f"Recorded actions: {len(own)}",
-                    "",
-                    "History (from the run's events):",
-                ]
+                f"  · {commit['short']} {commit['date']} {commit['author']}: "
+                f"{commit['subject']}"
+                for commit in commits
             )
-            + "\n"
-            + "\n".join(
-                f"  · {str(item.get('ts'))[:19]} {item['action']} by {item['agent']}"
-                f" for task {item.get('task_id') or '-'} — {item['status']}"
-                for item in own
-            )
-            + "\n\nGit diff:\n"
-            + (
-                diff.get("diff")
-                if diff.get("available")
-                else f"  ({diff.get('reason')})"
-            )
-            + "\n\nGit commits:\n"
-            + (
-                "\n".join(
-                    f"  · {commit['short']} {commit['date']} {commit['author']}: "
-                    f"{commit['subject']}"
-                    for commit in commits
-                )
-                or "  (none recorded for this path)"
-            ),
+            or "  (none recorded for this path)"
         )
+        all_lines += [_commits_text]
+        detail.insert(tk.END, "\n".join(all_lines))
         if row["source"] == file_activity.GIT:
             detail.insert(tk.END, "\n\nRow source: git")
         detail.configure(state=tk.DISABLED)

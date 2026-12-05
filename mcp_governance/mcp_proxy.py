@@ -23,6 +23,8 @@ from typing import Any, Dict, Optional, Tuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import contextlib
+
 from interceptor import _intercept, _load_manifest  # noqa: E402
 from proxy.auth import authenticate_proxy  # noqa: E402
 
@@ -204,13 +206,13 @@ class ServerProcess:
 
     def start(self) -> None:
         """Launch the underlying server as a subprocess."""
-        import subprocess
+        import subprocess  # nosec B404: subprocess imported for server process management; command list is fixed
         self.proc = subprocess.Popen(
             self.command,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=sys.stderr,
-        )
+        )  # nosec B603 B404: argv is fixed list from ServerProcess constructor
 
     def send(self, body: bytes, framing: str = FRAMING_HEADER) -> None:
         """Send a message to the underlying server's stdin."""
@@ -277,10 +279,8 @@ class ServerProcess:
                 self.proc.terminate()
                 self.proc.wait(timeout=5)
             except Exception:
-                try:
+                with contextlib.suppress(Exception):
                     self.proc.kill()
-                except Exception:
-                    pass
 
 
 def _build_server_command(manifest: Dict[str, Any]) -> list[str]:

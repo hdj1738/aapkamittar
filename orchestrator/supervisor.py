@@ -751,7 +751,11 @@ class Supervisor:
     # -------------------------------------------------------------------- drive
     def _drive(self, run_id: str, log: EventLog) -> None:
         run = self.store.get_run(run_id)
-        assert run is not None
+        if run is None:
+            raise OrchestratorError(
+                ErrorCategory.INTERNAL_ERROR,
+                f"run {run_id} not found in store",
+            )
         state = run["state"]
 
         if state == RunState.CREATED:
@@ -863,7 +867,11 @@ class Supervisor:
 
     def _prepare_resume(self, run_id: str, log: EventLog) -> None:
         run = self.store.get_run(run_id)
-        assert run is not None
+        if run is None:
+            raise OrchestratorError(
+                ErrorCategory.INTERNAL_ERROR,
+                f"run {run_id} not found in store",
+            )
         log.info("resume", f"resuming from state {run['state']}", role="orchestrator")
         for subtask in self.store.subtasks(run_id):
             if subtask["state"] == "RUNNING":
@@ -2127,8 +2135,13 @@ class Supervisor:
         self, run_id: str, target: str, reason: str, log: EventLog
     ) -> None:
         current = self.store.get_run(run_id)
-        assert current is not None
+        if current is None:
+            raise OrchestratorError(
+                ErrorCategory.INTERNAL_ERROR,
+                f"run {run_id} not found in store",
+            )
         if current["state"] == target:
+            return
             return
         if not can_transition(current["state"], target):
             raise OrchestratorError(
@@ -2186,13 +2199,21 @@ class Supervisor:
                 self._transition(run_id, RunState.RUNNING, "finalize", log)
                 self._transition(run_id, RunState.REVIEW, "final review", log)
         current = self.store.get_run(run_id)
-        assert current is not None
+        if current is None:
+            raise OrchestratorError(
+                ErrorCategory.INTERNAL_ERROR,
+                f"run {run_id} not found in store",
+            )
         if not can_transition(current["state"], target) and can_transition(
             current["state"], RunState.REVIEW
         ):
             self._transition(run_id, RunState.REVIEW, "terminating", log)
         current = self.store.get_run(run_id)
-        assert current is not None
+        if current is None:
+            raise OrchestratorError(
+                ErrorCategory.INTERNAL_ERROR,
+                f"run {run_id} not found in store",
+            )
         if current["state"] != target and can_transition(current["state"], target):
             previous = current["state"]
             self.store.set_state(run_id, target, reason)

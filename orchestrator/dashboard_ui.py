@@ -27,7 +27,7 @@ from __future__ import annotations
 import contextlib
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Literal, Optional, Sequence, cast
 
 from . import dashboard_debugger, dashboard_report
 from .eventtypes import CATEGORIES
@@ -592,19 +592,19 @@ def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
     )
     events_tree = ttk.Treeview(events_frame, columns=events_columns, show="headings", height=16)
     for column, label, width, anchor in (
-        ("seq", "#", 42, tk.E),
-        ("time", "time", 150, tk.W),
-        ("category", "category", 82, tk.W),
-        ("event", "event", 190, tk.W),
-        ("agent", "agent", 130, tk.W),
-        ("task", "task", 62, tk.W),
-        ("status", "status", 78, tk.W),
-        ("ms", "ms", 62, tk.E),
-        ("message", "what happened", 460, tk.W),
+        ("seq", "#", 42, "e"),
+        ("time", "time", 150, "w"),
+        ("category", "category", 82, "w"),
+        ("event", "event", 190, "w"),
+        ("agent", "agent", 130, "w"),
+        ("task", "task", 62, "w"),
+        ("status", "status", 78, "w"),
+        ("ms", "ms", 62, "e"),
+        ("message", "what happened", 460, "w"),
     ):
         events_tree.heading(column, text=label)
         events_tree.column(
-            column, width=width, anchor=anchor, stretch=column == "message"
+            column, width=width, anchor=cast("Literal['nw', 'n', 'ne', 'w', 'center', 'e', 'sw', 's', 'se']", anchor), stretch=column == "message"
         )
     events_scroll = ttk.Scrollbar(events_frame, orient=tk.VERTICAL, command=events_tree.yview)
     events_tree.configure(yscrollcommand=events_scroll.set)
@@ -853,7 +853,7 @@ def build_replay_tab(parent: Any, db_path: str) -> Dict[str, Any]:
                     _format_ms(event.get("duration_ms")),
                     (event.get("message") or "")[:200],
                 ),
-                tags=_tags(event),
+                tags=list(_tags(event)),
             )
 
     def fill_checkpoints() -> None:

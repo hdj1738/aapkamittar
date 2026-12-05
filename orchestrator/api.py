@@ -55,7 +55,7 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
     learning_db_path: str = ""
 
     # ------------------------------------------------------------------ output
-    def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A003
         # Keep the console quiet unless it is an error; the API is read-only.
         return
 

@@ -421,9 +421,9 @@ def read_snapshot(
     roles = list(ROLES)
     for role in sorted(
         {
-            task.get("role")
+            task["role"]
             for task in task_rows
-            if task.get("role") and task.get("role") not in roles
+            if task.get("role") is not None and task["role"] not in roles
         }
     ):
         roles.append(role)
@@ -1047,7 +1047,7 @@ def run_dashboard(
         event loop.
         """
 
-        import subprocess
+        import subprocess  # nosec B404: argv is fixed list with shell=False; values are not user-controlled
         import sys as _sys
 
         from . import observer
@@ -1068,7 +1068,7 @@ def run_dashboard(
             ]
             try:
                 subprocess.Popen(command, start_new_session=True,
-                                 cwd=str(root_dir()))
+                             cwd=str(root_dir()))  # nosec B603 B404: argv is fixed list; values are not user-controlled
             except Exception as exc:  # noqa: BLE001 - best effort
                 status.set(f"observer: {type(exc).__name__}: {exc}")
                 return
@@ -1113,13 +1113,13 @@ def run_dashboard(
         _open_path(path)
 
     def _open_path(path: Any) -> None:
-        import subprocess
+        import subprocess  # nosec B404: argv is fixed list with shell=False; values are not user-controlled
         import sys as _sys
 
         opener = "open" if _sys.platform == "darwin" else "xdg-open"
         # Best effort: a platform without a usable opener must not break opening a report.
         with contextlib.suppress(Exception):  # pragma: no cover - platform dependent
-            subprocess.Popen([opener, str(path)], start_new_session=True)
+            subprocess.Popen([opener, str(path)], start_new_session=True)  # nosec B603 B404: argv is fixed list; opener is system default (open/xdg-open)
 
     hub = ttk.Frame(top, padding=(0, 0, 0, 0))
     hub.pack(side=tk.RIGHT, padx=(0, 8))
