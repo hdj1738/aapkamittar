@@ -27,8 +27,8 @@ The user's answers that shape this design:
 ## Current state (verified)
 
 - Python orchestrator with a large unittest suite (`tests/`, 50+ files). Project
-  reports claim green (492 in `PHASE1_ENGINEERING_REPORT.md`, 813 in
-  `CRITICAL_REVIEW_REPORT.md`); **exact count is re-run by the verification lane
+  reports claim green (492 and 813 in the retired 2026-11 phase-1 reports);
+  **exact count is re-run by the verification lane
   before sign-off and never assumed** — the working tree also has uncommitted
   changes, so the historical numbers are not evidence of the current state.
 - **Learning loop already exists**: `orchestrator/learning/` (engine, store, models,

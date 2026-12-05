@@ -1777,3 +1777,129 @@ These goals do not authorize a large implementation pass. Sections 6–8
 and the session checklist in §11 remain the near-term work. Map each
 long-term goal to existing code before proposing a change, and implement
 one approved vertical slice at a time.
+
+
+---
+
+# Cognitive Learning Core — Final Plan (appended 2026-12-06)
+
+
+
+**Date:** 2026-12-06 · **Status:** finalised, awaiting implementation · **Device:** Apple M5, 16 GB, Python 3.14.10, macOS
+**Repo:** `/Users/jadiya/Downloads/cat` (main, clean ruff/pyright, **837 tests OK / ~41 s**)
+
+## 1. Goal
+
+Turn CAT from an LLM-orchestrated multi-agent runtime into an architecture that **learns from experience, measures its own improvement, and can host real trainable neural models** — without weakening any existing guarantee (permissions, verification gates, advisory-only lessons).
+
+**Non-goals:** no new orchestration layer; no second memory store; no training during a run; no online weight updates; no from-scratch training; no dependency added without approval; no new authoritative store.
+
+## 2. Architecture — two systems, one core, one contract
+
+```
+A. CONTINUOUS LEARNING (every run)                         B. CONTROLLED NEURAL TRAINING (periodic, offline)
+collect → memory (episodic/semantic/procedural)            curate + validate → train/fine-tune → benchmark on
+→ pattern detection → retrieval → advisory adaptation      held-out evidence → compare to active → promote only
+                                                            improvements (rollback always available)
+                 └──────── derives features & preference pairs ┘                    │
+                                              ▼                                     ▼
+                              NeuralModel protocol  ◄──── registered model version ────┘
+                              ModelRegistry (SQLite, immutable versions, audited promote/rollback)
+                              Benchmark (the ONLY thing allowed to say "better")
+```
+
+**The contract that stops these becoming two codebases:** a `NeuralModel` protocol every predictor implements identically (baseline today, torch/PEFT tomorrow); a `ModelRegistry` whose versions are immutable artefacts; a `Benchmark` that pins seed + dataset hash + code version. Swapping in a trained model is then a *new registered version*, not a rewrite.
+
+**Storage invariants (verified, not assumed):** `state.db` remains the authoritative event/audit record and is only ever read; `learning.db` holds all derived learning data; vectors live **inside** the SQLite file via `sqlite-vec` — no second store, no server. Capture is fail-soft: a broken memory degrades retrieval, never the verdict.
+
+## 3. Research conclusions baked into this plan
+
+| Question | Answer | Why |
+|---|---|---|
+| Vector store | **sqlite-vec** (same SQLite file, no server, macOS-arm64/py3.14 wheel) | Only option that preserves "SQLite is the single source of truth". Qdrant = optional adapter, never authoritative |
+| Embeddings | **nomic-embed-text** (768-dim, MTEB 62.28, 274 MB) via **Ollama + one LiteLLM alias**; `bge-small-en-v1.5` (384-dim, 130 MB) as smaller alternative | Groq has no embeddings API; Ollama route adds **zero pip packages** and coexists with the existing 4.7 GB model |
+| Embedding cache | Store **packed fp32/int8 BLOBs**, not JSON (768-dim JSON ≈ 15 KB/text vs ~3 KB packed) | Existing `learning_embeddings` stores JSON — 5× waste at scale |
+| Neural training | **PyTorch MPS + fp16 + TRL**, `Qwen2.5-0.5B-Instruct`; **MLX 4-bit only if 3B+ is ever needed** | Measured on 16 GB: 0.5B = 1.06 GB peak, 5.35 it/s; 1.5B = 3.18 GB, 2.23 it/s → **10–20 min (0.5B) / 30–45 min (1.5B) per run** |
+| MPS hard constraints | `bf16` unavailable (use fp16); **bitsandbytes/QLoRA unavailable on MPS**; `attn_implementation="sdpa"`; `PYTORCH_ENABLE_MPS_FALLBACK=1`; `PYTORCH_MPS_*_WATERMARK_RATIO=0.0`; `num_workers=0`; `pin_memory=False`; `caffeinate` long runs | Silent degradation avoided by encoding these in the trainer |
+| Preference method | **ORPO** (not DPO) for ≤2,000 pairs; validate pairs, 10% holdout, win-rate ≥55% with 95% CI lower bound >50%, KL <0.5 nats | Fewer knobs, better on small data; promotion rule is statistical, not vibes |
+| Prior art | Design matches the literature (Voyager success-gated skills, Zep bi-temporal validity, MemGuard trust scores, Reflexion admissibility) | Adopted: confidence+validity per memory, immutable audit metadata, forgetting as first-class, retrieve-don't-inject |
+| skills.sh | **Install nothing** — no ML/PyTorch/HF skills exist there; the harness already loads the needed process skills | 1.66M generic skills, none relevant |
+| SQLite vs MySQL | **SQLite stays.** 540 KB after 23 runs (~23 KB/run); 10k inserts in 0.02 s; indexed query 4.5 ms | Migration triggers: >1 writer machine, >500 writes/s, >20–50 GB DB, or per-user RLS → Postgres behind `LearningStore`, a backend swap |
+
+## 4. Phases and gates
+
+| Phase | Deliverable | Gate to enter |
+|---|---|---|
+| **1 Foundation** | three-type memory, experience capture, 5 neural interfaces + baselines, registry/benchmark/rollback, curated dataset export, wiring, docs | approved |
+| 2 Retrieval | Ollama alias live, `sqlite-vec` index, recall@k benchmark written | phase 1 green + `ollama pull nomic-embed-text` + alias approval |
+| 3 Predictors in the loop | advisory capability selection, rework limits, human-ask threshold; every application scored helped/neutral/hurt | ≥ ~200 recorded episodes |
+| 4 Neural models | torch models on derived features, registered as versions, shadow mode → promotion | phase 3 shows signal + torch install approval |
+| 5 Controlled training | ORPO/LoRA over curated pairs (MPS fp16), promotion by win-rate + CI + KL | curation validated, pair gate met, human sign-off |
+
+## 5. Phase 1 — 8 tasks, TDD, 4 commits (all dependency-free, stdlib only)
+
+| # | Task | Files | Key interfaces produced | Tests |
+|---|---|---|---|---|
+| 1.1 | Cognitive model + episodic store | `models.py`+, `store.py`+, `tests/test_cognition_store.py` | `Episode`, `Experience`, `PredictionRecord`, `ModelVersion`, `BenchmarkResult`, `PreferencePair`, `EvalCase` + store methods (`upsert_episode`, `experiences`, `signature_outcomes`, `register_model`, `active_model`, `benchmarks`, `preference_pairs`, `_migrate_cognition`) | 6 |
+| 1.2 | Embedding/vector abstraction | `vector.py`, `tests/test_cognition_vector.py` | `EmbeddingProvider`, `VectorIndex`, `LiteLLMEmbeddingProvider`, `LocalVectorIndex`, import-guarded `SentenceTransformersProvider` / `QdrantVectorIndex` | 6 |
+| 1.3 | MemoryCore + features | `memory.py`, `features.py`, `tests/test_cognition_memory.py` | `MemoryCore.remember/recall_episodes/semantic_memory/procedural_memory/retrieve/features` | 7 |
+| 1.4 | Experience collector | `experience.py`, `tests/test_cognition_experience.py` | `RunSource`, `ExperienceCollector.capture/capture_if_new`, `run_outcome`, `episode_signature` | 10 |
+| 1.5 | Neural interfaces + baselines | `interfaces.py`, `tests/test_cognition_interfaces.py` | 5 protocols + `build_baseline_stack(memory)` | 6 |
+| 1.6 | Registry, benchmark, promote/rollback | `evaluation.py`, `tests/test_cognition_evaluation.py` | `Benchmark.cases`, `ModelRegistry.register/benchmark/promote/rollback/improvement_curve` | 8 |
+| 1.7 | Curation + gated trainer | `curation.py`, `tests/test_cognition_curation.py` | `PreferenceCurator.collect/validate/export_jsonl`, `NeuralTrainer`, import-guarded `PeftPreferenceTrainer` | 6 |
+| 1.8 | Wiring, CLI, docs | `supervisor.py` (1 hook), `learning/cli.py`, `__main__.py`, `__init__.py`, `docs/cognitive-architecture.md`, README row, `tests/test_cognition_pipeline.py` | `_capture_experience`, CLI `episodes/episode/memories/models/benchmark/promote/rollback/export-preferences` | 6 |
+
+**Commits:** C1 = 1.1+1.2 · C2 = 1.3+1.4 · C3 = 1.5+1.6+1.7 · C4 = 1.8. Each commit uses explicit `git add <paths>` (never `-A`; the tree has unrelated uncommitted changes).
+
+**Review focus (the inputs most likely to break a real user):**
+1. Malformed/missing run data → capture returns `None`, logs `cognition_capture_failed`, run still reaches its verdict.
+2. Two runs terminal at once → no lost/duplicated episodes (WAL + `BEGIN IMMEDIATE` + idempotent upsert — the pattern is verified working on py3.14).
+3. Older `learning.db` → additive migration adds `cognition_*` tables, existing rows untouched.
+4. Embedding provider unconfigured/failing → token-matched results, `fallback=True`, never raises, never returns non-validated lessons.
+5. Promote/rollback with no active model / no benchmark / nothing to restore → explicit typed error, no partial state, audit row still written.
+6. Credential-shaped strings in evidence → redaction matches the existing event sanitizer; curation refuses offending pairs.
+
+## 6. Verification (baseline recorded, must be re-run after each commit)
+
+```
+.venv/bin/python -m unittest discover -s tests        # baseline: Ran 837 tests ... OK
+.venv/bin/ruff check .                                # baseline: All checks passed!
+.venv/bin/ruff format --check .
+.venv/bin/pyright orchestrator/                       # baseline: 0 errors
+.venv/bin/bandit -r orchestrator/learning -s B608 -q
+.venv/bin/python tools/mock_run.py --workers 2        # offline end-to-end demo
+.venv/bin/python -m orchestrator.learning episodes --json
+```
+
+## 7. Next steps (in order)
+
+1. Switch out of plan mode.
+2. Append this plan to `INSTRUCTIONSANDWORKDONE.md` as a standing future reference (write once, do not keep editing).
+3. Task 1.1 → 1.8 with TDD, four commits, verification after each.
+4. Full verification pass + offline mock_run demo (episode → benchmark → promote → rollback).
+5. Independent review of the branch against `AGENTS.md`'s verification chain.
+6. Then phase 2, on approval: `ollama pull nomic-embed-text` + alias + sqlite-vec recall benchmark.
+
+## 8. Decisions already made (no need to re-litigate)
+
+- Extend `orchestrator/learning` rather than create a second memory package (no duplicate system).
+- SQLite, not MySQL. No MLflow (SQLite registry does versioning/promotion/rollback with an audit trail).
+- All neural dependencies deferred; everything optional is import-guarded and tested for its failure behaviour.
+- Lessons/predictions are advisory only; nothing learned may change a verdict, permission or capability rule.
+- Phase 3 is code-buildable in one day but *validated* only after ~200 real episodes (wall-clock, not effort).
+
+## 9. Open items to verify with Context7 / a dry run before the code that needs it
+
+- `sqlite-vec` exact package name, macOS load-extension path, and the `ef_search` claim (docs I saw are brute-force only).
+- LiteLLM Ollama embedding alias shape (lane supplied a config; confirm against current docs).
+- TRL `ORPOConfig` API + MPS behaviour for the installed version.
+- `nomic-embed-text` latency on M5 (measured elsewhere: ~66 ms median for short prompts).
+
+## 10. Risks
+
+| Risk | Mitigation |
+|---|---|
+| 800+ tests break via the supervisor hook | one fail-soft call site; run full suite per commit |
+| Schema migration on existing `learning.db` | additive migration + a test that opens a pre-cognition DB |
+| Model quality in phases 4–5 disappointing | promotion gate means we simply don't promote; baselines remain active |
+| Episodes never accumulate fast enough to gate phase 3 | offline mock harness can generate synthetic episodes for interface tests; real gate stays real |
