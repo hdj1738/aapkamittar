@@ -67,6 +67,19 @@ class CognitionStoreTest(unittest.TestCase):
         self.store.upsert_episode(_episode(task_id="T1"))
         self.assertEqual(len(self.store.episodes()), 3)
 
+    def test_empty_task_id_is_the_same_identity_as_no_task_id(self) -> None:
+        """The UNIQUE index normalizes NULL task_id to '', so the SELECT must too.
+
+        Without the agreement the re-capture insert crashes with IntegrityError
+        instead of updating the existing run-level episode.
+        """
+        first, _ = self.store.upsert_episode(_episode())
+        second, created = self.store.upsert_episode(_episode(task_id="", summary="renamed"))
+        self.assertFalse(created)
+        self.assertEqual(second.episode_id, first.episode_id)
+        self.assertEqual(second.summary, "renamed")
+        self.assertEqual(len(self.store.episodes()), 1)
+
     def test_episodes_filters_by_outcome_and_signature(self) -> None:
         self.store.upsert_episode(_episode())
         self.store.upsert_episode(

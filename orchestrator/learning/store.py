@@ -653,7 +653,7 @@ class LearningStore:
         with self._write():
             existing = self._conn.execute(
                 "SELECT episode_id, created_at FROM cognition_episodes"
-                " WHERE run_id = ? AND task_id IS ? AND kind = ?",
+                " WHERE run_id = ? AND IFNULL(task_id, '') = IFNULL(?, '') AND kind = ?",
                 (episode.run_id, episode.task_id, episode.kind),
             ).fetchone()
             if existing is None:
