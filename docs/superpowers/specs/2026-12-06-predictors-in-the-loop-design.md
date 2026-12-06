@@ -77,7 +77,7 @@ class AdvisoryEngine:
     def __init__(self, memory: MemoryCore, registry: ModelRegistry, config: Mapping) -> None: ...
     def advisory_for(self, task: str, *, signature: str, context: Mapping | None = None) -> Optional[Advisory]
         # None when: mode off; episodes below cognitive_min_episodes in live mode;
-        # or no predictor can answer better than the prior with evidence.
+        # or the signature carries zero recorded episodes (no evidence at all).
     def render(self, advisory: Advisory, role: str) -> str
         # <predictor_advisory> block: advisory-only banner + provenance + numbers.
     def score_run(self, run_id: str, *, run_state: str, rework_total: int, human_asked: bool) -> int
@@ -90,6 +90,8 @@ class AdvisoryEngine:
 ```
 
 `advisory_for` picks models via `registry.active(name)` per predictor name, falling back to `build_baseline_stack(memory)`; the bundle records which answered. Capability ranking uses `AgentToolSelector.select` over `SelectionCandidate`s derived from the caller's context (candidate list comes from the task planner; the selector only orders it — it never invents capabilities). Human-ask is advised when calibrated confidence < `cognitive_human_ask_threshold` **and** the signature carries ≥ 1 recorded episode (a cold signature yields no advice).
+
+**Builder-check ruling (my call):** the "withheld" condition is exactly **zero recorded episodes for the signature** — not a margin over the prior. With ≥1 episode the advisory is emitted even when the calibrated value equals `PRIOR` (0.5), because the sample count and the calibrated number *are* the honest advice ("we have seen this signature once and it went well/poorly"); inventing a numeric margin (e.g. 0.55) would both suppress evidence-based advisories and be a constant no one chose. The two cold-store guards that do exist are the ones above: `cognitive_min_episodes` in live mode (the architecture doc's phase-3 gate) and zero-evidence withholding.
 
 ### 3. Store (`orchestrator/learning/store.py`)
 
