@@ -24,22 +24,35 @@ import sqlite3
 import threading
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from .models import (
     Application,
     ApplicationOutcome,
+    BenchmarkResult,
+    Episode,
+    EpisodeOutcome,
+    Experience,
+    ExperienceKind,
     LearningError,
     Lesson,
     LessonOrigin,
     LessonStatus,
+    ModelVersion,
     NotFound,
     Observation,
     PersistenceError,
+    PredictionRecord,
+    PreferencePair,
     can_transition,
     new_application_id,
+    new_benchmark_id,
+    new_episode_id,
+    new_experience_id,
     new_lesson_id,
     new_observation_id,
+    new_prediction_id,
+    new_preference_id,
     to_iso,
     utc_now,
 )
@@ -110,7 +123,109 @@ CREATE TABLE IF NOT EXISTS learning_embeddings (
 );
 CREATE INDEX IF NOT EXISTS learning_embeddings_hash
     ON learning_embeddings(text_hash);
+
+CREATE TABLE IF NOT EXISTS cognition_episodes (
+    episode_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    task_id TEXT,
+    kind TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    signature TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    role TEXT NOT NULL,
+    model_alias TEXT NOT NULL,
+    domain_pack TEXT NOT NULL,
+    request TEXT NOT NULL,
+    metrics_json TEXT NOT NULL,
+    context_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+-- IFNULL keeps the identity guard correct for run-level episodes, where
+-- task_id is NULL (SQLite treats NULLs as distinct in a plain UNIQUE index).
+CREATE UNIQUE INDEX IF NOT EXISTS cognition_episodes_identity
+    ON cognition_episodes(run_id, IFNULL(task_id, ''), kind);
+CREATE INDEX IF NOT EXISTS cognition_episodes_signature
+    ON cognition_episodes(signature, outcome);
+
+CREATE TABLE IF NOT EXISTS cognition_experiences (
+    experience_id TEXT PRIMARY KEY,
+    episode_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    source TEXT NOT NULL,
+    source_ref TEXT NOT NULL,
+    detail TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS cognition_experiences_episode
+    ON cognition_experiences(episode_id, kind, created_at);
+
+CREATE TABLE IF NOT EXISTS cognition_predictions (
+    prediction_id TEXT PRIMARY KEY,
+    episode_id TEXT NOT NULL,
+    model_name TEXT NOT NULL,
+    version TEXT NOT NULL,
+    target TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    predicted REAL NOT NULL,
+    actual REAL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS cognition_predictions_model
+    ON cognition_predictions(model_name, version, created_at);
+
+CREATE TABLE IF NOT EXISTS cognition_models (
+    model_name TEXT NOT NULL,
+    version TEXT NOT NULL,
+    status TEXT NOT NULL,
+    implementation TEXT NOT NULL,
+    artifact_json TEXT NOT NULL,
+    metrics_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    promoted_at TEXT,
+    promoted_by TEXT,
+    retired_reason TEXT,
+    PRIMARY KEY (model_name, version)
+);
+CREATE INDEX IF NOT EXISTS cognition_models_status
+    ON cognition_models(model_name, status);
+
+CREATE TABLE IF NOT EXISTS cognition_benchmarks (
+    benchmark_id TEXT PRIMARY KEY,
+    model_name TEXT NOT NULL,
+    version TEXT NOT NULL,
+    dataset_json TEXT NOT NULL,
+    metrics_json TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS cognition_benchmarks_model
+    ON cognition_benchmarks(model_name, version, created_at);
+
+CREATE TABLE IF NOT EXISTS cognition_preferences (
+    pair_id TEXT PRIMARY KEY,
+    episode_id TEXT NOT NULL,
+    target TEXT NOT NULL,
+    context_json TEXT NOT NULL,
+    chosen TEXT NOT NULL,
+    rejected TEXT NOT NULL,
+    evidence_json TEXT NOT NULL,
+    weight REAL NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS cognition_preferences_episode
+    ON cognition_preferences(episode_id, target, created_at);
 """
+
+
+_COGNITION_TABLES: Tuple[str, ...] = (
+    "cognition_episodes",
+    "cognition_experiences",
+    "cognition_predictions",
+    "cognition_models",
+    "cognition_benchmarks",
+    "cognition_preferences",
+)
 
 
 def default_db_path(state_dir: Optional[str] = None) -> Path:
@@ -127,6 +242,7 @@ class LearningStore:
         self._conn = self._connect()
         self._migrate_applications()
         self._migrate_embeddings()
+        self._migrate_cognition()
 
     # ------------------------------------------------------------ plumbing
     def _connect(self) -> sqlite3.Connection:
@@ -508,6 +624,415 @@ class LearningStore:
         # purely documentation/confirmation that the migration step ran.
         pass
 
+    def _migrate_cognition(self) -> None:
+        """Additive creation of the ``cognition_`` tables.
+
+        The tables ship inside ``_SCHEMA`` with ``CREATE TABLE IF NOT EXISTS``,
+        so any pre-existing ``learning.db`` gains them on open — no
+        ``learning_`` row is read, altered or migrated. This step makes that
+        explicit and fails loudly if the schema ever stops defining them.
+        """
+        for table in _COGNITION_TABLES:
+            row = self._conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+                (table,),
+            ).fetchone()
+            if row is None:
+                raise PersistenceError(
+                    f"cognition table '{table}' is missing from the learning schema"
+                )
+
+    # -------------------------------------------------------- cognition: episodes
+    def upsert_episode(self, episode: Episode) -> Tuple[Episode, bool]:
+        """Idempotent capture of one episode, keyed by ``(run_id, task_id, kind)``.
+
+        Insert when absent — returns ``(record, True)``; otherwise update the
+        payload in place and return ``(record, False)``. The first capture's
+        ``episode_id`` and ``created_at`` are provenance and are preserved.
+        """
+        with self._write():
+            existing = self._conn.execute(
+                "SELECT episode_id, created_at FROM cognition_episodes"
+                " WHERE run_id = ? AND task_id IS ? AND kind = ?",
+                (episode.run_id, episode.task_id, episode.kind),
+            ).fetchone()
+            if existing is None:
+                record = self._coerce_episode(
+                    {
+                        **episode.as_dict(),
+                        "episode_id": episode.episode_id or new_episode_id(),
+                        "created_at": episode.created_at or to_iso(utc_now()),
+                    }
+                )
+                self._conn.execute(
+                    "INSERT INTO cognition_episodes ("
+                    "episode_id, run_id, task_id, kind, outcome, signature, summary,"
+                    " role, model_alias, domain_pack, request, metrics_json,"
+                    " context_json, created_at"
+                    ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        record.episode_id,
+                        record.run_id,
+                        record.task_id,
+                        record.kind,
+                        record.outcome.value,
+                        record.signature,
+                        record.summary[:2000],
+                        record.role,
+                        record.model_alias,
+                        record.domain_pack,
+                        record.request[:2000],
+                        json.dumps(record.metrics),
+                        json.dumps(record.context),
+                        record.created_at,
+                    ),
+                )
+                return record, True
+            record = self._coerce_episode(
+                {
+                    **episode.as_dict(),
+                    "episode_id": str(existing["episode_id"]),
+                    "created_at": str(existing["created_at"]),
+                }
+            )
+            self._conn.execute(
+                "UPDATE cognition_episodes SET outcome = ?, signature = ?, summary = ?,"
+                " role = ?, model_alias = ?, domain_pack = ?, request = ?,"
+                " metrics_json = ?, context_json = ? WHERE episode_id = ?",
+                (
+                    record.outcome.value,
+                    record.signature,
+                    record.summary[:2000],
+                    record.role,
+                    record.model_alias,
+                    record.domain_pack,
+                    record.request[:2000],
+                    json.dumps(record.metrics),
+                    json.dumps(record.context),
+                    record.episode_id,
+                ),
+            )
+            return record, False
+
+    def episode(self, episode_id: str) -> Optional[Episode]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM cognition_episodes WHERE episode_id = ?", (episode_id,)
+            ).fetchone()
+        return self._row_to_episode(row) if row else None
+
+    def episode_for_run(self, run_id: str, kind: Optional[str] = None) -> Optional[Episode]:
+        query = "SELECT * FROM cognition_episodes WHERE run_id = ?"
+        params: List[Any] = [run_id]
+        if kind is not None:
+            query += " AND kind = ?"
+            params.append(kind)
+        query += " ORDER BY created_at DESC, rowid DESC LIMIT 1"
+        with self._lock:
+            row = self._conn.execute(query, tuple(params)).fetchone()
+        return self._row_to_episode(row) if row else None
+
+    def episodes(
+        self,
+        *,
+        limit: int = 50,
+        outcome: Optional[EpisodeOutcome] = None,
+        kind: Optional[str] = None,
+        signature: Optional[str] = None,
+    ) -> List[Episode]:
+        clauses: List[str] = []
+        params: List[Any] = []
+        if outcome is not None:
+            clauses.append("outcome = ?")
+            params.append(outcome.value)
+        if kind is not None:
+            clauses.append("kind = ?")
+            params.append(kind)
+        if signature is not None:
+            clauses.append("signature = ?")
+            params.append(signature)
+        query = "SELECT * FROM cognition_episodes"
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY created_at DESC, rowid DESC LIMIT ?"
+        params.append(max(1, int(limit)))
+        with self._lock:
+            rows = self._conn.execute(query, tuple(params)).fetchall()
+        return [self._row_to_episode(row) for row in rows]
+
+    def signature_outcomes(self, signature: str) -> List[Episode]:
+        """Every recorded outcome for one signature — the base-rate evidence."""
+
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM cognition_episodes WHERE signature = ?"
+                " ORDER BY created_at ASC, rowid ASC",
+                (signature,),
+            ).fetchall()
+        return [self._row_to_episode(row) for row in rows]
+
+    # ----------------------------------------------------- cognition: experiences
+    def insert_experience(self, experience: Experience) -> Experience:
+        record = self._coerce_experience(
+            {
+                **experience.as_dict(),
+                "experience_id": experience.experience_id or new_experience_id(),
+                "created_at": experience.created_at or to_iso(utc_now()),
+            }
+        )
+        with self._write():
+            self._conn.execute(
+                "INSERT INTO cognition_experiences ("
+                "experience_id, episode_id, kind, source, source_ref, detail,"
+                " payload_json, created_at"
+                ") VALUES (?,?,?,?,?,?,?,?)",
+                (
+                    record.experience_id,
+                    record.episode_id,
+                    record.kind.value,
+                    record.source,
+                    record.source_ref,
+                    record.detail[:2000],
+                    json.dumps(record.payload),
+                    record.created_at,
+                ),
+            )
+        return record
+
+    def experiences(
+        self, episode_id: str, *, kind: Optional[ExperienceKind] = None
+    ) -> List[Experience]:
+        query = "SELECT * FROM cognition_experiences WHERE episode_id = ?"
+        params: List[Any] = [episode_id]
+        if kind is not None:
+            query += " AND kind = ?"
+            params.append(kind.value)
+        query += " ORDER BY created_at ASC, rowid ASC"
+        with self._lock:
+            rows = self._conn.execute(query, tuple(params)).fetchall()
+        return [self._row_to_experience(row) for row in rows]
+
+    # -------------------------------------------------- cognition: model versions
+    def register_model(
+        self,
+        name: str,
+        version: str,
+        *,
+        implementation: str,
+        artifact: Optional[Mapping[str, Any]] = None,
+        metrics: Optional[Mapping[str, Any]] = None,
+    ) -> ModelVersion:
+        """Register an immutable artefact version.
+
+        Re-registering the same version is a no-op: weights, metrics and
+        status stay exactly as first registered.
+        """
+        record = ModelVersion(
+            model_name=name,
+            version=version,
+            status="registered",
+            implementation=implementation,
+            artifact=dict(artifact or {}),
+            metrics=dict(metrics or {}),
+            created_at=to_iso(utc_now()),
+        )
+        with self._write():
+            self._conn.execute(
+                "INSERT OR IGNORE INTO cognition_models ("
+                "model_name, version, status, implementation, artifact_json,"
+                " metrics_json, created_at"
+                ") VALUES (?,?,?,?,?,?,?)",
+                (
+                    record.model_name,
+                    record.version,
+                    record.status,
+                    record.implementation,
+                    json.dumps(record.artifact),
+                    json.dumps(record.metrics),
+                    record.created_at,
+                ),
+            )
+            row = self._conn.execute(
+                "SELECT * FROM cognition_models WHERE model_name = ? AND version = ?",
+                (record.model_name, record.version),
+            ).fetchone()
+        if row is None:  # pragma: no cover - just written in this transaction
+            raise PersistenceError(f"model '{name}' version '{version}' vanished after register")
+        return self._row_to_model_version(row)
+
+    def set_model_status(
+        self,
+        name: str,
+        version: str,
+        status: str,
+        *,
+        actor: str,
+        reason: Optional[str] = None,
+    ) -> ModelVersion:
+        """Move one version to a new status, recording who and why."""
+
+        now = to_iso(utc_now())
+        note = (reason or "")[:2000]
+        with self._write():
+            cursor = self._conn.execute(
+                "UPDATE cognition_models SET status = ?,"
+                " promoted_at = CASE WHEN ? = 'active' THEN ? ELSE promoted_at END,"
+                " promoted_by = CASE WHEN ? = 'active' THEN ? ELSE promoted_by END,"
+                " retired_reason = CASE WHEN ? IN ('retired', 'rejected')"
+                " THEN ? ELSE retired_reason END"
+                " WHERE model_name = ? AND version = ?",
+                (status, status, now, status, actor, status, note, name, version),
+            )
+            if cursor.rowcount != 1:
+                raise NotFound(f"unknown model '{name}' version '{version}'")
+            row = self._conn.execute(
+                "SELECT * FROM cognition_models WHERE model_name = ? AND version = ?",
+                (name, version),
+            ).fetchone()
+        if row is None:  # pragma: no cover - just written in this transaction
+            raise PersistenceError(f"model '{name}' version '{version}' vanished")
+        return self._row_to_model_version(row)
+
+    def models(self, name: Optional[str] = None) -> List[ModelVersion]:
+        if name is None:
+            query = "SELECT * FROM cognition_models ORDER BY model_name ASC, created_at ASC"
+            params: Tuple[Any, ...] = ()
+        else:
+            query = "SELECT * FROM cognition_models WHERE model_name = ? ORDER BY created_at ASC"
+            params = (name,)
+        with self._lock:
+            rows = self._conn.execute(query, params).fetchall()
+        return [self._row_to_model_version(row) for row in rows]
+
+    def active_model(self, name: str) -> Optional[ModelVersion]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM cognition_models WHERE model_name = ? AND status = 'active'"
+                " ORDER BY promoted_at DESC, rowid DESC LIMIT 1",
+                (name,),
+            ).fetchone()
+        return self._row_to_model_version(row) if row else None
+
+    # ------------------------------------------------------ cognition: predictions
+    def insert_prediction(self, prediction: PredictionRecord) -> PredictionRecord:
+        record = PredictionRecord(
+            **{
+                **prediction.as_dict(),
+                "prediction_id": prediction.prediction_id or new_prediction_id(),
+                "created_at": prediction.created_at or to_iso(utc_now()),
+            }
+        )
+        with self._write():
+            self._conn.execute(
+                "INSERT INTO cognition_predictions ("
+                "prediction_id, episode_id, model_name, version, target, subject,"
+                " predicted, actual, created_at"
+                ") VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    record.prediction_id,
+                    record.episode_id,
+                    record.model_name,
+                    record.version,
+                    record.target,
+                    record.subject,
+                    record.predicted,
+                    record.actual,
+                    record.created_at,
+                ),
+            )
+        return record
+
+    def predictions(
+        self, model_name: str, *, version: Optional[str] = None
+    ) -> List[PredictionRecord]:
+        query = "SELECT * FROM cognition_predictions WHERE model_name = ?"
+        params: List[Any] = [model_name]
+        if version is not None:
+            query += " AND version = ?"
+            params.append(version)
+        query += " ORDER BY created_at ASC, rowid ASC"
+        with self._lock:
+            rows = self._conn.execute(query, tuple(params)).fetchall()
+        return [self._row_to_prediction(row) for row in rows]
+
+    # ------------------------------------------------------- cognition: benchmarks
+    def insert_benchmark(self, benchmark: BenchmarkResult) -> BenchmarkResult:
+        record = BenchmarkResult(
+            **{
+                **benchmark.as_dict(),
+                "benchmark_id": benchmark.benchmark_id or new_benchmark_id(),
+                "created_at": benchmark.created_at or to_iso(utc_now()),
+            }
+        )
+        with self._write():
+            self._conn.execute(
+                "INSERT INTO cognition_benchmarks ("
+                "benchmark_id, model_name, version, dataset_json, metrics_json,"
+                " created_by, created_at"
+                ") VALUES (?,?,?,?,?,?,?)",
+                (
+                    record.benchmark_id,
+                    record.model_name,
+                    record.version,
+                    json.dumps(record.dataset),
+                    json.dumps(record.metrics),
+                    record.created_by,
+                    record.created_at,
+                ),
+            )
+        return record
+
+    def benchmarks(self, name: str, *, limit: int = 20) -> List[BenchmarkResult]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM cognition_benchmarks WHERE model_name = ?"
+                " ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                (name, max(1, int(limit))),
+            ).fetchall()
+        return [self._row_to_benchmark(row) for row in rows]
+
+    # ------------------------------------------------------ cognition: preferences
+    def insert_preference_pair(self, pair: PreferencePair) -> PreferencePair:
+        record = PreferencePair(
+            **{
+                **pair.as_dict(),
+                "pair_id": pair.pair_id or new_preference_id(),
+                "created_at": pair.created_at or to_iso(utc_now()),
+            }
+        )
+        with self._write():
+            self._conn.execute(
+                "INSERT INTO cognition_preferences ("
+                "pair_id, episode_id, target, context_json, chosen, rejected,"
+                " evidence_json, weight, created_at"
+                ") VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    record.pair_id,
+                    record.episode_id,
+                    record.target,
+                    json.dumps(record.context),
+                    record.chosen[:2000],
+                    record.rejected[:2000],
+                    json.dumps(list(record.evidence)),
+                    record.weight,
+                    record.created_at,
+                ),
+            )
+        return record
+
+    def preference_pairs(self, *, limit: int = 1000) -> List[PreferencePair]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM cognition_preferences ORDER BY created_at ASC, rowid ASC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+        return [self._row_to_preference(row) for row in rows]
+
+    def count_preference_pairs(self) -> int:
+        with self._lock:
+            row = self._conn.execute("SELECT COUNT(*) AS n FROM cognition_preferences").fetchone()
+        return int(row["n"]) if row else 0
+
     # ------------------------------------------------------------ row mapping
     @staticmethod
     def _row_to_observation(row: sqlite3.Row) -> Observation:
@@ -543,5 +1068,139 @@ class LearningStore:
             updated_at=row["updated_at"],
         )
 
+    # ------------------------------------------------------- cognition converters
+    @classmethod
+    def _coerce_episode(cls, data: Mapping[str, Any]) -> Episode:
+        outcome = EpisodeOutcome(str(data.get("outcome") or EpisodeOutcome.UNVERIFIED.value))
+        return Episode(
+            episode_id=str(data.get("episode_id") or ""),
+            run_id=str(data.get("run_id") or ""),
+            task_id=data.get("task_id"),
+            kind=str(data.get("kind") or ""),
+            outcome=outcome,
+            signature=str(data.get("signature") or ""),
+            summary=str(data.get("summary") or ""),
+            role=str(data.get("role") or ""),
+            model_alias=str(data.get("model_alias") or ""),
+            domain_pack=str(data.get("domain_pack") or ""),
+            request=str(data.get("request") or ""),
+            metrics=dict(data.get("metrics") or {}),
+            context=dict(data.get("context") or {}),
+            created_at=str(data.get("created_at") or ""),
+        )
 
-__all__ = ["LearningStore", "default_db_path", "Observation", "Lesson", "Application"]
+    @staticmethod
+    def _row_to_episode(row: sqlite3.Row) -> Episode:
+        return Episode(
+            episode_id=row["episode_id"],
+            run_id=row["run_id"],
+            task_id=row["task_id"],
+            kind=row["kind"],
+            outcome=EpisodeOutcome(row["outcome"]),
+            signature=row["signature"],
+            summary=row["summary"],
+            role=row["role"],
+            model_alias=row["model_alias"],
+            domain_pack=row["domain_pack"],
+            request=row["request"],
+            metrics=json.loads(row["metrics_json"] or "{}"),
+            context=json.loads(row["context_json"] or "{}"),
+            created_at=row["created_at"],
+        )
+
+    @classmethod
+    def _coerce_experience(cls, data: Mapping[str, Any]) -> Experience:
+        kind = ExperienceKind(str(data.get("kind") or ExperienceKind.EVIDENCE.value))
+        return Experience(
+            experience_id=str(data.get("experience_id") or ""),
+            episode_id=str(data.get("episode_id") or ""),
+            kind=kind,
+            source=str(data.get("source") or ""),
+            source_ref=str(data.get("source_ref") or ""),
+            detail=str(data.get("detail") or ""),
+            payload=dict(data.get("payload") or {}),
+            created_at=str(data.get("created_at") or ""),
+        )
+
+    @staticmethod
+    def _row_to_experience(row: sqlite3.Row) -> Experience:
+        return Experience(
+            experience_id=row["experience_id"],
+            episode_id=row["episode_id"],
+            kind=ExperienceKind(row["kind"]),
+            source=row["source"],
+            source_ref=row["source_ref"],
+            detail=row["detail"],
+            payload=json.loads(row["payload_json"] or "{}"),
+            created_at=row["created_at"],
+        )
+
+    @staticmethod
+    def _row_to_prediction(row: sqlite3.Row) -> PredictionRecord:
+        return PredictionRecord(
+            prediction_id=row["prediction_id"],
+            episode_id=row["episode_id"],
+            model_name=row["model_name"],
+            version=row["version"],
+            target=row["target"],
+            subject=row["subject"],
+            predicted=float(row["predicted"]),
+            actual=None if row["actual"] is None else float(row["actual"]),
+            created_at=row["created_at"],
+        )
+
+    @staticmethod
+    def _row_to_model_version(row: sqlite3.Row) -> ModelVersion:
+        return ModelVersion(
+            model_name=row["model_name"],
+            version=row["version"],
+            status=row["status"],
+            implementation=row["implementation"],
+            artifact=json.loads(row["artifact_json"] or "{}"),
+            metrics=json.loads(row["metrics_json"] or "{}"),
+            created_at=row["created_at"],
+            promoted_at=row["promoted_at"],
+            promoted_by=row["promoted_by"],
+            retired_reason=row["retired_reason"],
+        )
+
+    @staticmethod
+    def _row_to_benchmark(row: sqlite3.Row) -> BenchmarkResult:
+        return BenchmarkResult(
+            benchmark_id=row["benchmark_id"],
+            model_name=row["model_name"],
+            version=row["version"],
+            dataset=json.loads(row["dataset_json"] or "{}"),
+            metrics=json.loads(row["metrics_json"] or "{}"),
+            created_by=row["created_by"],
+            created_at=row["created_at"],
+        )
+
+    @staticmethod
+    def _row_to_preference(row: sqlite3.Row) -> PreferencePair:
+        return PreferencePair(
+            pair_id=row["pair_id"],
+            episode_id=row["episode_id"],
+            target=row["target"],
+            chosen=row["chosen"],
+            rejected=row["rejected"],
+            context=json.loads(row["context_json"] or "{}"),
+            evidence=tuple(json.loads(row["evidence_json"] or "[]")),
+            weight=float(row["weight"]),
+            created_at=row["created_at"],
+        )
+
+
+__all__ = [
+    "LearningStore",
+    "default_db_path",
+    "Application",
+    "BenchmarkResult",
+    "Episode",
+    "Experience",
+    "Lesson",
+    "ModelVersion",
+    "Observation",
+    "PredictionRecord",
+    "PreferencePair",
+]

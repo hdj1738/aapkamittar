@@ -273,6 +273,366 @@ class Application:
 
 
 # ---------------------------------------------------------------------------
+# Cognitive core — the episodic surface of the cognitive-learning plan.
+#
+# Episodes are what one run *was*; experiences are the granular facts inside
+# it. Predictions, model versions, benchmarks and preference pairs are the
+# evidence that improvement is real. All of it is advisory data: none of it
+# can pass, or block, a verification check.
+# ---------------------------------------------------------------------------
+
+
+class MemoryKind(str, Enum):
+    """The three memory types the cognitive core keeps apart on purpose."""
+
+    EPISODIC = "episodic"
+    SEMANTIC = "semantic"
+    PROCEDURAL = "procedural"
+
+    def __str__(self) -> str:
+        return self.value
+
+
+class EpisodeOutcome(str, Enum):
+    """How a run ended, mirroring the orchestrator's verdict vocabulary.
+
+    ``verified_success``/``implemented_unverified``/``partial``/
+    ``failed``/``blocked``/``cancelled`` (``orchestrator/reporting.py``)
+    map onto SUCCESS/UNVERIFIED/PARTIAL/FAILED/BLOCKED/CANCELLED here.
+    """
+
+    SUCCESS = "success"
+    UNVERIFIED = "unverified"
+    PARTIAL = "partial"
+    FAILED = "failed"
+    BLOCKED = "blocked"
+    CANCELLED = "cancelled"
+
+    def __str__(self) -> str:
+        return self.value
+
+
+class ExperienceKind(str, Enum):
+    """The granular facts one episode is made of."""
+
+    SUCCESS = "success"
+    FAILURE = "failure"
+    CORRECTION = "correction"
+    FEEDBACK = "feedback"
+    EVIDENCE = "evidence"
+
+    def __str__(self) -> str:
+        return self.value
+
+
+class FailureFamily(str, Enum):
+    """A deterministic family for a failure, derived from evidence."""
+
+    VERIFICATION_GAP = "verification_gap"
+    PERMISSION_DENIED = "permission_denied"
+    REWORK_LOOP = "rework_loop"
+    UNKNOWN = "unknown"
+
+    def __str__(self) -> str:
+        return self.value
+
+
+def new_episode_id() -> str:
+    return f"EPI-{uuid.uuid4().hex[:12]}"
+
+
+def new_experience_id() -> str:
+    return f"EXP-{uuid.uuid4().hex[:12]}"
+
+
+def new_prediction_id() -> str:
+    return f"PRD-{uuid.uuid4().hex[:12]}"
+
+
+def new_benchmark_id() -> str:
+    return f"BEN-{uuid.uuid4().hex[:12]}"
+
+
+def new_preference_id() -> str:
+    return f"PREF-{uuid.uuid4().hex[:12]}"
+
+
+@dataclass(frozen=True)
+class Episode:
+    """One attempt at one task — the unit the cognitive core learns from.
+
+    ``(run_id, task_id, kind)`` identifies an episode: a re-capture of the
+    same run updates that row instead of adding a duplicate.
+    """
+
+    episode_id: str
+    run_id: str
+    task_id: Optional[str]
+    kind: str
+    outcome: EpisodeOutcome
+    signature: str
+    summary: str
+    role: str
+    model_alias: str
+    domain_pack: str
+    request: str
+    metrics: Mapping[str, Any] = field(default_factory=dict)
+    context: Mapping[str, Any] = field(default_factory=dict)
+    created_at: str = ""
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            "episode_id": self.episode_id,
+            "run_id": self.run_id,
+            "task_id": self.task_id,
+            "kind": self.kind,
+            "outcome": self.outcome.value,
+            "signature": self.signature,
+            "summary": self.summary,
+            "role": self.role,
+            "model_alias": self.model_alias,
+            "domain_pack": self.domain_pack,
+            "request": self.request,
+            "metrics": dict(self.metrics),
+            "context": dict(self.context),
+            "created_at": self.created_at,
+        }
+
+
+@dataclass(frozen=True)
+class Experience:
+    """One granular fact inside an episode (a success, a failure, ...)."""
+
+    experience_id: str
+    episode_id: str
+    kind: ExperienceKind
+    source: str
+    source_ref: str
+    detail: str
+    payload: Mapping[str, Any] = field(default_factory=dict)
+    created_at: str = ""
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            "experience_id": self.experience_id,
+            "episode_id": self.episode_id,
+            "kind": self.kind.value,
+            "source": self.source,
+            "source_ref": self.source_ref,
+            "detail": self.detail,
+            "payload": dict(self.payload),
+            "created_at": self.created_at,
+        }
+
+
+@dataclass(frozen=True)
+class SemanticFact:
+    """A validated fact derived from episodes — never a raw observation."""
+
+    fact_id: str
+    signature: str
+    statement: str
+    confidence: float
+    sample_size: int
+    #: Where the fact came from (lessons, signature statistics, ...).
+    source: str = "episodes"
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            "fact_id": self.fact_id,
+            "signature": self.signature,
+            "statement": self.statement,
+            "confidence": self.confidence,
+            "sample_size": self.sample_size,
+            "source": self.source,
+        }
+
+
+@dataclass(frozen=True)
+class ProceduralStrategy:
+    """A how-to-when trace from successful episodes — advisory, never policy."""
+
+    strategy_id: str
+    signature: str
+    trigger: str
+    steps: Tuple[str, ...] = ()
+    evidence_runs: Tuple[str, ...] = ()
+    confidence: float = 0.0
+    sample_size: int = 0
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            "strategy_id": self.strategy_id,
+            "signature": self.signature,
+            "trigger": self.trigger,
+            "steps": list(self.steps),
+            "evidence_runs": list(self.evidence_runs),
+            "confidence": self.confidence,
+            "sample_size": self.sample_size,
+        }
+
+
+@dataclass(frozen=True)
+class RetrievalResult:
+    """What ``MemoryCore.retrieve`` returned, and by which path.
+
+    ``source`` is ``"embedding"`` or ``"token"``; ``fallback`` is True when
+    the embedding path was unavailable and token matching answered instead.
+    """
+
+    query: str
+    source: str
+    items: Tuple[Any, ...] = ()
+    fallback: bool = False
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            "query": self.query,
+            "source": self.source,
+            "items": list(self.items),
+            "fallback": self.fallback,
+        }
+
+
+@dataclass(frozen=True)
+class PredictionRecord:
+    """What a model predicted for an episode; ``actual`` is scored later."""
+
+    prediction_id: str
+    episode_id: str
+    model_name: str
+    version: str
+    target: str
+    subject: str
+    predicted: float
+    actual: Optional[float] = None
+    created_at: str = ""
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            "prediction_id": self.prediction_id,
+            "episode_id": self.episode_id,
+            "model_name": self.model_name,
+            "version": self.version,
+            "target": self.target,
+            "subject": self.subject,
+            "predicted": self.predicted,
+            "actual": self.actual,
+            "created_at": self.created_at,
+        }
+
+
+@dataclass(frozen=True)
+class ModelVersion:
+    """One immutable model artefact. Promotion and rollback are status rows."""
+
+    model_name: str
+    version: str
+    status: str = "registered"
+    implementation: str = ""
+    artifact: Mapping[str, Any] = field(default_factory=dict)
+    metrics: Mapping[str, Any] = field(default_factory=dict)
+    created_at: str = ""
+    promoted_at: Optional[str] = None
+    promoted_by: Optional[str] = None
+    retired_reason: Optional[str] = None
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            "model_name": self.model_name,
+            "version": self.version,
+            "status": self.status,
+            "implementation": self.implementation,
+            "artifact": dict(self.artifact),
+            "metrics": dict(self.metrics),
+            "created_at": self.created_at,
+            "promoted_at": self.promoted_at,
+            "promoted_by": self.promoted_by,
+            "retired_reason": self.retired_reason,
+        }
+
+
+@dataclass(frozen=True)
+class BenchmarkResult:
+    """One scored run of one model version against held-out cases.
+
+    ``dataset`` pins the reproducibility record (seed, dataset hash, code
+    version) so "better" is always a claim about the same evidence.
+    """
+
+    benchmark_id: str
+    model_name: str
+    version: str
+    dataset: Mapping[str, Any] = field(default_factory=dict)
+    metrics: Mapping[str, Any] = field(default_factory=dict)
+    created_by: str = "cat"
+    created_at: str = ""
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            "benchmark_id": self.benchmark_id,
+            "model_name": self.model_name,
+            "version": self.version,
+            "dataset": dict(self.dataset),
+            "metrics": dict(self.metrics),
+            "created_by": self.created_by,
+            "created_at": self.created_at,
+        }
+
+
+@dataclass(frozen=True)
+class PreferencePair:
+    """One ``chosen``/``rejected`` pair for preference learning."""
+
+    pair_id: str
+    episode_id: str
+    target: str
+    chosen: str
+    rejected: str
+    context: Mapping[str, Any] = field(default_factory=dict)
+    evidence: Tuple[str, ...] = ()
+    weight: float = 1.0
+    created_at: str = ""
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            "pair_id": self.pair_id,
+            "episode_id": self.episode_id,
+            "target": self.target,
+            "context": dict(self.context),
+            "chosen": self.chosen,
+            "rejected": self.rejected,
+            "evidence": list(self.evidence),
+            "weight": self.weight,
+            "created_at": self.created_at,
+        }
+
+
+@dataclass(frozen=True)
+class EvalCase:
+    """One held-out case for :class:`BenchmarkResult`."""
+
+    case_id: str
+    episode_id: str
+    target: str
+    subject: str
+    context: Mapping[str, Any] = field(default_factory=dict)
+    expected: float = 0.0
+    created_at: str = ""
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            "case_id": self.case_id,
+            "episode_id": self.episode_id,
+            "target": self.target,
+            "subject": self.subject,
+            "context": dict(self.context),
+            "expected": self.expected,
+            "created_at": self.created_at,
+        }
+
+
+# ---------------------------------------------------------------------------
 # Validation
 # ---------------------------------------------------------------------------
 
