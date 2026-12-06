@@ -21,7 +21,11 @@ import json
 import sys
 from typing import Any, Dict, Optional, Sequence
 
+from .curation import PreferenceCurator
 from .engine import LearningEngine
+from .evaluation import Benchmark, ModelRegistry
+from .interfaces import build_baseline_stack
+from .memory import MemoryCore
 from .models import LearningError, ValidationError
 from .store import LearningStore, default_db_path
 
@@ -135,6 +139,98 @@ def _cmd_retire(args: argparse.Namespace) -> int:
     return 0
 
 
+def _memory(args: argparse.Namespace) -> MemoryCore:
+    return MemoryCore(_engine(args).store)
+
+
+def _cmd_episodes(args: argparse.Namespace) -> int:
+    memory = _memory(args)
+    episodes = memory.episodes(limit=args.limit, signature=args.signature)
+    _emit([item.as_dict() for item in episodes], args.json)
+    return 0
+
+
+def _cmd_episode(args: argparse.Namespace) -> int:
+    memory = _memory(args)
+    episode = memory.episode(args.episode_id)
+    if episode is None:
+        print(f"error: unknown episode '{args.episode_id}'", file=sys.stderr)
+        return 2
+    payload = {
+        "episode": episode.as_dict(),
+        "experiences": [item.as_dict() for item in memory.experiences(episode.episode_id)],
+    }
+    _emit(payload, args.json)
+    return 0
+
+
+def _cmd_memories(args: argparse.Namespace) -> int:
+    memory = _memory(args)
+    payload = {
+        "semantic": [item.as_dict() for item in memory.semantic_memory(limit=args.limit)],
+        "procedural": [item.as_dict() for item in memory.procedural_memory(limit=args.limit)],
+    }
+    _emit(payload, args.json)
+    return 0
+
+
+def _cmd_models(args: argparse.Namespace) -> int:
+    versions = ModelRegistry(_engine(args).store).history(args.name)
+    _emit([item.as_dict() for item in versions], args.json)
+    return 0
+
+
+def _cmd_benchmark(args: argparse.Namespace) -> int:
+    memory = _memory(args)
+    registry = ModelRegistry(memory.store)
+    stack = build_baseline_stack(memory)
+    model = stack.get(args.name)
+    if model is None:
+        print(f"error: no baseline model named '{args.name}'", file=sys.stderr)
+        return 2
+    result = registry.benchmark(args.name, args.version, model, Benchmark(memory).cases())
+    _emit(result.as_dict(), args.json)
+    return 0
+
+
+def _cmd_promote(args: argparse.Namespace) -> int:
+    registry = ModelRegistry(_engine(args).store)
+    promoted = registry.promote(
+        args.name, args.version, actor=args.actor or "cat", min_gain=args.min_gain
+    )
+    _emit(promoted.as_dict(), args.json)
+    return 0
+
+
+def _cmd_rollback(args: argparse.Namespace) -> int:
+    registry = ModelRegistry(_engine(args).store)
+    restored = registry.rollback(
+        args.name, actor=args.actor or "cat", reason=args.reason or ""
+    )
+    _emit(restored.as_dict(), args.json)
+    return 0
+
+
+def _cmd_export_preferences(args: argparse.Namespace) -> int:
+    curator = PreferenceCurator(_memory(args))
+    pairs = curator.collect()
+    count = curator.export_jsonl(pairs, args.path)
+    report = curator.validate(pairs)
+    _emit(
+        {
+            "exported": count,
+            "path": str(args.path),
+            "validation": {
+                "ok": report.ok,
+                "reasons": list(report.reasons),
+                "pair_count": report.pair_count,
+            },
+        },
+        args.json,
+    )
+    return 0
+
+
 def _add_json(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--json",
@@ -194,6 +290,55 @@ def _parser() -> argparse.ArgumentParser:
     retire.add_argument("--actor", default=None)
     retire.set_defaults(func=_cmd_retire)
     _add_json(retire)
+
+    episodes = subparsers.add_parser("episodes", help="list captured episodes")
+    episodes.add_argument("--limit", type=int, default=50)
+    episodes.add_argument("--signature", default=None)
+    episodes.set_defaults(func=_cmd_episodes)
+    _add_json(episodes)
+
+    episode = subparsers.add_parser("episode", help="one episode with its experiences")
+    episode.add_argument("episode_id")
+    episode.set_defaults(func=_cmd_episode)
+    _add_json(episode)
+
+    memories = subparsers.add_parser("memories", help="semantic and procedural memory")
+    memories.add_argument("--limit", type=int, default=20)
+    memories.set_defaults(func=_cmd_memories)
+    _add_json(memories)
+
+    models = subparsers.add_parser("models", help="list registered model versions")
+    models.add_argument("name", nargs="?", default=None)
+    models.set_defaults(func=_cmd_models)
+    _add_json(models)
+
+    benchmark = subparsers.add_parser("benchmark", help="score a version on held-out cases")
+    benchmark.add_argument("name")
+    benchmark.add_argument("version")
+    benchmark.set_defaults(func=_cmd_benchmark)
+    _add_json(benchmark)
+
+    promote = subparsers.add_parser("promote", help="promote a benchmarked version")
+    promote.add_argument("name")
+    promote.add_argument("version")
+    promote.add_argument("--actor", default=None)
+    promote.add_argument("--min-gain", type=float, default=0.01)
+    promote.set_defaults(func=_cmd_promote)
+    _add_json(promote)
+
+    rollback = subparsers.add_parser("rollback", help="restore the previous version")
+    rollback.add_argument("name")
+    rollback.add_argument("--actor", default=None)
+    rollback.add_argument("--reason", default=None)
+    rollback.set_defaults(func=_cmd_rollback)
+    _add_json(rollback)
+
+    export = subparsers.add_parser(
+        "export-preferences", help="write the curated preference dataset as JSONL"
+    )
+    export.add_argument("path")
+    export.set_defaults(func=_cmd_export_preferences)
+    _add_json(export)
 
     return parser
 

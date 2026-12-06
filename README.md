@@ -64,6 +64,7 @@ creates and [`docs/learning.md`](docs/learning.md) for the self-learning loop
 | `orchestrator/file_activity.py` | File activity from events + read-only Git inspection |
 | `orchestrator/dashboard_files_ui.py` | File activity explorer tab |
 | `orchestrator/run_report.py` | The end-of-run report the operator keeps |
+| `orchestrator/learning/` | Evidence-based learning core: lessons, cognitive memory (episodes/experiences), interfaces, registry |
 | `mcp_governance/` | Permission manifest, interceptor, stdio proxy, trusted launcher |
 | `litellm/` | Gateway aliases, routing policy, validation |
 | `tests/` | Governance, launcher, proxy, orchestrator, dashboard, HITL and conflict tests |
@@ -401,6 +402,23 @@ lessons into the planner prompt as advisory notes. Every application is recorded
 and scored, so "the lesson helped" is a fact, not a claim. See
 [`docs/learning.md`](docs/learning.md) for the loop, safeguards and CLI
 (`python -m orchestrator.learning list|show|validate|propose|retire`).
+
+**Cognitive learning core** — every finished run is also captured as one
+episode with its granular experiences (successes, failures, rework, approvals,
+evidence) in the additive `cognition_` tables of `learning.db`, read-only from
+`state.db` and fail-soft: a broken memory degrades the capture, never the run.
+Three memory types are kept apart — episodic (what happened), semantic
+(validated lessons plus real per-signature base rates), procedural (traces from
+successful episodes) — retrieval answers via an embedding provider when
+configured and deterministic token overlap otherwise, and predictor advice is
+advisory-only, exactly like validated lessons. Model versions are immutable
+artefacts: a benchmark (accuracy, Brier, calibration error, on held-out runs,
+seed + dataset hash + code version pinned) is the only thing allowed to say
+"better", promotion requires a measured gain, and rollback is an audited status
+change. See [`docs/cognitive-architecture.md`](docs/cognitive-architecture.md)
+for the architecture, invariants and phase gates, and the CLI
+(`python -m orchestrator.learning episodes|episode <id>|memories|models|
+benchmark|promote|rollback|export-preferences`) for inspecting all of it.
 
 **Modular domain expansion** — domain behaviour arrives as versioned packs
 under `domains/`: task types, validation rules, acceptance templates,

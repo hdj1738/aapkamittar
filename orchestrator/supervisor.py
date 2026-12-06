@@ -636,6 +636,47 @@ class Supervisor:
                 role="orchestrator",
             )
 
+    def _capture_experience(self, run_id: str, log: EventLog) -> None:
+        """Capture this run as one cognitive episode, advisory and fail-soft.
+
+        Runs immediately after ``_capture_learning`` and mirrors it exactly:
+        the episode is evidence for future runs, never a gate on this one.
+        A non-terminal or unreadable run captures nothing; a broken memory
+        is logged as ``cognition_capture_failed`` and never changes the run's
+        outcome.
+        """
+
+        engine = self._learning_engine()
+        if engine is None:
+            return
+        try:
+            from .learning.experience import ExperienceCollector
+            from .learning.memory import MemoryCore
+
+            memory = MemoryCore(engine.store)
+            collector = ExperienceCollector(memory, self.store)
+            episode = collector.capture_if_new(run_id)
+            if episode is None:
+                return
+            log.info(
+                "cognition_episode_captured",
+                f"episode {episode.episode_id} captured from run {run_id}"
+                f" ({episode.outcome})",
+                role="orchestrator",
+                data={
+                    "episode_id": episode.episode_id,
+                    "signature": episode.signature,
+                    "outcome": str(episode.outcome),
+                    "experiences": len(memory.experiences(episode.episode_id)),
+                },
+            )
+        except Exception as exc:
+            log.warn(
+                "cognition_capture_failed",
+                f"experience capture failed: {type(exc).__name__}: {exc}",
+                role="orchestrator",
+            )
+
     def _record_lesson_outcomes(self, run_id: str, log: EventLog) -> None:
         """Record what the applied lessons did for this run, by a fixed rule."""
 
@@ -734,6 +775,7 @@ class Supervisor:
             )
             self._handle_error(run_id, wrapped, log)
         self._capture_learning(run_id, log)
+        self._capture_experience(run_id, log)
         self._record_lesson_outcomes(run_id, log)
         return self._result(run_id)
 
