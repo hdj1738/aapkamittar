@@ -1106,11 +1106,18 @@ class LearningStore:
             params.append(outcome)
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
-        query += " ORDER BY created_at ASC, rowid ASC LIMIT ?"
+        query += " ORDER BY created_at DESC, rowid DESC LIMIT ?"
         params.append(max(1, int(limit)))
         with self._lock:
             rows = self._conn.execute(query, tuple(params)).fetchall()
         return [self._row_to_cognition_application(row) for row in rows]
+
+    def count_episodes(self) -> int:
+        """How many episodes the store holds — the maturity gate's count."""
+
+        with self._lock:
+            row = self._conn.execute("SELECT COUNT(*) AS n FROM cognition_episodes").fetchone()
+        return int(row["n"]) if row else 0
 
     def set_cognition_application_outcome(
         self,

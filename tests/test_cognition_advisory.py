@@ -248,6 +248,36 @@ class AdvisoryEngineTest(unittest.TestCase):
             ],
         )
 
+    def test_live_floor_does_not_depend_on_fetching_episodes(self) -> None:
+        # The maturity gate counts the store; it must not fetch rows (and must
+        # not break if listing episodes is unavailable).
+        self._episodes("sig:a", 5, 0)
+        engine = AdvisoryEngine(
+            self.memory,
+            self.registry,
+            _config(cognitive_advisory_mode="live", cognitive_min_episodes=5),
+        )
+
+        def exploding(*args: Any, **kwargs: Any) -> List[Episode]:
+            raise RuntimeError("episode listing is broken")
+
+        original = self.memory.episodes
+        self.memory.episodes = exploding  # type: ignore[method-assign]
+        try:
+            advisory = engine.advisory_for("counter component", signature="sig:a")
+        finally:
+            self.memory.episodes = original  # type: ignore[method-assign]
+        self.assertIsNotNone(advisory)
+
+    def test_applications_are_listed_newest_first(self) -> None:
+        engine = AdvisoryEngine(self.memory, self.registry, _config(mode="shadow"))
+        self._episodes("sig:a", 1, 0)
+        engine.advisory_for("first task", signature="sig:a", run_id="RUN-1")
+        engine.advisory_for("second task", signature="sig:a", run_id="RUN-2")
+        rows = self.store.cognition_applications(limit=10)
+        self.assertEqual(rows[0]["run_id"], "RUN-2")
+        self.assertEqual(rows[-1]["run_id"], "RUN-1")
+
     def test_render_is_advisory_and_carries_provenance(self) -> None:
         self._episodes("sig:a", 2, 6)
         engine = AdvisoryEngine(

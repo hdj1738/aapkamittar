@@ -142,8 +142,10 @@ class AdvisoryEngine:
         samples = len(episodes)
         if self._mode is AdvisoryMode.LIVE:
             floor = int(self._config.get(_MIN_EPISODES_KEY, 200) or 0)
-            recorded = self._memory.episodes(limit=max(floor, 1))
-            if len(recorded) < floor:
+            # The maturity gate counts the whole store: it is about how much
+            # experience exists at all, not about this signature (the
+            # zero-evidence rule below covers a cold signature).
+            if self._memory.store.count_episodes() < floor:
                 return None
         if samples == 0:
             return None
@@ -232,6 +234,10 @@ class AdvisoryEngine:
 
         if max_rework <= 0:
             return 0 if floor <= 0 else None
+        # Intentional inversion: LOW calibrated confidence means "we are
+        # uncertain about this signature", so the run escalates to a human
+        # sooner rather than burning attempts on a shaky path. High
+        # confidence earns the full rework budget.
         raw = math.ceil(confidence * max_rework)
         return max(floor, min(max_rework, raw))
 

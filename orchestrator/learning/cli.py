@@ -220,6 +220,25 @@ def _cmd_applications(args: argparse.Namespace) -> int:
     return 0
 
 
+def _human_asked(state_dir: str, run_id: str) -> bool:
+    """Whether an accepted human assignment exists for *run_id*.
+
+    The same lookup the supervisor's ``_score_advisory`` performs, so the
+    CLI re-scores the human-ask rows against reality instead of assuming no
+    human was involved.
+    """
+
+    from ..human_tasks.service import AssignmentService
+    from ..human_tasks.store import AssignmentStore
+    from ..human_tasks.store import default_db_path as assignments_db_path
+
+    try:
+        service = AssignmentService(AssignmentStore(str(assignments_db_path(state_dir))))
+        return bool(service.list_assignments(status="accepted", linked_run_id=run_id))
+    except Exception:  # noqa: BLE001 - unknown is not an error here
+        return False
+
+
 def _cmd_score(args: argparse.Namespace) -> int:
     from ..store import Store as StateStore
 
@@ -240,7 +259,10 @@ def _cmd_score(args: argparse.Namespace) -> int:
         state = ""
     rework_total = sum(int(item.get("rework") or 0) for item in subtasks)
     scored = engine.score_run(
-        args.run_id, state=state, rework_total=rework_total, human_asked=False
+        args.run_id,
+        state=state,
+        rework_total=rework_total,
+        human_asked=_human_asked(state_dir, args.run_id),
     )
     _emit({"run_id": args.run_id, "scored": scored}, args.json)
     return 0

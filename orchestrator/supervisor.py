@@ -793,6 +793,11 @@ class Supervisor:
         An advisory can only tighten — ``min(config.max_rework, cap)`` — so the
         configured policy limit is never weakened. Any advisory failure keeps
         the policy limit unchanged.
+
+        The advisory is computed fresh from this decision's failure reasons,
+        so its signature can differ from the planning-time advisory's (the
+        applications table keeps both decisions' rows; ``recorded(run_id)``
+        shows the planning-time one).
         """
 
         policy = self.config.max_rework

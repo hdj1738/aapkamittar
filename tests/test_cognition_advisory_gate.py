@@ -339,6 +339,24 @@ class AdvisoryGateTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(len(json.loads(buffer.getvalue())), len(rows))
 
+    def test_cli_human_asked_sees_the_accepted_assignment(self) -> None:
+        from orchestrator.learning import cli
+
+        orchestrator = self._orchestrator(self._plan())
+        self._live(orchestrator)
+        store = self._learning(orchestrator)
+        self._seed_low_confidence(store, 0, 3)
+        first = orchestrator.run_task(
+            "Write the pytest suite for the Counter component", quiet=True
+        )
+        run_id = first["run"]["run_id"]
+        state_dir = str(orchestrator.config.state_dir)
+        self.assertFalse(cli._human_asked(state_dir, run_id))
+        service = self._service(orchestrator)
+        assignment = service.waiting_on(run_id)[0]
+        self._accept(service, assignment.assignment_id)
+        self.assertTrue(cli._human_asked(state_dir, run_id))
+
     # ----------------------------------------------------------------- events
     def _events(self, orchestrator: Any, run_id: str) -> List[Dict[str, Any]]:
         state = Store(str(orchestrator.config.db_path()))
