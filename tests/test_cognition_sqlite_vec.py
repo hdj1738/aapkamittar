@@ -10,12 +10,15 @@ durable backend that works there — no optional package is involved.
 
 from __future__ import annotations
 
+import json
+import sqlite3
 import tempfile
 import threading
 import unittest
 from pathlib import Path
 from typing import List, Sequence, Tuple
 
+from orchestrator.learning.models import Lesson, LessonOrigin, LessonStatus
 from orchestrator.learning.store import LearningStore
 from orchestrator.learning.vector import DurableVectorIndex, VectorUnavailable
 
@@ -111,6 +114,71 @@ class DurableVectorIndexTest(unittest.TestCase):
         self.index.drop()
         self.assertEqual(self.index.count(), 0)
         self.assertEqual(self.index.search([1.0, 0.0], limit=5), [])
+
+    def test_each_row_keeps_its_own_payload_and_model(self) -> None:
+        self.index.upsert(
+            ["a", "b"],
+            [[1.0, 0.0], [0.0, 1.0]],
+            [{"key": "a", "text": "first", "model": "m-one"}, {"key": "b", "text": "second"}],
+        )
+        rows = {
+            row["key"]: (row["model"], row["payload_json"])
+            for row in self.store._conn.execute(
+                "SELECT key, model, payload_json FROM cognition_vectors ORDER BY key"
+            ).fetchall()
+        }
+        self.assertEqual(rows["a"][0], "m-one")
+        self.assertEqual(json.loads(rows["a"][1])["text"], "first")
+        self.assertEqual(rows["b"][0], "")
+        self.assertEqual(json.loads(rows["b"][1])["text"], "second")
+
+
+class PhaseOneMigrationTest(unittest.TestCase):
+    """Review Focus: a pre-phase-2 ``learning.db`` gains the table on open."""
+
+    def setUp(self) -> None:
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.path = str(Path(self._dir.name) / "learning.db")
+        store = LearningStore(self.path)
+        store.insert_lesson(
+            Lesson(
+                lesson_id="",
+                situation="old row",
+                recommended_action="keep",
+                signature="old:sig",
+                status=LessonStatus.VALIDATED,
+                origin=LessonOrigin.HUMAN_CONFIRMED,
+                confidence=0.9,
+                sample_size=3,
+                evidence_runs=("RUN-OLD",),
+                scope="",
+                not_applicable_when="",
+                limitations="",
+                created_at="",
+                updated_at="",
+            )
+        )
+        store.close()
+        # Simulate the phase-1 schema: the vector table does not exist yet.
+        conn = sqlite3.connect(self.path)
+        conn.execute("DROP TABLE cognition_vectors")
+        conn.commit()
+        conn.close()
+
+    def test_reopen_adds_the_vector_table_and_keeps_legacy_rows(self) -> None:
+        store = LearningStore(self.path)
+        try:
+            index = DurableVectorIndex(store)
+            index.upsert(["k"], [[1.0, 0.0]], [{"key": "k"}])
+            legacy = store._conn.execute(
+                "SELECT COUNT(*) FROM learning_lessons WHERE signature = 'old:sig'"
+            ).fetchone()[0]
+            self.assertEqual(legacy, 1)
+            self.assertEqual(index.count(), 1)
+            self.assertEqual([key for key, _ in index.search([1.0, 0.0])], ["k"])
+        finally:
+            store.close()
 
 
 if __name__ == "__main__":

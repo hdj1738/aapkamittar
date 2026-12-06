@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Sequence, Tuple
 from . import embeddings
 from .engine import _words as _tokens
 from .memory import MemoryCore
-from .models import Episode, MemoryKind
+from .models import Episode
 
 #: The report's shape is a contract; keep these lists in one place.
 _PATH_NAMES: Tuple[str, str, str] = ("token", "embedding", "vector")
@@ -43,7 +43,7 @@ class RecallBenchmark:
             for episode in episodes
             if (episode.request or episode.summary)
         ]
-        candidates = self._memory._candidates(tuple(MemoryKind))
+        candidates = self._memory.candidates()
         hits: Dict[str, List[bool]] = {name: [] for name in _PATH_NAMES}
         for episode_key, query_text in queries:
             wanted_tokens = set(_tokens(query_text))

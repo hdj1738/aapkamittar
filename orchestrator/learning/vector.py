@@ -202,6 +202,10 @@ class DurableVectorIndex:
         match = self._NAME.match(table)
         if match is None or match.group(0) != table:
             raise VectorUnavailable(f"invalid vector index table name '{table}'")
+        # The table name is the one caller-controlled identifier in every SQL
+        # string below; the regex above is the whole validation (no quotes,
+        # no spaces, no punctuation), so interpolating it cannot inject SQL.
+        # Values are always bound parameters.
         self._store = store
         self._table = table
 
@@ -239,16 +243,15 @@ class DurableVectorIndex:
         if dim <= 0:
             raise VectorUnavailable("cannot index a zero-dimension vector")
         stored = self._stored_dim()
-        payload = prepared[0][2]
-        model = str(payload.get("model", "")) if isinstance(payload, dict) else ""
-        encoded = json.dumps(payload, default=str, sort_keys=True)
         with self._store._write():
             conn = self._store._conn
             if stored is not None and stored != dim:
                 # A different model dimension: old rows cannot score against
                 # the new one, so the index starts clean (the caller re-syncs).
                 self._drop_locked()
-            for key, vector, _payload in prepared:
+            for key, vector, payload in prepared:
+                model = str(payload.get("model", "")) if isinstance(payload, dict) else ""
+                encoded = json.dumps(payload, default=str, sort_keys=True)
                 conn.execute(
                     f"INSERT OR REPLACE INTO {self._table}"
                     " (key, model, payload_json, dim, vector, created_at)"

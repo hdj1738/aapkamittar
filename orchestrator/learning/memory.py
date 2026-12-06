@@ -288,6 +288,16 @@ class MemoryCore:
                 seen.append(kind)
         return tuple(seen)
 
+    def candidates(self, kinds: Optional[Sequence[Any]] = None) -> List[Tuple[str, str, Any]]:
+        """The retrieval candidate set: ``(key, text, item)`` per memory row.
+
+        The same set ``retrieve`` and ``index`` rank over, exposed so tools
+        that score retrieval (e.g. the recall benchmark) rank exactly what
+        retrieval sees.
+        """
+
+        return self._candidates(self._resolve_kinds(kinds))
+
     def _candidates(self, wanted: Tuple[MemoryKind, ...]) -> List[Tuple[str, str, Any]]:
         candidates: List[Tuple[str, str, Any]] = []
         if MemoryKind.EPISODIC in wanted:
