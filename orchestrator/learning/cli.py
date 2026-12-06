@@ -28,6 +28,7 @@ from .evaluation import Benchmark, ModelRegistry
 from .interfaces import build_baseline_stack
 from .memory import MemoryCore
 from .models import LearningError, MemoryKind, ValidationError
+from .recall import RecallBenchmark
 from .store import LearningStore, default_db_path
 from .vector import DurableVectorIndex, LiteLLMEmbeddingProvider
 
@@ -170,6 +171,15 @@ def _cmd_retrieve(args: argparse.Namespace) -> int:
         for item in result.items
     ]
     _emit(payload, args.json)
+    return 0
+
+
+def _cmd_recall(args: argparse.Namespace) -> int:
+    memory = _memory(args, embed=not getattr(args, "no_embed", False))
+    if memory.embedding_index_available():
+        memory.index()
+    report = RecallBenchmark(memory).run(k=args.k, limit=args.limit)
+    _emit(report, args.json)
     return 0
 
 
@@ -329,6 +339,20 @@ def _parser() -> argparse.ArgumentParser:
     )
     retrieve.set_defaults(func=_cmd_retrieve)
     _add_json(retrieve)
+
+    recall = subparsers.add_parser(
+        "recall", help="score token, embedding and vector retrieval recall@k"
+    )
+    recall.add_argument("--k", type=int, default=5)
+    recall.add_argument("--limit", type=int, default=20)
+    recall.add_argument(
+        "--no-embed",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="score token matching only, even with LEARNING_EMBEDDING_MODEL set",
+    )
+    recall.set_defaults(func=_cmd_recall)
+    _add_json(recall)
 
     episodes = subparsers.add_parser("episodes", help="list captured episodes")
     episodes.add_argument("--limit", type=int, default=50)

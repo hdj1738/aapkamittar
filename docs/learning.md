@@ -120,6 +120,12 @@ the replay API:
   episodes — and the vectors persist inside ``learning.db`` (table
   ``cognition_vectors``, fp32-packed), so retrieval quality survives restarts
   with no second authoritative store.
+- ``python -m orchestrator.learning recall --json`` scores retrieval quality:
+  recall@k for the token, batch-embedding and vector-index paths over the
+  same recorded episodes (a query is an episode's own request; it counts as a
+  hit when that episode lands in the path's top-k among all candidates). The
+  three numbers are directly comparable — same episodes, same candidate set,
+  same k.
 
 Everything above is implemented. Nothing on this list is outstanding.
 
