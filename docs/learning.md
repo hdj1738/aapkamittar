@@ -116,7 +116,30 @@ the replay API:
   768-dim, local, free). Enable it with ``LEARNING_EMBEDDING_MODEL=nomic-embed``
   once the model is pulled (``ollama pull nomic-embed-text``) and the Ollama
   server is running. No paid provider and no quota is involved.
-- Memory is indexed with ``MemoryCore.index()`` — or any run that captures
+## Predictor advisories (phase 3)
+
+- Advisories are gated by ``cognitive_advisory_mode`` (default ``off``):
+  ``off`` — phase-2 behaviour, byte for byte; ``shadow`` — advisories are
+  computed, recorded and scored but never injected; ``live`` — the advisory
+  block is appended to QA/auditor prompts, a low-confidence signature may
+  lower the rework limit within ``[cognitive_rework_floor, max_rework]``, and
+  a human-ask advisory creates a real Assigned-to-Human assignment so the run
+  pauses through the normal acceptance flow. Live mode also requires
+  ``cognitive_min_episodes`` (default 200) recorded episodes before any
+  advisory is given.
+- Every advisory is advisory-only: it can never change a verdict, a permission
+  or a capability rule, and a broken advisory engine degrades to "no advisory"
+  without failing the run. Each advisory and application carries its
+  provenance (model name + version).
+- CLI: ``advisory <task> --signature X --json`` (the current bundle, read-only),
+  ``applications [--run RUN] [--outcome helped|neutral|hurt|unknown] --json``
+  (every recorded advisory application with its scored outcome),
+  ``score <run_id>`` (re-score a run's applications, idempotent).
+- Scoring uses the same fixed rule as lessons: completed without rework →
+  helped, completed after rework → neutral, failed/rejected → hurt,
+  undecidable → unknown.
+
+## Cognitive core retrieval (phase 2)
   episodes — and the vectors persist inside ``learning.db`` (table
   ``cognition_vectors``, fp32-packed), so retrieval quality survives restarts
   with no second authoritative store.

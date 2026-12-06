@@ -419,7 +419,118 @@ class Supervisor:
                 continue
             self.store.set_subtask_state(run_id, task_id, "BLOCKED", reason)
             self.store.save_subtask_results(run_id, task_id, last_error=reason)
+        self._advisory_human_asks(run_id, subtasks, waiting, log)
         return waiting, blocked
+
+    def _advisory_human_asks(
+        self,
+        run_id: str,
+        subtasks: Sequence[Dict[str, Any]],
+        waiting: Dict[str, Any],
+        log: EventLog,
+    ) -> None:
+        """Add advisory human-asks to *waiting* (live mode only).
+
+        A low-confidence signature advises a human review. The advice never
+        bypasses or replaces the gate machinery: it creates the same kind of
+        Assigned-to-Human assignment a declared gate creates — so the run
+        pauses and resumes through the existing acceptance flow — and it never
+        adds an ask for a task an actual declared gate already waits on. The
+        assignment carries the advisory's provenance in ``why_human``.
+        """
+
+        engine = self._advisory_engine()
+        if engine is None or engine.mode != "live":
+            return
+        service = self._assignment_service()
+        if service is None:
+            return
+        try:
+            for task in subtasks:
+                if task["state"] not in ("PENDING", "READY", "REWORK"):
+                    continue
+                if task["task_id"] in waiting:
+                    continue  # a declared gate already waits on this task
+                description = str(task.get("description") or "")
+                advisory = engine.advisory_for(
+                    description,
+                    signature=engine.signature_for(description),
+                    run_id=run_id,
+                )
+                if advisory is None or not advisory.human_ask:
+                    continue
+                created = self._create_advisory_assignment(service, run_id, task, advisory, log)
+                if created is not None:
+                    waiting[str(task["task_id"])] = created
+        except Exception as exc:  # noqa: BLE001 - advisory must never gate work
+            log.record(
+                "cognition_advisory_failed",
+                f"advisory human-ask failed: {type(exc).__name__}: {redact(exc, 200)}",
+                level="WARN",
+                category="governance",
+            )
+
+    def _create_advisory_assignment(
+        self,
+        service: AssignmentService,
+        run_id: str,
+        task: Dict[str, Any],
+        advisory: Any,
+        log: EventLog,
+    ) -> Optional[Any]:
+        """Propose and assign the advisory review; ``None`` on refusal."""
+
+        reason = (
+            f"advisory human-ask: {advisory.model_name} v{advisory.model_version}"
+            f" at {advisory.confidence:.2f} on {advisory.signature}"
+            f" ({advisory.samples} episodes)"
+        )
+        try:
+            created = service.create(
+                {
+                    "title": f"Review advised for task {task['task_id']}",
+                    "objective": str(task.get("description") or "").strip()
+                    or f"review task {task['task_id']}",
+                    "why_human": reason,
+                    "instructions": [
+                        "The learning core advises a human review for this task:",
+                        advisory.why,
+                        "Accept to let the run proceed, or reject with your decision.",
+                    ],
+                    "expected_output": "a decision that unblocks the task",
+                    "acceptance_criteria": ["the submission states the decision CAT should follow"],
+                    "estimated_minutes": 10,
+                    "difficulty": "easy",
+                    "priority": "high",
+                    "linked_run_id": run_id,
+                    "linked_task_id": str(task.get("task_id") or ""),
+                },
+                actor="cat",
+            )
+            created = service.assign(created.assignment_id, "operator")
+        except (HumanValidationError, HumanTransitionError) as exc:
+            log.warn(
+                "human_assignment_unknown",
+                f"could not propose the advisory assignment for task {task['task_id']}: {exc}",
+                role=task.get("role"),
+                task_id=str(task.get("task_id") or ""),
+            )
+            return None
+        log.info(
+            "cognition_human_ask_advisory",
+            f"advisory assignment {created.assignment_id} for task {task['task_id']}: {reason}",
+            role="orchestrator",
+            task_id=str(task.get("task_id") or ""),
+            data={
+                "assignment_id": created.assignment_id,
+                "model_name": advisory.model_name,
+                "model_version": advisory.model_version,
+                "signature": advisory.signature,
+                "confidence": advisory.confidence,
+                "reason": reason,
+            },
+        )
+        return created
 
     @staticmethod
     def _expand_transitive_wait(waiting: Dict[str, Any], subtasks: Sequence[Dict[str, Any]]) -> set:

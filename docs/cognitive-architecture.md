@@ -1,6 +1,6 @@
 # CAT's Cognitive Learning Core — architecture and roadmap
 
-**Status:** design approved 2026-12-06; phase 1 shipped (tasks 1.1–1.9); phase 2 (retrieval) shipped — Ollama `nomic-embed` alias live, durable vector index inside `learning.db`, recall@k benchmark green.
+**Status:** design approved 2026-12-06; phase 1 shipped (tasks 1.1–1.9); phase 2 (retrieval) shipped — Ollama `nomic-embed` alias live, durable vector index inside `learning.db`, recall@k benchmark green; phase 3 (predictors in the loop) shipped — config-gated advisories (`off|shadow|live`, default off), rework-limit and human-ask hooks, every application scored.
 **Companion plan:** `docs/superpowers/plans/2026-12-06-cognitive-learning-core.md` — the executable task list.
 **Owners' summary:** see the "Cognitive Learning Core — Final Plan" section of `INSTRUCTIONSANDWORKDONE.md`.
 

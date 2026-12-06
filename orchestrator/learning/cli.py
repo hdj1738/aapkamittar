@@ -174,6 +174,78 @@ def _cmd_retrieve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _advisory_config() -> Dict[str, Any]:
+    """The engine config the CLI inspects with: compute-as-shadow.
+
+    The CLI is read-only, so it asks for the bundle without the live evidence
+    floor — the runtime's own mode and thresholds stay the supervisor's call.
+    """
+
+    return {
+        "cognitive_advisory_mode": "shadow",
+        "cognitive_rework_floor": 1,
+        "cognitive_rework_cap_default": 2,
+        "cognitive_human_ask_threshold": 0.4,
+        "cognitive_min_episodes": 0,
+        "max_rework": 2,
+    }
+
+
+def _advisory_engine(args: argparse.Namespace) -> Any:
+    from .advisory import AdvisoryEngine
+    from .evaluation import ModelRegistry
+
+    memory = _memory(args, embed=False)
+    return AdvisoryEngine(memory, ModelRegistry(memory.store), _advisory_config())
+
+
+def _cmd_advisory(args: argparse.Namespace) -> int:
+    engine = _advisory_engine(args)
+    advisory = engine.advisory_for(args.task, signature=args.signature)
+    if advisory is None:
+        _emit({"signature": args.signature, "advisory": None}, args.json)
+        return 0
+    _emit(advisory.as_dict(), args.json)
+    return 0
+
+
+def _cmd_applications(args: argparse.Namespace) -> int:
+    memory = _memory(args)
+    rows = memory.store.cognition_applications(
+        run_id=getattr(args, "run", None),
+        outcome=getattr(args, "outcome", None),
+        limit=args.limit,
+    )
+    _emit(rows, args.json)
+    return 0
+
+
+def _cmd_score(args: argparse.Namespace) -> int:
+    from ..store import Store as StateStore
+
+    engine = _advisory_engine(args)
+    state_dir = getattr(args, "state_dir", None) or ".orchestrator"
+    run = None
+    state = ""
+    subtasks: List[Dict[str, Any]] = []
+    try:
+        state_store = StateStore(str(default_db_path(state_dir).parent / "state.db"))
+        try:
+            run = state_store.get_run(args.run_id)
+            state = str(run.get("state")) if run else ""
+            subtasks = state_store.subtasks(args.run_id)
+        finally:
+            state_store.close()
+    except Exception:  # noqa: BLE001 - an unreadable state store scores nothing
+        state = ""
+    rework_total = sum(int(item.get("rework") or 0) for item in subtasks)
+    scored = engine.score_run(
+        args.run_id, state=state, rework_total=rework_total, human_asked=False
+    )
+    _emit({"run_id": args.run_id, "scored": scored}, args.json)
+    return 0
+
+
 def _cmd_recall(args: argparse.Namespace) -> int:
     memory = _memory(args, embed=not getattr(args, "no_embed", False))
     if memory.embedding_index_available():
@@ -353,6 +425,28 @@ def _parser() -> argparse.ArgumentParser:
     )
     recall.set_defaults(func=_cmd_recall)
     _add_json(recall)
+
+    advisory = subparsers.add_parser(
+        "advisory", help="the predictor advisory for a task (read-only)"
+    )
+    advisory.add_argument("task")
+    advisory.add_argument("--signature", required=True)
+    advisory.set_defaults(func=_cmd_advisory)
+    _add_json(advisory)
+
+    applications = subparsers.add_parser(
+        "applications", help="advisory applications with their scored outcomes"
+    )
+    applications.add_argument("--run", default=None)
+    applications.add_argument("--outcome", default=None)
+    applications.add_argument("--limit", type=int, default=100)
+    applications.set_defaults(func=_cmd_applications)
+    _add_json(applications)
+
+    score = subparsers.add_parser("score", help="score a run's advisory applications (idempotent)")
+    score.add_argument("run_id")
+    score.set_defaults(func=_cmd_score)
+    _add_json(score)
 
     episodes = subparsers.add_parser("episodes", help="list captured episodes")
     episodes.add_argument("--limit", type=int, default=50)
