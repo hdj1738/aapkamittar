@@ -1,6 +1,6 @@
 # CAT's Cognitive Learning Core — architecture and roadmap
 
-**Status:** design approved 2026-12-06; phase 1 in progress (nothing built yet but one red test).
+**Status:** design approved 2026-12-06; phase 1 shipped (tasks 1.1–1.9, 912 tests green); phase 2 (retrieval) in progress.
 **Companion plan:** `docs/superpowers/plans/2026-12-06-cognitive-learning-core.md` — the executable task list.
 **Owners' summary:** see the "Cognitive Learning Core — Final Plan" section of `INSTRUCTIONSANDWORKDONE.md`.
 
@@ -50,7 +50,7 @@ prompts, rework limits, human-ask)          promote only improvements
 | Concern | Decision | Why |
 |---|---|---|
 | Database | **SQLite stays** | 540 KB after 23 runs (~23 KB/run); 10k inserts in 0.02 s; indexed query 4.5 ms; already carries five subsystems and 837 tests. Migration triggers (>1 writer machine, >500 writes/s, >20–50 GB, per-user RLS) would mean Postgres behind the existing `LearningStore` seam — a backend swap, not a rewrite |
-| Vector search | **`sqlite-vec`** (same SQLite file) | Only option that preserves "one source of truth"; no server, macOS-arm64/py3.14 wheel. Qdrant remains an optional adapter that never becomes authoritative |
+| Vector search | **packed fp32 BLOB index inside `learning.db`** (table `cognition_vectors`) | Keeps "one source of truth" with no server. The `sqlite-vec` wheel installs on this runtime, but python.org macOS Python 3.14 builds are compiled without SQLite loadable-extension support (`enable_load_extension` absent — see the 3.14 `sqlite3` docs note), so a `vec0` virtual table cannot load in-process; fp32 BLOBs are the format this doc already chose for the embedding cache. An extension-capable runtime can add a `vec0`-backed `VectorIndex` implementation behind the same protocol with no caller changes |
 | Embeddings | **`nomic-embed-text`** (768-dim, MTEB 62.28, 274 MB) via **Ollama + one LiteLLM alias** | Groq has no embeddings API; Ollama is already running with the fallback model. Zero pip packages. Smaller alternative: `bge-small-en-v1.5` (384-dim, 130 MB) |
 | Embedding cache | packed fp32/int8 BLOBs, not JSON | 768-dim JSON ≈ 15 KB/text vs ~3 KB packed |
 | Neural training | **PyTorch MPS fp16 + TRL**, `Qwen2.5-0.5B-Instruct` | Measured on 16 GB: 0.5B = 1.06 GB peak at 5.35 it/s, 1.5B = 3.18 GB at 2.23 it/s → 10–20 / 30–45 min per run |
@@ -65,7 +65,7 @@ prompts, rework limits, human-ask)          promote only improvements
 | Phase | Deliverable | Gate |
 |---|---|---|
 | 1 Foundation | three-type memory, experience capture, 5 neural interfaces + baselines, registry/benchmark/rollback, curated dataset export, wiring, live website | approved |
-| 2 Retrieval | Ollama alias live, sqlite-vec index, recall@k benchmark | phase 1 green + `ollama pull nomic-embed-text` + alias approval |
+| 2 Retrieval | Ollama alias live, durable vector index inside `learning.db`, recall@k benchmark | phase 1 green + `ollama pull nomic-embed-text` + alias approval |
 | 3 Predictors in the loop | advisory capability selection, rework limits, human-ask threshold; every application scored helped/neutral/hurt | ≥ ~200 recorded episodes |
 | 4 Neural models | torch models on derived features, registered as versions, shadow mode → promotion | phase 3 shows signal + torch install approval |
 | 5 Controlled training | ORPO/LoRA over curated pairs, promotion by win-rate + CI + KL | curation validated, pair gate met, human sign-off |

@@ -215,6 +215,14 @@ CREATE TABLE IF NOT EXISTS cognition_preferences (
 );
 CREATE INDEX IF NOT EXISTS cognition_preferences_episode
     ON cognition_preferences(episode_id, target, created_at);
+CREATE TABLE IF NOT EXISTS cognition_vectors (
+    key TEXT PRIMARY KEY,
+    model TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    dim INTEGER NOT NULL,
+    vector BLOB NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -225,6 +233,7 @@ _COGNITION_TABLES: Tuple[str, ...] = (
     "cognition_models",
     "cognition_benchmarks",
     "cognition_preferences",
+    "cognition_vectors",
 )
 
 
@@ -248,7 +257,15 @@ class LearningStore:
     def _connect(self) -> sqlite3.Connection:
         try:
             Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
-            conn = sqlite3.connect(self.db_path, timeout=30, isolation_level=None)
+            # check_same_thread=False: every operation is serialized by
+            # self._lock (RLock) and _write()'s BEGIN IMMEDIATE, which is
+            # what makes cross-thread use safe; the default would reject it.
+            conn = sqlite3.connect(
+                self.db_path,
+                timeout=30,
+                isolation_level=None,
+                check_same_thread=False,
+            )
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA journal_mode=WAL")
             with self._lock:

@@ -8,7 +8,9 @@ store is a decision, not an architecture change:
   existing LiteLLM gateway (``embeddings.embed_texts``); the gateway call is
   never reimplemented here.
 * ``VectorIndex`` — keys, vectors and payloads in; cosine-ranked hits out.
-  ``LocalVectorIndex`` is the in-process default and stays authoritative;
+  ``LocalVectorIndex`` is the in-process default; ``DurableVectorIndex``
+  persists the same rows (fp32-packed vectors plus JSON payloads) inside
+  the store's ``learning.db``, so retrieval quality survives a restart;
   Qdrant/Sentence-Transformers adapters are import-guarded (their packages
   are never imported at module load) and raise ``VectorUnavailable`` naming
   the missing package instead of an ImportError at import time.
@@ -17,10 +19,14 @@ store is a decision, not an architecture change:
 from __future__ import annotations
 
 import importlib
+import json
+import re
+import sqlite3
+import struct
 from typing import Any, Dict, List, Optional, Protocol, Sequence, Tuple, runtime_checkable
 
 from . import embeddings
-from .models import LearningError
+from .models import LearningError, to_iso, utc_now
 
 
 class VectorUnavailable(LearningError):
@@ -166,7 +172,140 @@ class QdrantVectorIndex:
         return []
 
 
+class DurableVectorIndex:
+    """Durable vector index — vectors live inside the store's ``learning.db``.
+
+    Invariant 2 ("one durable learning store; vectors inside it") rules out a
+    second authoritative store, so this index keeps one row per key in
+    ``cognition_vectors``: the vector as packed fp32 bytes (the same encoding
+    the architecture doc chose for the embedding cache — ~3 KB for 768 dims),
+    plus the payload as JSON. Cosine ranking uses the very helper
+    ``LocalVectorIndex`` uses, so a durable search and an in-process search
+    return identical scores for identical rows.
+
+    The project's runtime (Python 3.14, python.org macOS build) is compiled
+    without SQLite loadable-extension support, so the ``sqlite-vec`` ``vec0``
+    virtual table cannot be loaded in-process; this index is the durable
+    backend that works there. A future extension-capable runtime can add a
+    vec0-backed implementation behind the same ``VectorIndex`` protocol
+    without touching callers.
+
+    All access rides the store's own connection, lock and ``_write()``
+    transaction (WAL + ``BEGIN IMMEDIATE``), re-upserting a key replaces its
+    row, and every sqlite failure surfaces as ``VectorUnavailable`` —
+    callers of the protocol never see a raw ``sqlite3.Error``.
+    """
+
+    _NAME = re.compile(r"^[A-Za-z0-9_]+$")
+
+    def __init__(self, store: Any, *, table: str = "cognition_vectors") -> None:
+        match = self._NAME.match(table)
+        if match is None or match.group(0) != table:
+            raise VectorUnavailable(f"invalid vector index table name '{table}'")
+        self._store = store
+        self._table = table
+
+    # -------------------------------------------------------------- helpers
+    def _pack(self, vector: Sequence[float]) -> bytes:
+        return struct.pack(f"<{len(vector)}f", *[float(x) for x in vector])
+
+    def _unpack(self, blob: bytes) -> List[float]:
+        return list(struct.unpack(f"<{len(blob) // 4}f", blob))
+
+    def _stored_dim(self) -> Optional[int]:
+        row = self._store._conn.execute(
+            f"SELECT dim FROM {self._table} ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()
+        return int(row["dim"]) if row is not None else None
+
+    def _drop_locked(self) -> None:
+        self._store._conn.execute(f"DELETE FROM {self._table}")
+
+    # ------------------------------------------------------------- protocol
+    def upsert(
+        self,
+        keys: Sequence[str],
+        vectors: Sequence[Sequence[float]],
+        payloads: Sequence[Any],
+    ) -> None:
+        """Replace ``(key, vector, payload)`` rows in one write transaction."""
+
+        prepared = list(zip(keys, vectors, payloads, strict=False))
+        if not prepared:
+            return
+        dim = len(prepared[0][1])
+        if any(len(row[1]) != dim for row in prepared):
+            raise VectorUnavailable("inconsistent vector dimensions in one upsert batch")
+        if dim <= 0:
+            raise VectorUnavailable("cannot index a zero-dimension vector")
+        stored = self._stored_dim()
+        payload = prepared[0][2]
+        model = str(payload.get("model", "")) if isinstance(payload, dict) else ""
+        encoded = json.dumps(payload, default=str, sort_keys=True)
+        with self._store._write():
+            conn = self._store._conn
+            if stored is not None and stored != dim:
+                # A different model dimension: old rows cannot score against
+                # the new one, so the index starts clean (the caller re-syncs).
+                self._drop_locked()
+            for key, vector, _payload in prepared:
+                conn.execute(
+                    f"INSERT OR REPLACE INTO {self._table}"
+                    " (key, model, payload_json, dim, vector, created_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        str(key),
+                        model,
+                        encoded,
+                        dim,
+                        self._pack(vector),
+                        to_iso(utc_now()),
+                    ),
+                )
+
+    def search(self, vector: Sequence[float], *, limit: int = 10) -> List[Tuple[str, float]]:
+        """At most *limit* ``(key, score)`` pairs, best cosine first."""
+
+        dim = self._stored_dim()
+        if dim is None:
+            return []
+        if len(vector) != dim:
+            raise VectorUnavailable(
+                f"index holds {dim}-dim vectors but the query has {len(vector)}"
+            )
+        try:
+            rows = self._store._conn.execute(f"SELECT key, vector FROM {self._table}").fetchall()
+        except sqlite3.Error as exc:
+            raise VectorUnavailable(f"vector search failed: {exc}") from exc
+        query = [float(x) for x in vector]
+        hits = [
+            (str(row["key"]), embeddings._cosine_similarity(query, self._unpack(row["vector"])))
+            for row in rows
+        ]
+        hits.sort(key=lambda item: (-item[1], item[0]))
+        return hits[: max(1, int(limit))]
+
+    # -------------------------------------------------------------- helpers
+    def dimension(self) -> Optional[int]:
+        """The dimension the stored rows were written with, if any."""
+
+        return self._stored_dim()
+
+    def count(self) -> int:
+        """How many keys the index holds."""
+
+        row = self._store._conn.execute(f"SELECT COUNT(*) AS n FROM {self._table}").fetchone()
+        return int(row["n"])
+
+    def drop(self) -> None:
+        """Remove every key."""
+
+        with self._store._write():
+            self._drop_locked()
+
+
 __all__ = [
+    "DurableVectorIndex",
     "EmbeddingProvider",
     "LiteLLMEmbeddingProvider",
     "LocalVectorIndex",
