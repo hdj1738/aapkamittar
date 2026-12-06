@@ -105,6 +105,21 @@ class AdvisoryEngine:
     def mode(self) -> AdvisoryMode:
         return self._mode
 
+    def signature_for(self, text: str) -> str:
+        """The episode signature an advisory about *text* keys on.
+
+        Episode signatures are outcome-derived (``run:<verdict>:<family>``),
+        so a planning-time or mid-run advisory keys on the failure family the
+        text points at — the same space ``signature_outcomes`` answers. No new
+        namespace is invented: ``run:failed:<family>`` is a signature a past
+        run can already carry.
+        """
+
+        from .interfaces import BaselineFailureClassifier
+
+        classified = BaselineFailureClassifier(self._memory).classify(text, {})
+        return f"run:failed:{classified.family.value}"
+
     def advisory_for(
         self,
         task: str,

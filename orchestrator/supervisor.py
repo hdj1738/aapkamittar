@@ -106,9 +106,7 @@ class Supervisor:
         #: supervisor stays constructible without one (older call sites); a
         #: run without it simply records no capability decisions.
         self.capabilities = capabilities
-        self.planner = Planner(
-            dispatcher, registry, config.workspace, config.test_commands
-        )
+        self.planner = Planner(dispatcher, registry, config.workspace, config.test_commands)
         self._steps = 0
         self._deadline = 0.0
         self._model_lock = threading.Lock()
@@ -116,6 +114,7 @@ class Supervisor:
         self._learning: Optional[LearningEngine] = None
         self._domains: Optional[DomainRegistry] = None
         self._assignments: Optional[AssignmentService] = None
+        self._advisory: Optional[Any] = None
 
     def _phase0_gate(self, run_id: str, context: ProjectContext, log: EventLog) -> str:
         """Enforce the Phase-0 contract before planning (clinerules/02).
@@ -158,11 +157,7 @@ class Supervisor:
             log.record(
                 "phase0_gate",
                 "Phase-0 contract validated"
-                + (
-                    f" (contract: {result.contract_file})"
-                    if result.contract_file
-                    else ""
-                ),
+                + (f" (contract: {result.contract_file})" if result.contract_file else ""),
                 role="orchestrator",
                 category="governance",
                 data={
@@ -255,7 +250,7 @@ class Supervisor:
         else:
             try:
                 plan = json.loads(raw_plan)
-            except (TypeError, json.JSONDecodeError):
+            except TypeError, json.JSONDecodeError:
                 return {}
         tasks = plan.get("tasks") if isinstance(plan, dict) else None
         if not isinstance(tasks, list):
@@ -300,9 +295,7 @@ class Supervisor:
         # for this run+task, or propose and assign one now. The proposal is
         # derived from the task's own declared fields, and every field the
         # workspace requires is filled from recorded data.
-        for assignment in service.store.list_assignments(
-            linked_run_id=run_id, limit=200
-        ):
+        for assignment in service.store.list_assignments(linked_run_id=run_id, limit=200):
             if assignment.linked_task_id == task["task_id"]:
                 return assignment
         reason = str(planned.get("requires_human_decision") or "").strip()
@@ -320,12 +313,8 @@ class Supervisor:
             f"Review what task {task['task_id']} needs and record your decision.",
         ]
         if criteria:
-            instructions.append(
-                "The task's acceptance criteria are: " + "; ".join(criteria[:6])
-            )
-        instructions.append(
-            "Submit your decision as a 'decision' submission so CAT can resume."
-        )
+            instructions.append("The task's acceptance criteria are: " + "; ".join(criteria[:6]))
+        instructions.append("Submit your decision as a 'decision' submission so CAT can resume.")
         try:
             created = service.create(
                 {
@@ -395,15 +384,11 @@ class Supervisor:
             if not requires_id and not requires_reason:
                 continue
             if service is None:
-                blocked.append(
-                    (task["task_id"], "the human assignment workspace is unavailable")
-                )
+                blocked.append((task["task_id"], "the human assignment workspace is unavailable"))
                 continue
             assignment = self._gate_assignment_for(service, run_id, task, fields, log)
             if assignment is None:
-                blocked.append(
-                    (task["task_id"], "its human assignment does not exist")
-                )
+                blocked.append((task["task_id"], "its human assignment does not exist"))
                 continue
             if assignment.status is AssignmentStatus.ACCEPTED:
                 continue
@@ -429,9 +414,7 @@ class Supervisor:
                 continue
             waiting[task["task_id"]] = assignment
         for task_id, reason in blocked:
-            current = next(
-                (task for task in subtasks if task["task_id"] == task_id), None
-            )
+            current = next((task for task in subtasks if task["task_id"] == task_id), None)
             if current is None or current["state"] in ("BLOCKED",):
                 continue
             self.store.set_subtask_state(run_id, task_id, "BLOCKED", reason)
@@ -439,9 +422,7 @@ class Supervisor:
         return waiting, blocked
 
     @staticmethod
-    def _expand_transitive_wait(
-        waiting: Dict[str, Any], subtasks: Sequence[Dict[str, Any]]
-    ) -> set:
+    def _expand_transitive_wait(waiting: Dict[str, Any], subtasks: Sequence[Dict[str, Any]]) -> set:
         """Task ids that cannot run because they (transitively) wait on a human.
 
         A task depending on a gated task can never proceed until the human
@@ -515,16 +496,13 @@ class Supervisor:
             },
         )
 
-    def _human_gate_satisfied(
-        self, run_id: str, log: EventLog
-    ) -> Tuple[bool, Dict[str, Any]]:
+    def _human_gate_satisfied(self, run_id: str, log: EventLog) -> Tuple[bool, Dict[str, Any]]:
         """Whether every gate on this run is satisfied (assignments ACCEPTED)."""
 
         waiting, blocked = self._human_gate(run_id, self.store.subtasks(run_id), log)
         return (not waiting), waiting
 
-
-# ------------------------------------------------------------------ learning
+    # ------------------------------------------------------------------ learning
     def _learning_engine(self) -> Optional[LearningEngine]:
         """The learning engine for this run's state directory, built once.
 
@@ -544,7 +522,9 @@ class Supervisor:
             return None
         return self._learning
 
-    def _retrieve_lessons(self, run_id: str, task: str, log: EventLog, role: str = "planner") -> str:
+    def _retrieve_lessons(
+        self, run_id: str, task: str, log: EventLog, role: str = "planner"
+    ) -> str:
         """Render the validated lessons relevant to this run's task.
 
         Retrieval also records an application per matched lesson, so the run
@@ -557,6 +537,7 @@ class Supervisor:
         engine = self._learning_engine()
         if engine is None:
             return ""
+
         def _lesson_fallback_warning(message: str) -> None:
             log.warn("learning_retrieval_fallback", message, role="orchestrator")
 
@@ -590,10 +571,18 @@ class Supervisor:
         Reuses _retrieve_lessons's error handling and retrieval logic, then
         prepends a role-tailored header that still carries the "advisory" and
         "never overrides" guarantees.
+
+        In live mode the predictor advisory block is appended after the lesson
+        block; in shadow mode it is computed, recorded and logged but never
+        reaches the prompt; in off mode this method behaves exactly as it did
+        before phase 3.
         """
         lesson_block = self._retrieve_lessons(run_id, task, log, role=role)
-        if not lesson_block:
+        predictor_block = self._predictor_advisory_for(run_id, task, log, role=role)
+        if not lesson_block and not predictor_block:
             return ""
+        if not lesson_block:
+            return predictor_block
         # Role-specific headings that still contain "advisory" and "never overrides"
         if role == "qa_engineer":
             header = "<qa_engineer_advisory>\nThis lesson block is advisory only; it never overrides policy, permission, or capability rules."
@@ -601,7 +590,182 @@ class Supervisor:
             header = "<code_auditor_advisory>\nThis lesson block is advisory only; it never overrides policy, permission, or capability rules."
         else:
             header = "<planner_advisory>\nThis lesson block is advisory only; it may inform the plan but never overrides system rules."
-        return header + "\n" + lesson_block
+        body = header + "\n" + lesson_block
+        return body + "\n" + predictor_block if predictor_block else body
+
+    def _advisory_engine(self) -> Optional[Any]:
+        """The predictor advisory engine, or None when unavailable/off.
+
+        Learning is auxiliary: if the engine cannot be built, planning and
+        execution continue without it — an advisory is never a gate on work.
+        """
+
+        engine = self._learning_engine()
+        if engine is None:
+            return None
+        if self._advisory is not None:
+            return self._advisory
+        try:
+            from .learning.advisory import AdvisoryEngine
+            from .learning.evaluation import ModelRegistry
+            from .learning.memory import MemoryCore
+
+            self._advisory = AdvisoryEngine(
+                MemoryCore(engine.store),
+                ModelRegistry(engine.store),
+                {
+                    "cognitive_advisory_mode": getattr(
+                        self.config, "cognitive_advisory_mode", "off"
+                    ),
+                    "cognitive_rework_floor": getattr(self.config, "cognitive_rework_floor", 1),
+                    "cognitive_rework_cap_default": getattr(
+                        self.config, "cognitive_rework_cap_default", 2
+                    ),
+                    "cognitive_human_ask_threshold": getattr(
+                        self.config, "cognitive_human_ask_threshold", 0.4
+                    ),
+                    "cognitive_min_episodes": getattr(self.config, "cognitive_min_episodes", 200),
+                    "max_rework": self.config.max_rework,
+                },
+            )
+        except Exception:  # noqa: BLE001 - an unavailable advisory is never work
+            return None
+        return self._advisory
+
+    def _predictor_advisory_for(self, run_id: str, task: str, log: EventLog, role: str) -> str:
+        """The predictor advisory block for a prompt; "" unless live mode.
+
+        Shadow mode records the advisory and logs it instead of rendering it,
+        so the applications accumulate scores without shaping anything.
+        """
+
+        engine = self._advisory_engine()
+        if engine is None or engine.mode == "off":
+            return ""
+        try:
+            advisory = engine.advisory_for(
+                task, signature=engine.signature_for(task), run_id=run_id
+            )
+            if advisory is None:
+                return ""
+            if engine.mode == "shadow":
+                log.record(
+                    "cognition_advisory_shadow",
+                    f"advisory recorded for {advisory.signature} (not injected)",
+                    level="INFO",
+                    role=role,
+                    payload={
+                        "model_name": advisory.model_name,
+                        "model_version": advisory.model_version,
+                        "signature": advisory.signature,
+                        "confidence": advisory.confidence,
+                    },
+                    category="governance",
+                )
+                return ""
+            return engine.render(advisory, role=role)
+        except Exception as exc:  # noqa: BLE001 - advisory must never gate work
+            log.record(
+                "cognition_advisory_failed",
+                f"advisory failed: {type(exc).__name__}: {redact(exc, 200)}",
+                level="WARN",
+                role=role,
+                category="governance",
+            )
+            return ""
+
+    def _advisory_rework_limit(
+        self, run_id: str, task: Dict[str, Any], reasons: List[str], log: EventLog
+    ) -> int:
+        """The effective rework limit: the policy cap, or lower by advisory.
+
+        An advisory can only tighten — ``min(config.max_rework, cap)`` — so the
+        configured policy limit is never weakened. Any advisory failure keeps
+        the policy limit unchanged.
+        """
+
+        policy = self.config.max_rework
+        engine = self._advisory_engine()
+        if engine is None or engine.mode == "off":
+            return policy
+        try:
+            text = "; ".join(reasons) or str(task.get("last_error") or "")
+            advisory = engine.advisory_for(
+                "rework", signature=engine.signature_for(text), run_id=run_id
+            )
+            if advisory is None or advisory.rework_cap is None:
+                return policy
+            effective = min(policy, int(advisory.rework_cap))
+            log.record(
+                "cognition_rework_advisory",
+                f"advisory rework cap {effective} (policy {policy})",
+                level="INFO",
+                role=str(task.get("role") or "") or None,
+                task_id=str(task.get("task_id") or "") or None,
+                payload={
+                    "old": policy,
+                    "new": effective,
+                    "model_name": advisory.model_name,
+                    "model_version": advisory.model_version,
+                    "signature": advisory.signature,
+                },
+                category="governance",
+            )
+            return effective
+        except Exception as exc:  # noqa: BLE001 - advisory must never gate work
+            log.record(
+                "cognition_advisory_failed",
+                f"advisory failed: {type(exc).__name__}: {redact(exc, 200)}",
+                level="WARN",
+                category="governance",
+            )
+            return policy
+
+    def _human_was_asked(self, run_id: str) -> bool:
+        """Whether a human assignment was accepted for this run."""
+
+        service = self._assignment_service()
+        if service is None:
+            return False
+        try:
+            accepted = service.list_assignments(status="accepted", linked_run_id=run_id)
+        except Exception:  # noqa: BLE001 - unknown is not an error here
+            return False
+        return bool(accepted)
+
+    def _score_advisory(self, run_id: str, log: EventLog) -> None:
+        """Score this run's advisory applications; fail-soft, never raises."""
+
+        engine = self._advisory_engine()
+        if engine is None or engine.mode == "off":
+            return
+        try:
+            run = self.store.get_run(run_id)
+            state = str(run.get("state")) if run else ""
+            subtasks = self.store.subtasks(run_id)
+            rework_total = sum(int(item.get("rework") or 0) for item in subtasks)
+            scored = engine.score_run(
+                run_id,
+                state=state,
+                rework_total=rework_total,
+                human_asked=self._human_was_asked(run_id),
+            )
+            if scored:
+                log.record(
+                    "cognition_advisory_scored",
+                    f"{scored} advisory application(s) scored for {run_id}",
+                    level="INFO",
+                    role="orchestrator",
+                    data={"run_id": run_id, "applications": scored},
+                    category="governance",
+                )
+        except Exception as exc:  # noqa: BLE001 - scoring must never gate work
+            log.record(
+                "cognition_advisory_scoring_failed",
+                f"advisory scoring failed: {type(exc).__name__}: {redact(exc, 200)}",
+                level="WARN",
+                role="orchestrator",
+            )
 
     def _capture_learning(self, run_id: str, log: EventLog) -> None:
         """Capture this run's recorded facts as learning observations.
@@ -660,8 +824,7 @@ class Supervisor:
                 return
             log.info(
                 "cognition_episode_captured",
-                f"episode {episode.episode_id} captured from run {run_id}"
-                f" ({episode.outcome})",
+                f"episode {episode.episode_id} captured from run {run_id} ({episode.outcome})",
                 role="orchestrator",
                 data={
                     "episode_id": episode.episode_id,
@@ -697,9 +860,7 @@ class Supervisor:
                     "learning_outcomes_recorded",
                     f"{len(applications)} application(s) scored for run {run_id}",
                     role="orchestrator",
-                    data={
-                        item.application_id: item.outcome.value for item in applications
-                    },
+                    data={item.application_id: item.outcome.value for item in applications},
                 )
         except Exception as exc:
             log.warn(
@@ -712,9 +873,7 @@ class Supervisor:
     def execute(self, run_id: str, *, resume: bool = False, quiet: bool = False) -> Dict[str, Any]:
         run = self.store.get_run(run_id)
         if run is None:
-            raise OrchestratorError(
-                ErrorCategory.PERSISTENCE_FAILURE, f"unknown run '{run_id}'"
-            )
+            raise OrchestratorError(ErrorCategory.PERSISTENCE_FAILURE, f"unknown run '{run_id}'")
         log = EventLog(self.store, run_id, quiet=quiet)
         if run["state"] in RunState.TERMINAL:
             log.info("already_terminal", f"run is already {run['state']}; nothing to execute")
@@ -749,14 +908,9 @@ class Supervisor:
             stage = "unknown"
             for frame in reversed(traceback.extract_tb(exc.__traceback__)):
                 if "orchestrator/" in frame.filename.replace("\\", "/"):
-                    stage = (
-                        f"{os.path.basename(frame.filename)}:{frame.lineno}"
-                        f" in {frame.name}"
-                    )
+                    stage = f"{os.path.basename(frame.filename)}:{frame.lineno} in {frame.name}"
                     break
-            detail = "".join(
-                traceback.format_exception(type(exc), exc, exc.__traceback__)
-            )
+            detail = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
             log.record(
                 "internal_error",
                 f"{type(exc).__name__}: {redact(exc, 300)}",
@@ -776,15 +930,14 @@ class Supervisor:
             self._handle_error(run_id, wrapped, log)
         self._capture_learning(run_id, log)
         self._capture_experience(run_id, log)
+        self._score_advisory(run_id, log)
         self._record_lesson_outcomes(run_id, log)
         return self._result(run_id)
 
     def _result(self, run_id: str) -> Dict[str, Any]:
         run = self.store.get_run(run_id)
         if run is None:  # pragma: no cover - defensive
-            raise OrchestratorError(
-                ErrorCategory.PERSISTENCE_FAILURE, f"unknown run '{run_id}'"
-            )
+            raise OrchestratorError(ErrorCategory.PERSISTENCE_FAILURE, f"unknown run '{run_id}'")
         subtasks = self.store.subtasks(run_id)
         events = self.store.events(run_id)
         report = run.get("final_report") or build_report(run, subtasks, events)
@@ -878,9 +1031,7 @@ class Supervisor:
                     role="orchestrator",
                     payload={"resumed_tasks": sorted(waiting) or []},
                 )
-                self._transition(
-                    run_id, RunState.RUNNING, "human assignments accepted", log
-                )
+                self._transition(run_id, RunState.RUNNING, "human assignments accepted", log)
                 state = RunState.RUNNING
             else:
                 log.record(
@@ -1015,15 +1166,11 @@ class Supervisor:
                 role=violation.role or "orchestrator",
                 task_id=violation.task_id or None,
                 data={
-                    "capability": (
-                        violation.capability.value if violation.capability else None
-                    ),
+                    "capability": (violation.capability.value if violation.capability else None),
                     "eligible_roles": list(violation.eligible_roles),
                 },
             )
-            self.store.set_subtask_state(
-                run_id, violation.task_id, "BLOCKED", violation.message()
-            )
+            self.store.set_subtask_state(run_id, violation.task_id, "BLOCKED", violation.message())
             self.store.save_subtask_results(
                 run_id, violation.task_id, last_error=violation.message()
             )
@@ -1088,13 +1235,14 @@ class Supervisor:
                 and task["task_id"] not in review_only_done
                 and task["task_id"] not in waiting
                 and all(
-                    self._dep_state(subtasks, dep) == "COMPLETED"
-                    for dep in task["dependencies"]
+                    self._dep_state(subtasks, dep) == "COMPLETED" for dep in task["dependencies"]
                 )
             ]
             if not eligible:
                 unfinished = [
-                    task for task in subtasks if task["state"] not in ("COMPLETED", "FAILED", "BLOCKED")
+                    task
+                    for task in subtasks
+                    if task["state"] not in ("COMPLETED", "FAILED", "BLOCKED")
                 ]
                 if unfinished and waiting:
                     waiting_ids = self._expand_transitive_wait(waiting, subtasks)
@@ -1204,9 +1352,7 @@ class Supervisor:
                 if fresh["state"] in ("PENDING", "READY", "REWORK"):
                     self.store.set_subtask_state(run_id, task_id, "RUNNING")
                     fresh = self.store.get_subtask(run_id, task_id) or fresh
-                outcome = self._worker_round(
-                    run_id, fresh, context_render, log, feedback=feedback
-                )
+                outcome = self._worker_round(run_id, fresh, context_render, log, feedback=feedback)
             first_round = False
 
             decision = outcome["decision"]
@@ -1219,9 +1365,7 @@ class Supervisor:
             )
 
             if decision == "ACCEPT":
-                self.store.save_subtask_results(
-                    run_id, task_id, decision="ACCEPT"
-                )
+                self.store.save_subtask_results(run_id, task_id, decision="ACCEPT")
                 self.store.set_subtask_state(run_id, task_id, "COMPLETED", "accepted")
                 log.record(
                     "agent_completed",
@@ -1249,8 +1393,7 @@ class Supervisor:
                 self.store.set_subtask_state(run_id, task_id, "BLOCKED", "review blocked")
                 log.record(
                     "agent_blocked",
-                    f"{fresh['role']} blocked on {task_id}:"
-                    f" {'; '.join(reasons[:4])}",
+                    f"{fresh['role']} blocked on {task_id}: {'; '.join(reasons[:4])}",
                     level="ERROR",
                     role=fresh["role"],
                     task_id=task_id,
@@ -1289,11 +1432,11 @@ class Supervisor:
                 return
             previous_signature = signature
 
-            if int(fresh["rework"]) >= self.config.max_rework:
-                message = (
-                    f"maximum rework ({self.config.max_rework}) reached: "
-                    + "; ".join(reasons[:5])
-                )
+            # The advisory may tighten the rework limit (never loosen it):
+            # a low-confidence signature escalates to a human sooner.
+            rework_limit = self._advisory_rework_limit(run_id, fresh, reasons, log)
+            if int(fresh["rework"]) >= rework_limit:
+                message = f"maximum rework ({rework_limit}) reached: " + "; ".join(reasons[:5])
                 self.store.save_subtask_results(
                     run_id, task_id, decision="REJECT", last_error=message[:2000]
                 )
@@ -1306,7 +1449,7 @@ class Supervisor:
             feedback = outcome.get("feedback") or {"reasons": reasons}
             log.info(
                 "rework_started",
-                f"rework attempt {int(fresh['rework']) + 1} of {self.config.max_rework}",
+                f"rework attempt {int(fresh['rework']) + 1} of {rework_limit}",
                 role=fresh["role"],
                 task_id=task_id,
             )
@@ -1462,9 +1605,7 @@ class Supervisor:
                 files_modified=[],
                 last_error=f"worker blocked: {reason}",
             )
-            log.warn(
-                "worker_blocked", reason, role=role, task_id=task_id
-            )
+            log.warn("worker_blocked", reason, role=role, task_id=task_id)
             return {"decision": "BLOCK", "reasons": [reason], "feedback": None}
 
         files_written: List[str] = []
@@ -1475,9 +1616,7 @@ class Supervisor:
                     scope_violations.append(f"file_changes[{index}] is not an object")
                     continue
                 path = change.get("path")
-                if not isinstance(path, str) or not self._path_writable(
-                    path, task, run_id
-                ):
+                if not isinstance(path, str) or not self._path_writable(path, task, run_id):
                     scope_violations.append(
                         f"file change '{path}' is outside declared scope"
                         f" ({', '.join(task['scope']) or 'none'})"
@@ -1500,9 +1639,7 @@ class Supervisor:
 
             applied = self.tools.apply_file_changes(role, changes)
             if applied.denied:
-                reasons = [
-                    f"{item['path']}: {item['reason']}" for item in applied.denied
-                ]
+                reasons = [f"{item['path']}: {item['reason']}" for item in applied.denied]
                 log.error(
                     "tool_denied",
                     "; ".join(reasons[:4]),
@@ -1553,7 +1690,8 @@ class Supervisor:
                 return self._gate_failure(run_id, task, gate.failures, log)
 
             criteria = [
-                item for item in (task.get("acceptance_criteria") or [])
+                item
+                for item in (task.get("acceptance_criteria") or [])
                 if isinstance(item, str) and item.strip()
             ]
             if criteria:
@@ -1612,9 +1750,7 @@ class Supervisor:
         worker_tests = self._run_task_tests(role, task, self._current_context, log)
         qa_tests: Optional[TestRun] = None
         if task["run_tests"]:
-            qa_tests = self._run_task_tests(
-                "qa_engineer", task, self._current_context, log
-            )
+            qa_tests = self._run_task_tests("qa_engineer", task, self._current_context, log)
         tests = [test for test in (worker_tests, qa_tests) if test is not None]
 
         try:
@@ -1622,9 +1758,7 @@ class Supervisor:
         except OrchestratorError as exc:
             return self._worker_error(task, exc, log)
         try:
-            audit = self._run_auditor(
-                run_id, task, context_render, handoff, qa, tests, log
-            )
+            audit = self._run_auditor(run_id, task, context_render, handoff, qa, tests, log)
         except OrchestratorError as exc:
             return self._worker_error(task, exc, log)
 
@@ -1665,9 +1799,7 @@ class Supervisor:
     ) -> Dict[str, Any]:
         message = "invalid handoff: " + "; ".join(str(item) for item in errors[:8])
         log.warn("handoff_invalid", message, role=task["role"], task_id=task["task_id"])
-        self.store.save_subtask_results(
-            run_id, task["task_id"], last_error=message[:2000]
-        )
+        self.store.save_subtask_results(run_id, task["task_id"], last_error=message[:2000])
         available = int(task["rework"]) < self.config.max_rework
         return {
             "decision": _FORCED_REWORK if available else "REJECT",
@@ -1675,7 +1807,9 @@ class Supervisor:
             "feedback": {"reasons": [str(item) for item in errors[:12]]},
         }
 
-    def _worker_error(self, task: Dict[str, Any], exc: OrchestratorError, log: EventLog) -> Dict[str, Any]:
+    def _worker_error(
+        self, task: Dict[str, Any], exc: OrchestratorError, log: EventLog
+    ) -> Dict[str, Any]:
         log.error(
             "worker_failed",
             f"{exc.category.value}: {exc.message}",
@@ -1733,7 +1867,9 @@ class Supervisor:
             f"<runtime_test_evidence>\n{json.dumps(test_payload, indent=2)}\n"
             "</runtime_test_evidence>\n\n"
             f"{file_block}\n\n"
-            f"<file_notes>\n" + ("\n".join(file_notes) if file_notes else "none") + "\n</file_notes>\n\n"
+            f"<file_notes>\n"
+            + ("\n".join(file_notes) if file_notes else "none")
+            + "\n</file_notes>\n\n"
             f"{advisory}\n"
             f"{context_render}\n\n"
             "Decide whether the task satisfies its acceptance criteria.\n"
@@ -1804,7 +1940,9 @@ class Supervisor:
             f"<runtime_test_evidence>\n{json.dumps(test_payload, indent=2)}\n"
             "</runtime_test_evidence>\n\n"
             f"{file_block}\n\n"
-            f"<file_notes>\n" + ("\n".join(file_notes) if file_notes else "none") + "\n</file_notes>\n\n"
+            f"<file_notes>\n"
+            + ("\n".join(file_notes) if file_notes else "none")
+            + "\n</file_notes>\n\n"
             f"{advisory}\n"
             f"{context_render}\n\n"
             "Independently review the implementation. Do not repeat the worker's claims"
@@ -1915,8 +2053,7 @@ class Supervisor:
 
         if failed_tests:
             reasons.extend(
-                f"test failed: {test.command} (exit_code={test.exit_code})"
-                for test in failed_tests
+                f"test failed: {test.command} (exit_code={test.exit_code})" for test in failed_tests
             )
         if denied_tests:
             reasons.extend(
@@ -1982,13 +2119,9 @@ class Supervisor:
             "feedback": {"reasons": reasons, "qa": qa, "audit": audit},
         }
 
-    def _qa_claim_problems(
-        self, qa: Dict[str, Any], tests: Sequence[TestRun]
-    ) -> List[str]:
+    def _qa_claim_problems(self, qa: Dict[str, Any], tests: Sequence[TestRun]) -> List[str]:
         executed = {
-            (test.command, test.passed)
-            for test in tests
-            if not test.denied and test.error is None
+            (test.command, test.passed) for test in tests if not test.denied and test.error is None
         }
         problems: List[str] = []
         for item in qa.get("tests_run") or []:
@@ -1997,41 +2130,38 @@ class Supervisor:
             command = item.get("command")
             if (command, True) not in executed:
                 problems.append(
-                    f"QA reported '{command}' as passing without matching runtime test"
-                    " evidence"
+                    f"QA reported '{command}' as passing without matching runtime test evidence"
                 )
         return problems
 
     # -------------------------------------------------------------------- tests
-    def _path_writable(
-            self, path: str, task: Dict[str, Any], run_id: str
-        ) -> bool:
-            """Whether *path* may be written by *task*.
+    def _path_writable(self, path: str, task: Dict[str, Any], run_id: str) -> bool:
+        """Whether *path* may be written by *task*.
 
-            A path is writable when it is inside the task's own declared scope, or
-            when it is inside the scope of one of the task's **completed**
-            dependencies. The second case matters: a consumer task whose acceptance
-            criteria reference a dependency's file must be able to repair that file
-            when it finds it wrong, otherwise the run deadlocks — the task is judged
-            against a file it cannot touch, and the scope block turns a fixable
-            defect into a permanent BLOCK.
+        A path is writable when it is inside the task's own declared scope, or
+        when it is inside the scope of one of the task's **completed**
+        dependencies. The second case matters: a consumer task whose acceptance
+        criteria reference a dependency's file must be able to repair that file
+        when it finds it wrong, otherwise the run deadlocks — the task is judged
+        against a file it cannot touch, and the scope block turns a fixable
+        defect into a permanent BLOCK.
 
-            It is safe by construction: a dependency always completes before a
-            dependent task starts, so no two tasks can write the same path here.
-            """
+        It is safe by construction: a dependency always completes before a
+        dependent task starts, so no two tasks can write the same path here.
+        """
 
-            if _path_in_scope(path, task.get("scope") or []):
+        if _path_in_scope(path, task.get("scope") or []):
+            return True
+        completed = ("COMPLETED", "ACCEPTED", "DONE")
+        for dep_id in task.get("dependencies") or []:
+            dep = self.store.get_subtask(run_id, dep_id)
+            if dep is None:
+                continue
+            if str(dep.get("state") or "").upper() not in completed:
+                continue
+            if _path_in_scope(path, dep.get("scope") or []):
                 return True
-            completed = ("COMPLETED", "ACCEPTED", "DONE")
-            for dep_id in task.get("dependencies") or []:
-                dep = self.store.get_subtask(run_id, dep_id)
-                if dep is None:
-                    continue
-                if str(dep.get("state") or "").upper() not in completed:
-                    continue
-                if _path_in_scope(path, dep.get("scope") or []):
-                    return True
-            return False
+        return False
 
     def _run_task_tests(
         self,
@@ -2043,15 +2173,12 @@ class Supervisor:
         if not task["run_tests"]:
             return None
         command = (
-            task.get("test_command")
-            or context.test_command
-            or self.config.default_test_command
+            task.get("test_command") or context.test_command or self.config.default_test_command
         )
         if not command:
             log.warn(
                 "test_command_missing",
-                "run_tests is enabled but no test command is configured; tests were"
-                " not executed",
+                "run_tests is enabled but no test command is configured; tests were not executed",
                 role=role,
                 task_id=task["task_id"],
             )
@@ -2173,9 +2300,7 @@ class Supervisor:
         if self.store.is_cancel_requested(self._run_id):
             raise _RunCancelled()
 
-    def _transition(
-        self, run_id: str, target: str, reason: str, log: EventLog
-    ) -> None:
+    def _transition(self, run_id: str, target: str, reason: str, log: EventLog) -> None:
         current = self.store.get_run(run_id)
         if current is None:
             raise OrchestratorError(
@@ -2226,9 +2351,7 @@ class Supervisor:
             target = RunState.FAILED
         self._terminate(run_id, target, log, reason="execution finished")
 
-    def _terminate(
-        self, run_id: str, target: str, log: EventLog, *, reason: str = ""
-    ) -> None:
+    def _terminate(self, run_id: str, target: str, log: EventLog, *, reason: str = "") -> None:
         run = self.store.get_run(run_id)
         if run is None:  # pragma: no cover - defensive
             return
@@ -2342,7 +2465,7 @@ class Supervisor:
                 return
             try:
                 stored = json.loads(run["final_report"]) if run.get("final_report") else {}
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 stored = {}
             if not isinstance(stored, dict):
                 stored = {}
@@ -2399,8 +2522,7 @@ class Supervisor:
             log.warn("report_write_failed", f"unable to write report file: {exc}")
         log.info(
             "final_report",
-            f"verdict={report['verdict']}; status={report['final_status']};"
-            f" report={path}",
+            f"verdict={report['verdict']}; status={report['final_status']}; report={path}",
             role="orchestrator",
         )
 
@@ -2415,7 +2537,7 @@ class Supervisor:
                 records = self.router.records[before:]
                 self._model_logged = max(self._model_logged, len(self.router.records))
             else:
-                records = self.router.records[self._model_logged:]
+                records = self.router.records[self._model_logged :]
                 self._model_logged = len(self.router.records)
         for record in records:
             role = record.get("role")
@@ -2458,8 +2580,7 @@ class Supervisor:
             # read ``model_call`` and must remain backward compatible.
             log.record(
                 "model_call",
-                f"{alias} ({provider}) attempt={record.get('attempt')} ok={ok}"
-                f" {duration}ms",
+                f"{alias} ({provider}) attempt={record.get('attempt')} ok={ok} {duration}ms",
                 role=role,
                 payload=common,
                 category="model",
