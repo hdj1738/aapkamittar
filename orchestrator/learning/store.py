@@ -223,6 +223,19 @@ CREATE TABLE IF NOT EXISTS cognition_vectors (
     vector BLOB NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS cognition_applications (
+    application_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    advised TEXT NOT NULL,
+    actual TEXT,
+    outcome TEXT,
+    note TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS cognition_applications_run
+    ON cognition_applications(run_id, kind, created_at);
 """
 
 
@@ -234,6 +247,7 @@ _COGNITION_TABLES: Tuple[str, ...] = (
     "cognition_benchmarks",
     "cognition_preferences",
     "cognition_vectors",
+    "cognition_applications",
 )
 
 
@@ -346,8 +360,7 @@ class LearningStore:
     def distinct_signatures(self) -> Tuple[str, ...]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT DISTINCT signature FROM learning_observations"
-                " ORDER BY signature ASC"
+                "SELECT DISTINCT signature FROM learning_observations ORDER BY signature ASC"
             ).fetchall()
         return tuple(row["signature"] for row in rows)
 
@@ -419,18 +432,14 @@ class LearningStore:
                 ),
             )
             if cursor.rowcount != 1:
-                raise LearningError(
-                    f"lesson '{lesson_id}' is not in state '{expected.value}'"
-                )
+                raise LearningError(f"lesson '{lesson_id}' is not in state '{expected.value}'")
             self._lesson_event(lesson_id, target.value, actor, reason[:2000])
         lesson = self.get_lesson(lesson_id)
         if lesson is None:  # pragma: no cover - just written in this transaction
             raise PersistenceError(f"lesson '{lesson_id}' vanished after transition")
         return lesson
 
-    def _lesson_event(
-        self, lesson_id: str, action: str, actor: str, reason: str
-    ) -> None:
+    def _lesson_event(self, lesson_id: str, action: str, actor: str, reason: str) -> None:
         self._conn.execute(
             "INSERT INTO learning_lesson_events (lesson_id, action, actor, reason, created_at)"
             " VALUES (?,?,?,?,?)",
@@ -440,8 +449,7 @@ class LearningStore:
     def lesson_events(self, lesson_id: str) -> List[Dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM learning_lesson_events WHERE lesson_id = ?"
-                " ORDER BY event_id ASC",
+                "SELECT * FROM learning_lesson_events WHERE lesson_id = ? ORDER BY event_id ASC",
                 (lesson_id,),
             ).fetchall()
         return [
@@ -454,13 +462,10 @@ class LearningStore:
             for row in rows
         ]
 
-    def lessons(
-        self, status: Optional[LessonStatus] = None, limit: int = 200
-    ) -> List[Lesson]:
+    def lessons(self, status: Optional[LessonStatus] = None, limit: int = 200) -> List[Lesson]:
         if status is None:
             query = (
-                "SELECT * FROM learning_lessons ORDER BY updated_at DESC, lesson_id DESC"
-                " LIMIT ?"
+                "SELECT * FROM learning_lessons ORDER BY updated_at DESC, lesson_id DESC LIMIT ?"
             )
             params: Tuple[Any, ...] = (max(1, int(limit)),)
         else:
@@ -598,7 +603,7 @@ class LearningStore:
             return None
         try:
             return [float(x) for x in json.loads(row["vector_json"])]
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return None
 
     def store_embedding(self, text_hash: str, vector: List[float], model: str) -> None:
@@ -1050,6 +1055,79 @@ class LearningStore:
             row = self._conn.execute("SELECT COUNT(*) AS n FROM cognition_preferences").fetchone()
         return int(row["n"]) if row else 0
 
+    # ------------------------------------------------- cognition: applications
+    def insert_cognition_application(
+        self,
+        run_id: str,
+        subject: str,
+        kind: str,
+        advised: str,
+        note: str,
+    ) -> str:
+        """Record one advisory application; the outcome arrives after scoring."""
+
+        from .models import new_cognition_application_id
+
+        application_id = new_cognition_application_id()
+        with self._write():
+            self._conn.execute(
+                "INSERT INTO cognition_applications"
+                " (application_id, run_id, subject, kind, advised, note, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    application_id,
+                    run_id,
+                    subject,
+                    kind,
+                    advised,
+                    note[:2000],
+                    to_iso(utc_now()),
+                ),
+            )
+        return application_id
+
+    def cognition_applications(
+        self,
+        run_id: Optional[str] = None,
+        *,
+        outcome: Optional[str] = None,
+        limit: int = 100,
+    ) -> List[Dict[str, Any]]:
+        """Advisory applications, newest first, filtered by run and outcome."""
+
+        query = "SELECT * FROM cognition_applications"
+        clauses: List[str] = []
+        params: List[Any] = []
+        if run_id is not None:
+            clauses.append("run_id = ?")
+            params.append(run_id)
+        if outcome is not None:
+            clauses.append("outcome = ?")
+            params.append(outcome)
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY created_at ASC, rowid ASC LIMIT ?"
+        params.append(max(1, int(limit)))
+        with self._lock:
+            rows = self._conn.execute(query, tuple(params)).fetchall()
+        return [self._row_to_cognition_application(row) for row in rows]
+
+    def set_cognition_application_outcome(
+        self,
+        application_id: str,
+        actual: str,
+        outcome: ApplicationOutcome,
+        note: str,
+    ) -> None:
+        """Score one application; re-scoring updates the same row in place."""
+
+        with self._write():
+            self._conn.execute(
+                "UPDATE cognition_applications"
+                " SET actual = ?, outcome = ?, note = ? WHERE application_id = ?",
+                (actual, outcome.value, note[:2000], application_id),
+            )
+
     # ------------------------------------------------------------ row mapping
     @staticmethod
     def _row_to_observation(row: sqlite3.Row) -> Observation:
@@ -1206,6 +1284,20 @@ class LearningStore:
             weight=float(row["weight"]),
             created_at=row["created_at"],
         )
+
+    @staticmethod
+    def _row_to_cognition_application(row: sqlite3.Row) -> Dict[str, Any]:
+        return {
+            "application_id": row["application_id"],
+            "run_id": row["run_id"],
+            "subject": row["subject"],
+            "kind": row["kind"],
+            "advised": row["advised"],
+            "actual": row["actual"],
+            "outcome": row["outcome"],
+            "note": row["note"],
+            "created_at": row["created_at"],
+        }
 
 
 __all__ = [

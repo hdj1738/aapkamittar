@@ -68,9 +68,7 @@ class TransitionError(ValidationError):
     """A lifecycle transition the learning state machine does not allow."""
 
     def __init__(self, lesson_id: str, current: str, target: str) -> None:
-        super().__init__(
-            f"lesson '{lesson_id}' cannot move from {current} to {target}"
-        )
+        super().__init__(f"lesson '{lesson_id}' cannot move from {current} to {target}")
         self.lesson_id = lesson_id
         self.current = current
         self.target = target
@@ -355,6 +353,10 @@ def new_benchmark_id() -> str:
 
 def new_preference_id() -> str:
     return f"PREF-{uuid.uuid4().hex[:12]}"
+
+
+def new_cognition_application_id() -> str:
+    return f"CAP-{uuid.uuid4().hex[:12]}"
 
 
 @dataclass(frozen=True)
@@ -660,8 +662,7 @@ def validate_lesson_payload(payload: Mapping[str, Any]) -> Dict[str, Any]:
     signature = _clean(payload.get("signature"), "signature")
     if not re.fullmatch(r"[a-z0-9_\-:]{3,120}", signature):
         raise ValidationError(
-            "signature must be 3-120 characters of lowercase letters, digits,"
-            " '_', '-' or ':'"
+            "signature must be 3-120 characters of lowercase letters, digits, '_', '-' or ':'"
         )
     runs = payload.get("evidence_runs") or ()
     if isinstance(runs, str) or not isinstance(runs, (list, tuple)):

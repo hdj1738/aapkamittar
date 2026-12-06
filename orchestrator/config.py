@@ -7,9 +7,9 @@ editing source. Every limit is explicit and bounded.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Optional, Sequence, Tuple
+from typing import Iterable, Optional, Tuple
 
 from .errors import ConfigurationError
 
@@ -95,6 +95,19 @@ class RuntimeConfig:
     context_char_limit: int = 12000
     context_file_limit: int = 4000
     model_backend: str = "gateway"
+    #: Predictor advisory mode (cognitive learning core, phase 3): off = the
+    #: phase-2 behaviour byte for byte; shadow = advisories recorded and
+    #: scored but never injected; live = advisories may shape prompts, lower
+    #: the rework limit within bounds, or add a human-ask pause.
+    cognitive_advisory_mode: str = "off"
+    #: Advisory rework caps never go below this (nor above ``max_rework``).
+    cognitive_rework_floor: int = 1
+    #: The cap used when the advisory engine has no better suggestion.
+    cognitive_rework_cap_default: int = 2
+    #: Calibrated confidence below which a human-ask is advised.
+    cognitive_human_ask_threshold: float = 0.4
+    #: Recorded episodes required before live advisories are given at all.
+    cognitive_min_episodes: int = 200
     allowed_roots: Tuple[str, ...] = ()
     test_commands: Tuple[str, ...] = DEFAULT_TEST_COMMANDS
     default_test_command: Optional[str] = None
@@ -161,11 +174,27 @@ class RuntimeConfig:
             raise ConfigurationError(
                 f"unknown model backend '{self.model_backend}' (expected 'gateway' or 'mock')"
             )
-        if self.model_backend == "mock" and os.environ.get("ORCHESTRATOR_ENABLE_MOCK_BACKEND") != "1":
+        if (
+            self.model_backend == "mock"
+            and os.environ.get("ORCHESTRATOR_ENABLE_MOCK_BACKEND") != "1"
+        ):
             raise ConfigurationError(
                 "the mock model backend is disabled; set ORCHESTRATOR_ENABLE_MOCK_BACKEND=1 to"
                 " enable it (development only)"
             )
+        if self.cognitive_advisory_mode not in ("off", "shadow", "live"):
+            raise ConfigurationError(
+                f"unknown cognitive advisory mode '{self.cognitive_advisory_mode}'"
+                " (expected 'off', 'shadow' or 'live')"
+            )
+        if self.cognitive_rework_floor < 0:
+            raise ConfigurationError("cognitive_rework_floor must be >= 0")
+        if self.cognitive_rework_cap_default < 0:
+            raise ConfigurationError("cognitive_rework_cap_default must be >= 0")
+        if not 0.0 <= self.cognitive_human_ask_threshold <= 1.0:
+            raise ConfigurationError("cognitive_human_ask_threshold must be within [0, 1]")
+        if self.cognitive_min_episodes < 0:
+            raise ConfigurationError("cognitive_min_episodes must be >= 0")
 
     # ----------------------------------------------------------------- factory
     @classmethod
