@@ -39,12 +39,17 @@
     }).join("") + "</tr></thead><tbody>" + rows.join("") + "</tbody></table>";
   }
 
+  function verdictOf(run) {
+    // The run row carries state; the verdict lives in its persisted report.
+    return (run.report && run.report.verdict) || run.state || "";
+  }
+
   function renderRuns(data) {
     var runs = data.runs || [];
     return table(
       ["run", "task", "state", "verdict"],
       runs.map(function (run) {
-        return row([run.run_id, run.task, run.state, run.verdict || ""]);
+        return row([run.run_id, run.task, run.state, verdictOf(run)]);
       })
     );
   }
