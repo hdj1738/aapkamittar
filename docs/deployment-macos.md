@@ -65,6 +65,12 @@ If you plan to use LiteLLM embedding models, obtain a free-tier API key from:
 
 **Note:** The free-tier quota is approximately 30 RPM (requests per minute). Embedding models are opt-in via `LEARNING_EMBEDDING_MODEL`.
 
+For the cognitive learning core's semantic retrieval, the embedding model is
+local and needs no key: pull it once (`ollama pull nomic-embed-text`), keep the
+Ollama server running, and set `LEARNING_EMBEDDING_MODEL=nomic-embed` (the
+`nomic-embed` gateway alias, 768-dim). Without that variable, retrieval stays
+on deterministic token matching and nothing else changes.
+
 ## Updating COMPLETION_STATUS
 
 After successful provisioning, paste the output of `sudo ./tools/provision_macos.sh` so the orchestrator can update `COMPLETION_STATUS` and unblock the deployment lane.

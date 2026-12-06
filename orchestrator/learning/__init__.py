@@ -49,6 +49,7 @@ from .models import (  # noqa: F401
     new_preference_id,
 )
 from .store import LearningStore, default_db_path  # noqa: F401
+from .vector import DurableVectorIndex  # noqa: F401
 
 __all__ = [
     "Application",
@@ -79,6 +80,7 @@ __all__ = [
     "ValidationError",
     "can_transition",
     "default_db_path",
+    "DurableVectorIndex",
     "new_benchmark_id",
     "new_episode_id",
     "new_experience_id",

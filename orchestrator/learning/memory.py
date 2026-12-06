@@ -194,6 +194,37 @@ class MemoryCore:
             )
         return strategies[: max(1, int(limit))]
 
+    # ------------------------------------------------------------------ index
+    def embedding_index_available(self) -> bool:
+        """True when a provider AND a durable vector index are wired in."""
+
+        return self.embedding_provider is not None and self.vector_index is not None
+
+    def index(self, *, kinds: Optional[Sequence[Any]] = None, limit: int = _SCAN_LIMIT) -> int:
+        """Embed the current candidates into the durable vector index.
+
+        Without a provider or an index this is a no-op returning 0, and a
+        provider that answers ``None`` (unconfigured or failing) also indexes
+        nothing — the token path stays in charge. Idempotent: re-running
+        re-embeds and replaces the same keys.
+        """
+
+        if not self.embedding_index_available():
+            return 0
+        candidates = self._candidates(self._resolve_kinds(kinds))
+        if not candidates:
+            return 0
+        texts = [text for _, text, _ in candidates]
+        vectors = self._embed(texts)
+        if vectors is None or len(vectors) != len(candidates):
+            return 0
+        self.vector_index.upsert(  # type: ignore[union-attr]
+            [key for key, _, _ in candidates],
+            vectors,
+            [{"key": key, "text": text} for key, text, _ in candidates],
+        )
+        return len(candidates)
+
     # --------------------------------------------------------------- retrieval
     def retrieve(
         self,
@@ -204,10 +235,17 @@ class MemoryCore:
     ) -> RetrievalResult:
         """Rank episodic, semantic and procedural items against *query*.
 
-        With an embedding provider, cosine of the provider's vectors answers
-        (``source="embedding"``, ``fallback=False``); otherwise deterministic
-        token overlap answers (``source="token"``, ``fallback=True``). A
-        provider that is absent, fails, or returns an unusable shape falls
+        Three paths, first available wins, all recorded on the result:
+
+        1. **durable index** — provider + vector index: the query is embedded
+           once and the index answers (``source="embedding"``,
+           ``fallback=False``);
+        2. **batch embedding** — provider only: every candidate is embedded
+           in one call and cosine ranks them (same ``source``/``fallback``);
+        3. **token overlap** — deterministic keywords (``source="token"``,
+           ``fallback=True``).
+
+        A provider that is absent, fails, or returns an unusable shape falls
         back silently — retrieval never raises and never returns a
         non-validated lesson.
         """
@@ -215,6 +253,9 @@ class MemoryCore:
         candidates = self._candidates(wanted)
         if not candidates:
             return RetrievalResult(query=query, source="token", items=(), fallback=True)
+        indexed = self._search_index(query, candidates)
+        if indexed is not None:
+            return RetrievalResult(query=query, source="embedding", items=indexed, fallback=False)
         vectors = self._embed([query] + [text for _, text, _ in candidates])
         if vectors is not None and len(vectors) == len(candidates) + 1:
             scored = [
@@ -269,6 +310,29 @@ class MemoryCore:
             return self.embedding_provider.embed_texts(texts)
         except Exception:
             return None
+
+    def _search_index(
+        self, query: str, candidates: List[Tuple[str, str, Any]]
+    ) -> Optional[Tuple[Any, ...]]:
+        """Rank *candidates* through the durable index; ``None`` to fall back.
+
+        Only one embedding is computed (the query). Any failure — provider
+        absent or raising, index absent, raising, or holding a different
+        dimension — returns ``None`` and the caller uses the phase-1 paths.
+        """
+
+        if not self.embedding_index_available():
+            return None
+        vectors = self._embed([query])
+        if vectors is None or len(vectors) != 1:
+            return None
+        by_key = {key: item for key, _, item in candidates}
+        try:
+            hits = self.vector_index.search(vectors[0], limit=len(candidates))  # type: ignore[union-attr]
+        except Exception:
+            return None
+        items = tuple(by_key[key] for key, _score in hits if key in by_key)
+        return items if items else None
 
 
 __all__ = ["MemoryCore"]

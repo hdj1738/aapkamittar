@@ -15,10 +15,59 @@ Default-off: with ``LEARNING_EMBEDDING_MODEL`` unset, ``embed_texts`` returns
 from __future__ import annotations
 
 import os
-from typing import Any, Callable, List, Optional, Sequence, Tuple
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 DEFAULT_THRESHOLD = 0.72
 GATEWAY_TIMEOUT = 10  # seconds
+
+#: The gateway's alias table (``litellm/config.yaml``), read once per process.
+_ALIAS_CACHE: Optional[Dict[str, Dict[str, Any]]] = None
+
+
+def _alias_table() -> Dict[str, Dict[str, Any]]:
+    """Parse ``litellm/config.yaml`` into ``{alias: entry}``; empty on failure."""
+
+    global _ALIAS_CACHE
+    if _ALIAS_CACHE is not None:
+        return _ALIAS_CACHE
+    table: Dict[str, Dict[str, Any]] = {}
+    config_path = Path(__file__).resolve().parents[2] / "litellm" / "config.yaml"
+    try:
+        import yaml  # type: ignore
+
+        with config_path.open("r", encoding="utf-8") as handle:
+            config = yaml.safe_load(handle) or {}
+        for entry in config.get("model_list", []) or []:
+            if isinstance(entry, dict) and isinstance(entry.get("model_name"), str):
+                table[entry["model_name"]] = entry
+    except Exception:
+        table = {}
+    _ALIAS_CACHE = table
+    return table
+
+
+def resolve_embedding_model(model: str) -> Tuple[str, Dict[str, Any]]:
+    """Resolve a gateway alias to ``(provider-qualified model, extra params)``.
+
+    ``litellm.embedding`` needs a ``provider/model`` string (a bare alias is a
+    BadRequestError), while operators should only ever set a friendly alias.
+    An unknown or already-qualified model passes through untouched; every
+    failure degrades to "call the gateway with what we were given".
+    """
+
+    entry = _alias_table().get(model)
+    if not isinstance(entry, dict):
+        return model, {}
+    params = entry.get("litellm_params") or {}
+    resolved = params.get("model")
+    if not isinstance(resolved, str) or not resolved:
+        return model, {}
+    extra: Dict[str, Any] = {}
+    api_base = params.get("api_base")
+    if isinstance(api_base, str) and api_base:
+        extra["api_base"] = api_base
+    return resolved, extra
 
 
 def _cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
@@ -74,8 +123,9 @@ def embed_texts(
         # import would resolve to the installed litellm SDK, not this repo.
         from ..models import routing_module
 
+        resolved, extra = resolve_embedding_model(embed_model)
         response = routing_module().litellm_embedding(
-            model=embed_model, input=texts, timeout=GATEWAY_TIMEOUT
+            model=resolved, input=texts, timeout=GATEWAY_TIMEOUT, **extra
         )
     except Exception:
         return None
@@ -119,11 +169,7 @@ def rank_lessons(
     scored: List[Tuple[Any, float]] = []
     for index, (lesson, token_score) in enumerate(candidates):
         vector = lesson_vectors[index] if index < len(lesson_vectors) else None
-        cosine = (
-            _cosine_similarity(query_vector, vector)
-            if vector is not None
-            else 0.0
-        )
+        cosine = _cosine_similarity(query_vector, vector) if vector is not None else 0.0
         final = max(token_score, cosine) if cosine >= threshold else token_score
         scored.append((lesson, final))
     scored.sort(key=lambda item: (-item[1], item[0].lesson_id))
@@ -174,9 +220,7 @@ def embed_with_cache(
             return None
         for offset, vector in zip(missing_index, fresh, strict=False):
             cached[offset] = vector
-            store.store_embedding(
-                _hash(texts[offset]), vector, model or "gateway"
-            )
+            store.store_embedding(_hash(texts[offset]), vector, model or "gateway")
 
     return cached
 
@@ -184,6 +228,7 @@ def embed_with_cache(
 __all__ = [
     "DEFAULT_THRESHOLD",
     "embedding_enabled",
+    "resolve_embedding_model",
     "threshold_from_env",
     "embed_texts",
     "rank_lessons",

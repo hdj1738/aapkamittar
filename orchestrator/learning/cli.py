@@ -19,15 +19,17 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from typing import Any, Dict, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
+from . import embeddings
 from .curation import PreferenceCurator
 from .engine import LearningEngine
 from .evaluation import Benchmark, ModelRegistry
 from .interfaces import build_baseline_stack
 from .memory import MemoryCore
-from .models import LearningError, ValidationError
+from .models import LearningError, MemoryKind, ValidationError
 from .store import LearningStore, default_db_path
+from .vector import DurableVectorIndex, LiteLLMEmbeddingProvider
 
 
 def _engine(args: argparse.Namespace) -> LearningEngine:
@@ -60,8 +62,7 @@ def _render(payload: Any) -> str:
             lines.append(f"    applications: {len(applications)}")
             for item in applications[-5:]:
                 lines.append(
-                    f"      {item['application_id']} run={item['run_id']}"
-                    f" outcome={item['outcome']}"
+                    f"      {item['application_id']} run={item['run_id']} outcome={item['outcome']}"
                 )
         return "\n".join(lines)
     if isinstance(payload, dict):
@@ -139,8 +140,37 @@ def _cmd_retire(args: argparse.Namespace) -> int:
     return 0
 
 
-def _memory(args: argparse.Namespace) -> MemoryCore:
-    return MemoryCore(_engine(args).store)
+def _memory(args: argparse.Namespace, *, embed: bool = False) -> MemoryCore:
+    """A MemoryCore over the CLI's state dir.
+
+    With *embed* set, the CLI wires the same gateway the runtime uses
+    (``LEARNING_EMBEDDING_MODEL`` decides) plus the durable vector index, so
+    ``retrieve`` answers from the index. Without it, the core is the phase-1
+    token-matching core — byte-identical results.
+    """
+
+    store = _engine(args).store
+    if not embed or not embeddings.embedding_enabled():
+        return MemoryCore(store)
+    return MemoryCore(
+        store,
+        embedding_provider=LiteLLMEmbeddingProvider(),
+        vector_index=DurableVectorIndex(store),
+    )
+
+
+def _cmd_retrieve(args: argparse.Namespace) -> int:
+    memory = _memory(args, embed=not getattr(args, "no_embed", False))
+    kinds: Optional[List[MemoryKind]] = None
+    if args.kinds:
+        kinds = [MemoryKind(name.strip().lower()) for name in args.kinds.split(",") if name.strip()]
+    result = memory.retrieve(args.query, kinds=kinds, limit=args.limit)
+    payload = [
+        {"item": item.as_dict(), "source": result.source, "fallback": result.fallback}
+        for item in result.items
+    ]
+    _emit(payload, args.json)
+    return 0
 
 
 def _cmd_episodes(args: argparse.Namespace) -> int:
@@ -204,9 +234,7 @@ def _cmd_promote(args: argparse.Namespace) -> int:
 
 def _cmd_rollback(args: argparse.Namespace) -> int:
     registry = ModelRegistry(_engine(args).store)
-    restored = registry.rollback(
-        args.name, actor=args.actor or "cat", reason=args.reason or ""
-    )
+    restored = registry.rollback(args.name, actor=args.actor or "cat", reason=args.reason or "")
     _emit(restored.as_dict(), args.json)
     return 0
 
@@ -250,9 +278,7 @@ def _parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     listing = subparsers.add_parser("list", help="list lessons")
-    listing.add_argument(
-        "--status", default=None, help="proposed|validated|retired|rejected"
-    )
+    listing.add_argument("--status", default=None, help="proposed|validated|retired|rejected")
     listing.set_defaults(func=_cmd_list)
     _add_json(listing)
 
@@ -261,18 +287,14 @@ def _parser() -> argparse.ArgumentParser:
     show.set_defaults(func=_cmd_show)
     _add_json(show)
 
-    validate = subparsers.add_parser(
-        "validate", help="promote a proposed lesson (needs evidence)"
-    )
+    validate = subparsers.add_parser("validate", help="promote a proposed lesson (needs evidence)")
     validate.add_argument("lesson_id")
     validate.add_argument("--actor", default=None)
     validate.add_argument("--reason", default=None)
     validate.set_defaults(func=_cmd_validate)
     _add_json(validate)
 
-    propose = subparsers.add_parser(
-        "propose", help="record a human-stated lesson as proposed"
-    )
+    propose = subparsers.add_parser("propose", help="record a human-stated lesson as proposed")
     propose.add_argument("--situation", required=True)
     propose.add_argument("--action", required=True, help="recommended action")
     propose.add_argument("--signature", required=True)
@@ -290,6 +312,23 @@ def _parser() -> argparse.ArgumentParser:
     retire.add_argument("--actor", default=None)
     retire.set_defaults(func=_cmd_retire)
     _add_json(retire)
+
+    retrieve = subparsers.add_parser(
+        "retrieve", help="search episodic, semantic and procedural memory"
+    )
+    retrieve.add_argument("query")
+    retrieve.add_argument(
+        "--kinds", default=None, help="comma-separated: episodic,semantic,procedural"
+    )
+    retrieve.add_argument("--limit", type=int, default=10)
+    retrieve.add_argument(
+        "--no-embed",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="force token matching even when LEARNING_EMBEDDING_MODEL is set",
+    )
+    retrieve.set_defaults(func=_cmd_retrieve)
+    _add_json(retrieve)
 
     episodes = subparsers.add_parser("episodes", help="list captured episodes")
     episodes.add_argument("--limit", type=int, default=50)

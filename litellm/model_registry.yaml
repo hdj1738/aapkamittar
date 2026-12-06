@@ -133,6 +133,23 @@ models:
       Additional free model available on Groq.
       Free-tier confirmed on Groq.
 
+  # Embeddings — local Ollama, no quota, no network cost.
+  - alias: nomic-embed
+    provider: ollama
+    model_id: nomic-embed-text
+    verification_status: verified
+    free_tier_confirmed: true
+    capabilities: [embeddings]
+    max_tokens: 8192
+    complexity_tier: simple
+    cost_per_1k_tokens_usd: 0.00
+    notes: >
+      Embedding model for the cognitive learning core's semantic retrieval.
+      Local Ollama (768-dim), only reached when LEARNING_EMBEDDING_MODEL is
+      set; unset means the phase-1 token-matching path, byte for byte.
+      Requires the Ollama server running with the model pulled
+      (ollama pull nomic-embed-text).
+
   # Cerebras — EXCLUDED (experimental, free-tier not verified)
   - alias: cerebras-experimental
     provider: cerebras

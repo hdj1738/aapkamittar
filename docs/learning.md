@@ -105,6 +105,22 @@ the replay API:
 - Provider failure or timeout falls back to token matching and emits a
   ``learning_retrieval_fallback`` governance warning; retrieval never raises.
 
+## Cognitive core retrieval (phase 2)
+
+- ``python -m orchestrator.learning retrieve "<query>" --json`` searches the
+  three memory types (episodic, semantic, procedural). With
+  ``LEARNING_EMBEDDING_MODEL`` unset it answers by token overlap; with it set,
+  the query is embedded once and the durable index inside ``learning.db``
+  answers. The result records which path answered (``source``, ``fallback``).
+- The gateway alias for embeddings is ``nomic-embed`` (``ollama/nomic-embed-text``,
+  768-dim, local, free). Enable it with ``LEARNING_EMBEDDING_MODEL=nomic-embed``
+  once the model is pulled (``ollama pull nomic-embed-text``) and the Ollama
+  server is running. No paid provider and no quota is involved.
+- Memory is indexed with ``MemoryCore.index()`` — or any run that captures
+  episodes — and the vectors persist inside ``learning.db`` (table
+  ``cognition_vectors``, fp32-packed), so retrieval quality survives restarts
+  with no second authoritative store.
+
 Everything above is implemented. Nothing on this list is outstanding.
 
 ## Tests
