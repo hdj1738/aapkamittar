@@ -85,6 +85,9 @@ class MemoryCore:
     def episode(self, episode_id: str) -> Optional[Episode]:
         return self.store.episode(episode_id)
 
+    def episode_for_run(self, run_id: str, kind: Optional[str] = None) -> Optional[Episode]:
+        return self.store.episode_for_run(run_id, kind)
+
     def experiences(
         self, episode_id: str, *, kind: Optional[ExperienceKind] = None
     ) -> List[Experience]:
