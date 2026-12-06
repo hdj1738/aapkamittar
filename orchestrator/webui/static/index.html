@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CAT — cognitive learning core</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <h1>CAT <span class="dim">cognitive learning core</span></h1>
+  <nav id="tabs">
+    <button class="tab is-active" data-tab="runs">Runs</button>
+    <button class="tab" data-tab="episodes">Episodes</button>
+    <button class="tab" data-tab="lessons">Lessons</button>
+    <button class="tab" data-tab="memories">Memories</button>
+    <button class="tab" data-tab="models">Models</button>
+    <button class="tab" data-tab="stats">Stats</button>
+  </nav>
+</header>
+<main>
+  <p class="advisory" id="advisory">Read-only. Predictors and lessons are advisory:
+     they may inform a plan and never override policy, permissions, capabilities or verdicts.</p>
+  <section id="panel" class="panel">loading…</section>
+</main>
+<footer class="dim">served by <code>python -m orchestrator serve --port 8765</code></footer>
+<script src="/app.js" defer></script>
+</body>
+</html>

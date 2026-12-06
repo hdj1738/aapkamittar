@@ -1,0 +1,1 @@
+"""The web UI package: static assets served by ``orchestrator.api``."""

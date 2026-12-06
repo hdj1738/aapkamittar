@@ -65,6 +65,7 @@ creates and [`docs/learning.md`](docs/learning.md) for the self-learning loop
 | `orchestrator/dashboard_files_ui.py` | File activity explorer tab |
 | `orchestrator/run_report.py` | The end-of-run report the operator keeps |
 | `orchestrator/learning/` | Evidence-based learning core: lessons, cognitive memory (episodes/experiences), interfaces, registry |
+| `orchestrator/webui/` | Read-only web UI: local assets plus the cognitive-core JSON routes it renders |
 | `mcp_governance/` | Permission manifest, interceptor, stdio proxy, trusted launcher |
 | `litellm/` | Gateway aliases, routing policy, validation |
 | `tests/` | Governance, launcher, proxy, orchestrator, dashboard, HITL and conflict tests |
@@ -418,7 +419,10 @@ seed + dataset hash + code version pinned) is the only thing allowed to say
 change. See [`docs/cognitive-architecture.md`](docs/cognitive-architecture.md)
 for the architecture, invariants and phase gates, and the CLI
 (`python -m orchestrator.learning episodes|episode <id>|memories|models|
-benchmark|promote|rollback|export-preferences`) for inspecting all of it.
+benchmark|promote|rollback|export-preferences`) for inspecting all of it. The
+same data is browsable read-only at `python -m orchestrator serve --port 8765`
+(the web UI under `orchestrator/webui/`, bearer-token protected, local assets
+only, GET-only routes — no agent in the loop).
 
 **Modular domain expansion** — domain behaviour arrives as versioned packs
 under `domains/`: task types, validation rules, acceptance templates,

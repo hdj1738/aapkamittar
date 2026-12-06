@@ -23,14 +23,40 @@ import sqlite3
 import sys
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import parse_qs, unquote, urlparse
 
+from .learning.evaluation import ModelRegistry
+from .learning.memory import MemoryCore
 from .learning.query import LearningQuery
+from .learning.store import LearningStore
 from .replay import (
     DEFAULT_PAGE_SIZE,
     ReplayService,
     export_filename,
+)
+
+#: The only files the static UI route will ever serve, and nothing else.
+_STATIC_FILES: Dict[str, str] = {
+    "/": "index.html",
+    "/index.html": "index.html",
+    "/app.js": "app.js",
+    "/styles.css": "styles.css",
+}
+_STATIC_ROOT = Path(__file__).resolve().parent / "webui" / "static"
+_STATIC_CONTENT_TYPES: Dict[str, str] = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+}
+_COGNITION_ROUTES = (
+    "episodes",
+    "episode",
+    "memories",
+    "models",
+    "benchmarks",
+    "cognition",
 )
 
 _TRUTHY = {"1", "true", "yes", "on"}
@@ -80,9 +106,7 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
 
     def _json(self, status: int, payload: Any, **kwargs: Any) -> None:
         body = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
-        self._send(
-            status, body, "application/json; charset=utf-8", **kwargs
-        )
+        self._send(status, body, "application/json; charset=utf-8", **kwargs)
 
     def _error(self, status: int, message: str) -> None:
         self._json(status, {"error": message, "status": int(status)})
@@ -95,7 +119,7 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
         prefix = "Bearer "
         if not header.startswith(prefix):
             return False
-        supplied = header[len(prefix):].strip()
+        supplied = header[len(prefix) :].strip()
         return hmac.compare_digest(supplied, self.token)
 
     # ------------------------------------------------------------------ routes
@@ -106,6 +130,9 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = unquote(parsed.path).rstrip("/") or "/"
         query = parse_qs(parsed.query)
+        if path in _STATIC_FILES:
+            self._serve_static(path)
+            return
         parts = [part for part in path.split("/") if part]
         try:
             with ReplayService(self.db_path) as service:
@@ -122,6 +149,43 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
 
     def do_HEAD(self) -> None:  # noqa: N802
         self.do_GET()
+
+    # The API is read-only by design; every writer is refused with the same
+    # answer, so a client cannot mistake a 501 "not implemented" for a retry.
+    def do_POST(self) -> None:  # noqa: N802
+        self._method_not_allowed()
+
+    def do_PUT(self) -> None:  # noqa: N802
+        self._method_not_allowed()
+
+    def do_PATCH(self) -> None:  # noqa: N802
+        self._method_not_allowed()
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        self._method_not_allowed()
+
+    def _method_not_allowed(self) -> None:
+        self._error(
+            HTTPStatus.METHOD_NOT_ALLOWED,
+            "this API is read-only; only GET and HEAD are served",
+        )
+
+    def _serve_static(self, parsed_path: str) -> bool:
+        name = _STATIC_FILES.get(parsed_path)
+        if name is None:
+            return False
+        target = _STATIC_ROOT / name
+        try:
+            body = target.read_bytes()
+        except OSError:
+            self._error(HTTPStatus.NOT_FOUND, "static asset not found")
+            return True
+        self._send(
+            HTTPStatus.OK,
+            body,
+            _STATIC_CONTENT_TYPES.get(target.suffix, "application/octet-stream"),
+        )
+        return True
 
     def _dispatch(
         self,
@@ -154,6 +218,9 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
                     "read_only": True,
                     "routes": [
                         "GET /health",
+                        "GET / (web UI)",
+                        "GET /app.js",
+                        "GET /styles.css",
                         "GET /api/runs",
                         "GET /api/runs/{run_id}",
                         "GET /api/runs/{run_id}/events",
@@ -166,10 +233,19 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
                         "GET /api/runs/{run_id}/errors",
                         "GET /api/lessons",
                         "GET /api/lessons/{lesson_id}",
+                        "GET /api/episodes",
+                        "GET /api/episode/{episode_id}",
+                        "GET /api/memories",
+                        "GET /api/models",
+                        "GET /api/benchmarks",
+                        "GET /api/cognition/stats",
                         "GET /api/runs/{run_id}/report?format=json|markdown&download=1",
                     ],
                 },
             )
+            return
+        if parts[1] in _COGNITION_ROUTES:
+            self._cognition(parts, query, self.learning_db_path)
             return
         if parts[1] == "lessons":
             if len(parts) == 2:
@@ -215,9 +291,7 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
         resource = parts[3]
         if resource == "events":
             if len(parts) >= 5:
-                event = service.event(
-                    run_id, parts[4], detail=_first(query, "detail")
-                )
+                event = service.event(run_id, parts[4], detail=_first(query, "detail"))
                 if event is None:
                     self._error(HTTPStatus.NOT_FOUND, "unknown event")
                     return
@@ -253,7 +327,9 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.OK, timeline)
             return
         if resource == "checkpoints":
-            self._json(HTTPStatus.OK, {"run_id": run_id, "checkpoints": service.checkpoints(run_id)})
+            self._json(
+                HTTPStatus.OK, {"run_id": run_id, "checkpoints": service.checkpoints(run_id)}
+            )
             return
         if resource == "agents":
             self._json(HTTPStatus.OK, {"run_id": run_id, "agents": service.agents(run_id)})
@@ -271,6 +347,112 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
             self._report(service, run_id, query)
             return
         self._error(HTTPStatus.NOT_FOUND, "unknown run resource")
+
+    def _cognition(
+        self,
+        parts: List[str],
+        query: Dict[str, List[str]],
+        learning_db_path: str,
+    ) -> None:
+        """The cognitive-core routes: episodes, memories, models, benchmarks.
+
+        Read-only over the learning store, exactly like the run routes over
+        the state store: a missing or empty learning database is an empty
+        answer, never a 500.
+        """
+        store = LearningStore(learning_db_path)
+        try:
+            memory = MemoryCore(store)
+            registry = ModelRegistry(store)
+            if parts[1] == "episodes":
+                self._json(
+                    HTTPStatus.OK,
+                    [
+                        item.as_dict()
+                        for item in memory.episodes(limit=int(_first(query, "limit") or 50))
+                    ],
+                )
+                return
+            if parts[1] == "episode":
+                if len(parts) < 3:
+                    self._error(HTTPStatus.NOT_FOUND, "unknown episode route")
+                    return
+                episode = memory.episode(parts[2])
+                if episode is None:
+                    self._error(HTTPStatus.NOT_FOUND, f"unknown episode '{parts[2]}'")
+                    return
+                self._json(
+                    HTTPStatus.OK,
+                    {
+                        "episode": episode.as_dict(),
+                        "experiences": [
+                            item.as_dict() for item in memory.experiences(episode.episode_id)
+                        ],
+                    },
+                )
+                return
+            if parts[1] == "memories":
+                limit = int(_first(query, "limit") or 20)
+                self._json(
+                    HTTPStatus.OK,
+                    {
+                        "semantic": [
+                            item.as_dict() for item in memory.semantic_memory(limit=limit)
+                        ],
+                        "procedural": [
+                            item.as_dict() for item in memory.procedural_memory(limit=limit)
+                        ],
+                    },
+                )
+                return
+            if parts[1] == "models":
+                self._json(
+                    HTTPStatus.OK,
+                    [item.as_dict() for item in registry.history(_first(query, "name"))],
+                )
+                return
+            if parts[1] == "benchmarks":
+                requested = _first(query, "name")
+                names = (
+                    [requested]
+                    if requested
+                    else sorted({item.model_name for item in registry.history(None)})
+                )
+                rows = []
+                for name in names:
+                    rows.extend(item.as_dict() for item in store.benchmarks(name, limit=20))
+                self._json(HTTPStatus.OK, rows)
+                return
+            # stats
+            episodes = memory.episodes(limit=1000)
+            experiences = sum(len(memory.experiences(item.episode_id)) for item in episodes[:200])
+            signatures: Dict[str, Dict[str, int]] = {}
+            for item in episodes:
+                entry = signatures.setdefault(item.signature, {"successes": 0, "total": 0})
+                entry["total"] += 1
+                if item.outcome.value == "success":
+                    entry["successes"] += 1
+            versions = registry.history(None)
+            self._json(
+                HTTPStatus.OK,
+                {
+                    "episodes": len(episodes),
+                    "experiences": experiences,
+                    "models": len(versions),
+                    "active_models": sum(1 for item in versions if item.status == "active"),
+                    "preference_pairs": store.count_preference_pairs(),
+                    "signatures": [
+                        {
+                            "signature": signature,
+                            "successes": entry["successes"],
+                            "total": entry["total"],
+                        }
+                        for signature, entry in sorted(signatures.items())
+                    ],
+                },
+            )
+        finally:
+            store.close()
 
     def _report(
         self,
@@ -326,10 +508,9 @@ def create_server(
 
     import os
     from pathlib import Path
+
     if learning_db_path is None:
-        learning_db_path = os.environ.get(
-            "ORCHESTRATOR_LEARNING_DB"
-        )
+        learning_db_path = os.environ.get("ORCHESTRATOR_LEARNING_DB")
         if learning_db_path is None:
             db_dir = str(Path(db_path).parent.resolve())
             learning_db_path = f"{db_dir}/learning.db"

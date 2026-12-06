@@ -179,7 +179,7 @@ class ModelRegistry:
     def active(self, name: str) -> Optional[ModelVersion]:
         return self.store.active_model(name)
 
-    def history(self, name: str) -> List[ModelVersion]:
+    def history(self, name: Optional[str] = None) -> List[ModelVersion]:
         return self.store.models(name)
 
     def improvement_curve(self, name: str) -> List[Dict[str, Any]]:
