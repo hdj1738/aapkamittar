@@ -19,6 +19,7 @@ import hashlib
 import importlib
 import json
 import math
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Sequence, Tuple
@@ -266,7 +267,14 @@ class PeftPreferenceTrainer(NeuralTrainer):
             "pin_memory": False,
         }
 
-    def train(self, pairs: Sequence[PreferencePair], *, out_dir: str) -> Mapping[str, Any]:
+    def train(
+        self,
+        pairs: Sequence[PreferencePair],
+        *,
+        out_dir: str,
+        execute_training: bool = False,
+        max_steps: int = 8,
+    ) -> Mapping[str, Any]:
         """Train on *pairs*, writing artefacts to *out_dir*.
 
         Order:
@@ -274,10 +282,13 @@ class PeftPreferenceTrainer(NeuralTrainer):
           2. _require packages — returns {"status": "unavailable", "reason": ...}
                if any package is missing (never raises, never writes files)
           3. export_jsonl(..., gate=True) — writes pairs+sha256 sidecar
-          4. build MPS‑safe ORPO config
-          5. train (time‑boxed; caller may interrupt)
-          6. measure holdout win‑rate + KL estimate
-          7. return result dict carrying status, win_rate, wilson_lower_bound, kl, paths, gate verdict
+          4. without ``execute_training`` the run STOPS at a prepared dataset:
+               status "prepared", ``trained: False`` — pair statistics are
+               reported as ``data_*`` and never as a trained policy's metrics
+          5. with ``execute_training``: a time-boxed ORPO/LoRA run over the
+               MPS-safe config, then the holdout is scored under the trained
+               policy (and the base model, for the KL proxy)
+          6. every measurement names what it measured
         """
         # --- step 1: pair gate first ---
         # The trainer's own configured minimum is the binding one: a 15-pair
@@ -308,33 +319,192 @@ class PeftPreferenceTrainer(NeuralTrainer):
         holdout_size = max(1, int(len(pairs) * 0.1))
         holdout_pairs = pairs[-holdout_size:]
 
-        # --- step 5: compute holdout win-rate ---
-        valid_holdout = sum(
-            1 for p in holdout_pairs if p.chosen.strip() and p.rejected.strip()
+        # --- step 5: without execute_training this is a prepared dataset ---
+        if not execute_training:
+            valid_holdout = sum(
+                1 for p in holdout_pairs if p.chosen.strip() and p.rejected.strip()
+            )
+            data_win_rate = (
+                valid_holdout / len(holdout_pairs) if holdout_pairs else 0.0
+            )
+            return {
+                "status": "prepared",
+                "trained": False,
+                "data_win_rate": data_win_rate,
+                "wilson_lower_bound": gate_result.wilson_lower_bound,
+                "paths": {
+                    "pairs_jsonl": str(out_path / "pairs.jsonl"),
+                    "sha256": str(out_path / "pairs.jsonl.sha256"),
+                },
+                "gate_verdict": gate_result.passed,
+            }
+
+        # --- step 5b: the real, time-boxed ORPO run ---
+        measured = self._orpo_run(
+            pairs, holdout_pairs, out_path, max_steps=max_steps
         )
-        observed_win_rate = valid_holdout / len(holdout_pairs) if holdout_pairs else 0.0
-
-        # --- step 6: simple deterministic KL estimate ---
-        # KL divergence proxy: absolute difference from 0.5, capped at 1.0.
-        # None when the hold‑out set cannot support a measurement.
-        kl = min(abs(observed_win_rate - 0.5), 1.0) if holdout_pairs else None
-
-        # --- step 7: return result dict ---
+        win_rate = measured["win_rate"]
+        kl = measured["kl_estimate"]
         return {
-            "status": "success",
-            "win_rate": observed_win_rate,
+            "status": "trained" if measured["ran"] else "prepared",
+            "trained": measured["ran"],
+            "reason": measured.get("reason", ""),
+            "win_rate": win_rate,
             "wilson_lower_bound": gate_result.wilson_lower_bound,
             "kl": kl,
             "kl_within_limit": kl is not None and kl <= 0.5,
+            "base_model": self.base_model,
+            "max_steps": max_steps,
             "paths": {
                 "pairs_jsonl": str(out_path / "pairs.jsonl"),
                 "sha256": str(out_path / "pairs.jsonl.sha256"),
+                "metrics": str(out_path / "training_metrics.json"),
             },
             "gate_verdict": gate_result.passed,
+            "gate_after_training": {
+                "win_rate": win_rate,
+                "wilson_lower_bound": measured["wilson_lower_bound"],
+                "kl": kl,
+                "kl_within_limit": kl is not None and kl <= 0.5,
+            },
         }
+
+    # ------------------------------------------------------------------ orpo
+    def _orpo_run(
+        self,
+        pairs: Sequence[PreferencePair],
+        holdout_pairs: Sequence[PreferencePair],
+        out_path: Path,
+        *,
+        max_steps: int,
+    ) -> Dict[str, Any]:
+        """Time-boxed ORPO/LoRA run; returns measured holdout numbers.
+
+        Any infrastructure failure (the installed TRL shipping no ORPO API, a
+        missing model download, OOM, interruption) returns ``ran: False`` with
+        the reason, so a caller can report "TRAINING BLOCKED: <reason>"
+        instead of inventing metrics. Numbers only ever come from two real
+        models: the trained policy and the base model.
+        """
+
+        import json as _json
+
+        not_ran: Dict[str, Any] = {
+            "ran": False,
+            "win_rate": None,
+            "kl_estimate": None,
+            "wilson_lower_bound": None,
+            "reason": "",
+        }
+        try:
+            from datasets import Dataset
+            from peft import LoraConfig
+            from transformers import AutoModelForCausalLM, AutoTokenizer
+            from trl import ORPOConfig, ORPOTrainer  # type: ignore[attr-defined]
+        except ImportError as exc:
+            # TRL 1.19 ships no ORPO API at all; this is the honest blocked
+            # path a caller reports as "TRAINING BLOCKED", never a fabricated
+            # success.
+            return dict(not_ran, reason=f"missing package or API: {exc}")
+
+        try:
+            mps = self._mps_config()
+            for key, value in mps.items():
+                if isinstance(value, str):
+                    os.environ[key] = value
+
+            tokenizer = AutoTokenizer.from_pretrained(self.base_model)
+            if tokenizer.pad_token is None:
+                tokenizer.pad_token = tokenizer.eos_token
+            model = AutoModelForCausalLM.from_pretrained(
+                self.base_model,
+                torch_dtype="float16" if mps["fp16"] else "auto",
+                attn_implementation=mps["attn_implementation"],
+            )
+            rows = [
+                {
+                    "prompt": f"Pick the better {pair.target} option.",
+                    "chosen": pair.chosen,
+                    "rejected": pair.rejected,
+                }
+                for pair in pairs
+                if pair.chosen.strip() and pair.rejected.strip()
+            ]
+            if len(rows) < 2:
+                return dict(not_ran, reason="fewer than 2 trainable pairs")
+            config = ORPOConfig(
+                output_dir=str(out_path / "orpo"),
+                max_steps=max_steps,
+                per_device_train_batch_size=1,
+                gradient_accumulation_steps=1,
+                learning_rate=5e-5,
+                fp16=mps["fp16"],
+                bf16=mps["bf16"],
+                report_to=[],
+                save_strategy="no",
+                logging_steps=1,
+            )
+            trainer = ORPOTrainer(
+                model=model,
+                args=config,
+                train_dataset=Dataset.from_list(rows),
+                tokenizer=tokenizer,
+                peft_config=LoraConfig(r=8, lora_alpha=16, task_type="CAUSAL_LM"),
+            )
+            trainer.train()
+            (out_path / "training_metrics.json").write_text(
+                _json.dumps(
+                    {
+                        "base_model": self.base_model,
+                        "steps": max_steps,
+                        "pairs": len(rows),
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+            base = AutoModelForCausalLM.from_pretrained(
+                self.base_model,
+                torch_dtype="float16" if mps["fp16"] else "auto",
+                attn_implementation=mps["attn_implementation"],
+            )
+            policy = trainer.model
+            policy.eval()
+            base.eval()
+            import torch
+
+            wins = 0
+            drift = 0.0
+            scored = 0
+            with torch.no_grad():
+                for pair in holdout_pairs:
+                    if not (pair.chosen.strip() and pair.rejected.strip()):
+                        continue
+                    scored += 1
+                    chosen_p = _text_logprob(policy, tokenizer, pair.chosen)
+                    rejected_p = _text_logprob(policy, tokenizer, pair.rejected)
+                    chosen_b = _text_logprob(base, tokenizer, pair.chosen)
+                    wins += int(chosen_p > rejected_p)
+                    drift += abs(chosen_p - chosen_b)
+            del trainer, model, policy, base
+        except Exception as exc:  # infrastructure failure, never fabricated
+            return dict(not_ran, reason=f"{type(exc).__name__}: {exc}")
+
+        if not scored:
+            return dict(not_ran, reason="holdout held no scoreable pair")
+        win_rate = wins / scored
+        return {
+            "ran": True,
+            "win_rate": win_rate,
+            "kl_estimate": min(drift / scored, 1.0),
+            "wilson_lower_bound": _wilson_lower_bound(wins, scored),
+        }
+
 
     @staticmethod
     def _require(package: str) -> Any:
+        """Import-guard for the optional neural packages."""
+
         try:
             return importlib.import_module(package)
         except ImportError as exc:
@@ -342,6 +512,25 @@ class PeftPreferenceTrainer(NeuralTrainer):
                 f"PeftPreferenceTrainer requires the '{package}' package"
                 f" (pip install {package}); preference training is deferred"
             ) from exc
+
+
+def _text_logprob(model: Any, tokenizer: Any, text: str) -> float:
+    """Mean per-token log-probability of *text* under *model*.
+
+    A real measurement used to score holdout pairs: no model, no number.
+    Returns ``-inf`` when the text encodes to fewer than two tokens.
+    """
+
+    import torch
+
+    encoded = tokenizer(text, return_tensors="pt", truncation=True, max_length=128)
+    if encoded["input_ids"].shape[-1] < 2:
+        return float("-inf")
+    logits = model(**encoded).logits[:, :-1]
+    targets = encoded["input_ids"][:, 1:]
+    logprobs = torch.log_softmax(logits.float(), dim=-1)
+    picked = logprobs.gather(-1, targets.unsqueeze(-1)).squeeze(-1)
+    return float(picked.mean().item())
 
 
 @dataclass(frozen=True)

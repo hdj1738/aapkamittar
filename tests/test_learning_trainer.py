@@ -122,8 +122,12 @@ class TestTrainerGateRefusal(unittest.TestCase):
 class TestTrainerExportedFile(unittest.TestCase):
     """When gate passes and deps available, export_jsonl writes pairs.jsonl + sha256."""
 
-    def test_train_writes_export_files(self) -> None:
-        """Success case: gate passes, deps present → files written."""
+    def test_train_prepares_dataset_without_claiming_a_trained_policy(self) -> None:
+        """Default path: gate passes, deps present → prepared dataset written.
+
+        The trainer must not report a trained policy's metrics when no
+        training ran: no ``win_rate``, no ``kl``, and ``trained`` is False.
+        """
         # 100 pairs with valid chosen/rejected, no credential text
         pairs = [_make_pair(chosen="preferred option A", rejected="option B") for _ in range(100)]
 
@@ -131,12 +135,25 @@ class TestTrainerExportedFile(unittest.TestCase):
             trainer = PeftPreferenceTrainer(min_pairs=10)
             result = trainer.train(pairs, out_dir=tmp)
 
-            self.assertEqual(result["status"], "success")
-            self.assertIn("win_rate", result)
-            self.assertIn("wilson_lower_bound", result)
-            self.assertIn("kl", result)
-            self.assertIn("kl_within_limit", result)
+            self.assertEqual(result["status"], "prepared")
+            self.assertFalse(result["trained"])
+            self.assertIn("data_win_rate", result)
+            self.assertNotIn("win_rate", result)
+            self.assertNotIn("kl", result)
             self.assertIn("paths", result)
+            self.assertTrue(os.path.exists(os.path.join(tmp, "pairs.jsonl")))
+
+    def test_execute_training_without_the_orpo_api_reports_blocked(self) -> None:
+        """execute_training with no ORPO in the installed TRL: blocked, honest."""
+        pairs = [_make_pair(chosen="preferred option A", rejected="option B") for _ in range(20)]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            trainer = PeftPreferenceTrainer(min_pairs=10)
+            result = trainer.train(pairs, out_dir=tmp, execute_training=True)
+
+            self.assertFalse(result["trained"])
+            self.assertIn("reason", result)
+            self.assertIn("ORPO", str(result.get("reason", "")) + "trl")
             self.assertIn("gate_verdict", result)
             # pairs.jsonl should exist
             pairs_path = os.path.join(tmp, "pairs.jsonl")
