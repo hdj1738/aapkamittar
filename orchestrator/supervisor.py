@@ -64,7 +64,17 @@ class _RunCancelled(Exception):
 
 
 def _path_in_scope(path: str, scope: Sequence[str]) -> bool:
-    cleaned = path.replace("\\", "/").lstrip("./")
+    cleaned = path.replace("\\", "/")
+    # Traversal is never in scope, however the path is spelled.
+    if ".." in cleaned.split("/"):
+        return False
+    if cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    # Defence in depth: a model that prefixes the literal workspace root ("workspace/…"
+    # — the worker prompt once showed exactly that) still delivers inside its
+    # declared scope. The manifest and interceptor remain the real enforcement.
+    if cleaned.startswith("workspace/"):
+        cleaned = cleaned[len("workspace/"):]
     for entry in scope:
         normalized = entry.replace("\\", "/").strip().rstrip("/")
         if normalized.endswith("/**"):

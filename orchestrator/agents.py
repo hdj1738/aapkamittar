@@ -322,7 +322,7 @@ class Dispatcher:
                 "Deliverable rules:\n"
                 "- Return one JSON object containing every one of the 12 handoff fields.\n"
                 f"{handoff_fields}\n"
-                '  "file_changes": [{"path": "workspace/relative/path", "content": "full file text"}]\n\n'
+                '  "file_changes": [{"path": "notes/haiku.txt", "content": "full file text"}]\n\n'
                 "Additional rules:\n"
                 "- Set completion_status to 'completed' when you have finished the"
                 " work and supplied your deliverable. Use 'blocked' only when you"
@@ -415,7 +415,7 @@ class Dispatcher:
             '      "description": "specific work item",\n'
             f'      "role": "{role_options}",\n'
             '      "dependencies": ["T0"],\n'
-            '      "scope": ["workspace/relative/path-or-directory"],\n'
+            '      "scope": ["relative/path-or-directory"],\n'
             '      "acceptance_criteria": ["verifiable criterion"],\n'
             '      "expected_output": ["artifact or behaviour"],\n'
             '      "run_tests": true,\n'

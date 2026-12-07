@@ -90,7 +90,12 @@ class VerificationResult:
 
 
 def _normalise(path: str) -> str:
-    return path.replace("\\", "/").lstrip("./")
+    # Strip the exact "./" prefix, never leading dots: ".agent_tasks/task.json"
+    # is a real dot-directory, not a redundant one (lstrip once mangled it).
+    cleaned = path.replace("\\", "/")
+    if cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    return cleaned
 
 
 def _run(command: Sequence[str], timeout: float = 30.0) -> Tuple[int, str]:
