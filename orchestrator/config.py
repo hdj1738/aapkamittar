@@ -100,6 +100,9 @@ class RuntimeConfig:
     #: scored but never injected; live = advisories may shape prompts, lower
     #: the rework limit within bounds, or add a human-ask pause.
     cognitive_advisory_mode: str = "off"
+    #: Phase-4 task-success predictions are recorded only when explicitly
+    #: enabled; they never enter prompts or any runtime decision.
+    shadow_predictions: bool = False
     #: Advisory rework caps never go below this (nor above ``max_rework``).
     cognitive_rework_floor: int = 1
     #: The cap used when the advisory engine has no better suggestion.

@@ -169,6 +169,7 @@ CREATE TABLE IF NOT EXISTS cognition_predictions (
     subject TEXT NOT NULL,
     predicted REAL NOT NULL,
     actual REAL,
+    shadow INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS cognition_predictions_model
@@ -663,6 +664,15 @@ class LearningStore:
                 raise PersistenceError(
                     f"cognition table '{table}' is missing from the learning schema"
                 )
+        prediction_columns = {
+            str(row["name"])
+            for row in self._conn.execute("PRAGMA table_info(cognition_predictions)").fetchall()
+        }
+        if "shadow" not in prediction_columns:
+            self._conn.execute(
+                "ALTER TABLE cognition_predictions"
+                " ADD COLUMN shadow INTEGER NOT NULL DEFAULT 0"
+            )
 
     # -------------------------------------------------------- cognition: episodes
     def upsert_episode(self, episode: Episode) -> Tuple[Episode, bool]:
@@ -948,8 +958,8 @@ class LearningStore:
             self._conn.execute(
                 "INSERT INTO cognition_predictions ("
                 "prediction_id, episode_id, model_name, version, target, subject,"
-                " predicted, actual, created_at"
-                ") VALUES (?,?,?,?,?,?,?,?,?)",
+                " predicted, actual, shadow, created_at"
+                ") VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (
                     record.prediction_id,
                     record.episode_id,
@@ -959,6 +969,7 @@ class LearningStore:
                     record.subject,
                     record.predicted,
                     record.actual,
+                    int(record.shadow),
                     record.created_at,
                 ),
             )
@@ -1249,6 +1260,7 @@ class LearningStore:
             predicted=float(row["predicted"]),
             actual=None if row["actual"] is None else float(row["actual"]),
             created_at=row["created_at"],
+            shadow=bool(row["shadow"]),
         )
 
     @staticmethod

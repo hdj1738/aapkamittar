@@ -971,6 +971,10 @@ class Supervisor:
                     "experiences": len(memory.experiences(episode.episode_id)),
                 },
             )
+            if getattr(self.config, "shadow_predictions", False):
+                from .learning.shadow import ShadowRunner
+
+                ShadowRunner(memory).record(episode, self.store, log)
         except Exception as exc:
             log.warn(
                 "cognition_capture_failed",
