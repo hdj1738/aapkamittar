@@ -56,7 +56,9 @@ def main() -> int:
         gate = pair_gate(pairs, min_pairs=200)
         print(f"pair gate: passed={gate.passed} win_rate={gate.observed_win_rate:.3f} "
               f"wilson_lower={gate.wilson_lower_bound:.3f} pairs={gate.pair_count}")
-        assert gate.passed, "the synthetic dataset must pass its own gate"
+        if not gate.passed:
+            print("DEMO FAILED: the synthetic dataset failed its own gate")
+            return 1
 
         trainer = PeftPreferenceTrainer(min_pairs=200)
         result = trainer.train(pairs, out_dir=str(workdir), execute_training=True)

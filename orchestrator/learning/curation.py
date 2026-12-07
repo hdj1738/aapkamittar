@@ -35,6 +35,13 @@ from .models import (
     PreferencePair,
 )
 
+#: Revision pin for the default base model. Reproducibility is a gate
+#: requirement ("the benchmark pins seed + dataset hash + code version"), and
+#: an unpinned hub download would make "better" depend on whatever the hub
+#: serves that day. Override per trainer instance when a new model is
+#: deliberately adopted.
+DEFAULT_MODEL_REVISION = "7ae557604adf67be50417f59c2c2f167def9a775"
+
 #: The target every curated pair trains against.
 DEFAULT_TARGET = "action_quality"
 
@@ -239,9 +246,11 @@ class PeftPreferenceTrainer(NeuralTrainer):
         *,
         min_pairs: int = 200,
         base_model: str = "Qwen/Qwen2.5-0.5B-Instruct",
+        revision: str = DEFAULT_MODEL_REVISION,
     ) -> None:
         self.min_pairs = max(1, int(min_pairs))
         self.base_model = base_model
+        self.revision = revision
 
     @staticmethod
     def _mps_config() -> Dict[str, Any]:
@@ -413,11 +422,14 @@ class PeftPreferenceTrainer(NeuralTrainer):
                 if isinstance(value, str):
                     os.environ[key] = value
 
-            tokenizer = AutoTokenizer.from_pretrained(self.base_model)
+            tokenizer = AutoTokenizer.from_pretrained(
+                self.base_model, revision=self.revision
+            )
             if tokenizer.pad_token is None:
                 tokenizer.pad_token = tokenizer.eos_token
             model = AutoModelForCausalLM.from_pretrained(
                 self.base_model,
+                revision=self.revision,
                 torch_dtype="float16" if mps["fp16"] else "auto",
                 attn_implementation=mps["attn_implementation"],
             )
@@ -465,6 +477,7 @@ class PeftPreferenceTrainer(NeuralTrainer):
             )
             base = AutoModelForCausalLM.from_pretrained(
                 self.base_model,
+                revision=self.revision,
                 torch_dtype="float16" if mps["fp16"] else "auto",
                 attn_implementation=mps["attn_implementation"],
             )

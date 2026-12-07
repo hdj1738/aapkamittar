@@ -154,12 +154,12 @@ def main() -> int:
             ],
         )
         print(f"torch    : accuracy={torch_accuracy:.3f} brier={torch_brier:.3f}")
-        assert torch_accuracy >= base_accuracy, (
-            "the trained model must not lose accuracy on the held-out set"
-        )
-        assert torch_brier <= base_brier, (
-            "the trained model must not lose calibration on the held-out set"
-        )
+        if torch_accuracy < base_accuracy:
+            print("DEMO FAILED: the trained model lost accuracy on the held-out set")
+            return 1
+        if torch_brier > base_brier:
+            print("DEMO FAILED: the trained model lost calibration on the held-out set")
+            return 1
 
         registry = ModelRegistry(store)
         version = torch_predictor.save(workdir / "predictor.pt")
@@ -171,10 +171,9 @@ def main() -> int:
             metrics=version.metrics,
         )
         history = [v.version for v in registry.history(baseline_name)]
-        assert version.version in history, (
-            "the trained version must be registered (registration is not"
-            " activation; promotion is a separate, gated decision)"
-        )
+        if version.version not in history:
+            print("DEMO FAILED: the trained version is not registered")
+            return 1
 
         benchmark = Benchmark(memory)
         result = registry.benchmark(

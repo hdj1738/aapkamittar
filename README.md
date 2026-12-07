@@ -569,7 +569,7 @@ authenticates against the trusted launcher instead and ignores that variable.
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Current state: **813 tests, all passing** (~36 s), re-verified 2026-12-04 with
+Current state: **1011 tests, all passing** (~48 s), re-verified 2026-12-07 with
 the command above (exit code 0). The largest groups are the permission
 interceptor (77), the dashboard replay/debugger (68), plan capability
 validation (35), file conflict detection (33), the observer (32),
