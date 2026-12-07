@@ -1,0 +1,22 @@
+# OPTIONAL neural stack — phases 4-5 of the Cognitive Learning Core.
+#
+# The kit NEVER installs this: requirements.txt is the complete runtime
+# dependency set. Every consumer of these packages is import-guarded and
+# tested for its failure behaviour when they are absent (see
+# orchestrator/learning/torch_models.py, orchestrator/learning/curation.py).
+#
+# Install manually:  .venv/bin/pip install -r requirements-neural.txt
+#
+# Pins resolved on macOS arm64 / Python 3.14.10 (M5) via pip freeze after
+# install; verified: torch 2.15.0 with torch.backends.mps.is_available().
+# MPS constraints for training are encoded in the trainer, not assumed:
+# fp16 (no bf16), attn_implementation="sdpa", PYTORCH_ENABLE_MPS_FALLBACK=1,
+# PYTORCH_MPS_*_WATERMARK_RATIO=0.0, num_workers=0, pin_memory=False.
+# No bitsandbytes/QLoRA (unavailable on MPS).
+
+torch==2.15.0
+trl==1.19.0
+peft==0.22.0
+accelerate==1.16.0
+datasets==5.2.0
+transformers==5.26.0
