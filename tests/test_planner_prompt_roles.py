@@ -64,6 +64,28 @@ class PlannerPromptRolesTest(unittest.TestCase):
             if role not in PLAN_ROLES:
                 self.assertNotIn(role, options, f"{role} is not a plan role anymore")
 
+    def test_summary_marks_undeliverable_roles_reference_only(self) -> None:
+        from orchestrator.capabilities import ROLE_CAPABILITIES, Capability
+
+        summary = self.dispatcher.registry.summary()
+        for role in ROLES:
+            line = next(
+                (ln for ln in summary.splitlines() if ln.startswith(f"- {role}:")), ""
+            )
+            self.assertTrue(line, f"{role} missing from the planner summary")
+            deliverable = Capability.DELIVER_ARTIFACT in ROLE_CAPABILITIES.get(
+                role, frozenset()
+            )
+            if deliverable:
+                self.assertNotIn("reference paths only", line)
+            else:
+                self.assertIn(
+                    "reference paths only",
+                    line,
+                    f"{role} cannot hold a scope but its manifest paths are"
+                    " shown as assignable",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

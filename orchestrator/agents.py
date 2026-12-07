@@ -12,7 +12,12 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from .capabilities import ROLE_CAPABILITIES, CapabilityModel, check_manifest_consistency
+from .capabilities import (
+    ROLE_CAPABILITIES,
+    Capability,
+    CapabilityModel,
+    check_manifest_consistency,
+)
 from .config import RuntimeConfig
 from .contracts import (
     CODE_AUDITOR,
@@ -239,9 +244,20 @@ class AgentRegistry:
                     ROLE_CAPABILITIES.get(role, frozenset()), key=lambda item: item.value
                 )
             )
-            lines.append(
-                f"- {role}: {declared} => {self._specs[role].capability_summary()}"
-            )
+            manifest = self._specs[role].capability_summary()
+            if Capability.DELIVER_ARTIFACT not in ROLE_CAPABILITIES.get(
+                role, frozenset()
+            ):
+                # The manifest may technically allow writes for this role (the
+                # interceptor stays the last line of defence), but the
+                # assignment rule does not: showing bare "writable paths" here
+                # made the planner assign scopes the capability gate then
+                # rejected — a live run repeated exactly that dead end twice.
+                manifest += (
+                    " -- reference paths only: this role may not be assigned a"
+                    " task scope; its deliverable is handoff text"
+                )
+            lines.append(f"- {role}: {declared} => {manifest}")
         return "\n".join(lines)
 
 
