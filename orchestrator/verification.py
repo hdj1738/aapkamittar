@@ -445,6 +445,20 @@ def check_criterion(
                 command=f"grep {', '.join(quoted)}",
             )
         needle = _clean_needle(captured)
+        if needle and _is_prose_needle(needle):
+            # "contains a short haiku about a cat" describes the file's content,
+            # not a literal: no file can ever contain that exact phrase, so
+            # grepping for it fails correct work on every attempt. A live run
+            # stopped on exactly that dead end. Prose stays unverified for a
+            # human, never unmet.
+            return CriterionCheck(
+                criterion, None, "unverified",
+                evidence=(
+                    f"'{needle}' describes content, not a literal;"
+                    " no mechanical check can decide it"
+                ),
+                command="none",
+            )
         if needle and not re.match(
             r"(at least|at most|exactly|no more than|no fewer than)\b", needle
         ):
@@ -487,6 +501,23 @@ _NEEDLE_FILLER = ("literal", "text", "string", "value", "exact", "word")
 _NEEDLE_STOPWORDS = frozenset(
     {"the", "and", "for", "with", "from", "that", "this", "an", "a", "of", "in"}
 )
+
+
+def _is_prose_needle(needle: str) -> bool:
+    """True when a "contains" object is a description of content, not a literal.
+
+    Articles and connectives that survive cleaning ("short haiku about a cat",
+    "a page with a header") mark the object as the planner's English rather
+    than a string the delivered file can contain. Searching for such a phrase
+    can only produce a false failure, so the criterion stays unverified.
+    """
+
+    words = [word.lower().strip(",.;:!?\"'()") for word in needle.split()]
+    words = [word for word in words if word]
+    if not words:
+        return True
+    prose_markers = set(_NEEDLE_STOPWORDS) | {"about"}
+    return any(word in prose_markers for word in words)
 
 
 def _clean_needle(raw: str) -> str:

@@ -232,5 +232,59 @@ class NeedlePhrasingTests(unittest.TestCase):
         self.assertIn("not found", check.evidence)
 
 
+class DescriptiveContainsTests(unittest.TestCase):
+    """A "contains <description>" criterion must never become a false failure.
+
+    Regression from a live run on 2026-12-07: the planner wrote "contains a
+    short haiku about a cat", the checker grepped for that literal phrase, the
+    worker delivered a real haiku, and the run stopped after two identical
+    rework failures. Descriptive objects are prose: they stay unverified for
+    human review instead of failing correct work.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: shutil.rmtree(self.tmp, ignore_errors=True))
+
+    def _write(self, relative, content):
+        path = os.path.join(self.tmp, relative)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(content)
+        return relative
+
+    def test_a_descriptive_phrase_stays_unverified(self):
+        haiku = "A cat naps in the sun\nWhiskers twitch in warm light\nPurring fades the day"
+        self._write("notes/haiku.txt", haiku)
+        check = verification.check_criterion(
+            "notes/haiku.txt contains a short haiku about a cat",
+            workspace=self.tmp,
+            files=["notes/haiku.txt"],
+        )
+        self.assertIsNone(check.ok)
+        self.assertEqual(check.kind, "unverified")
+        self.assertIn("describes content", check.evidence)
+
+    def test_a_literal_multi_word_phrase_is_still_searched(self):
+        self._write("site.css", "body { color: #111; }\n/* dark theme */\n")
+        check = verification.check_criterion(
+            "site.css contains dark theme",
+            workspace=self.tmp,
+            files=["site.css"],
+        )
+        self.assertTrue(check.ok)
+        self.assertEqual(check.kind, "met")
+
+    def test_a_real_missing_literal_still_fails(self):
+        self._write("app.js", "const x = 1;\n")
+        check = verification.check_criterion(
+            "app.js contains dark theme",
+            workspace=self.tmp,
+            files=["app.js"],
+        )
+        self.assertFalse(check.ok)
+        self.assertEqual(check.kind, "unmet")
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
