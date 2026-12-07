@@ -613,9 +613,13 @@ only when new evidence supports the change.
     hard rules, checked CLI closing line; 8 tests; remaining work is extending
     the voice to reports/dashboard (adaptive behaviour is out of scope until it
     can be shown not to touch safety or evidence).
--   [ ] Commit the preserved working tree (47 files) when the user authorises it.
--   [ ] Run `./verify.sh` in full, the live gateway run and the dashboard
-    behavioural suite (not run this session; gitleaks binary unavailable).
+-   [x] Commit the preserved working tree (47 files) — **done 2026-12-07**
+    (`f01cdab` + `1f1552f`, part of 21 commits, pushed to origin).
+-   [x] Run `./verify.sh` in full, the live gateway run and the dashboard
+    behavioural suite — **done 2026-12-07**: `./verify.sh` → VERIFY clean
+    (ruff/pyright 0 errors/bandit exit 0/gitleaks no leaks/1012 tests OK/
+    `src` npm 25 tests); live run `TASK-20261207104955-85853A` →
+    `verified_success`; gitleaks 8.30.1 installed to `~/.local/bin`.
 -   [x] Lint debt triage: 21 of the 47 repo-wide ruff findings fixed in files
     clean at HEAD (`d759bbe`); the remaining 23 all live in the preserved
     uncommitted tree (launcher/**, models.py, conflict coordinator, hitl/store,
@@ -2002,3 +2006,18 @@ collect → memory (episodic/semantic/procedural)            curate + validate �
 - Evidence: five live-found defects fixed with regression tests and a `verified_success` live run;
   phases 4-5 exist in code with synthetic-data proof and honest gates; HEAD is now self-sufficient
   and the full gate is green. Score change: not asserted as a number; the evidence is recorded.
+-   [x] 2026-12-07 completion day: 21 commits — HEAD self-sufficiency, risk
+    clearance, five live-found defects fixed, Cognitive Core phase 4 shipped
+    and phase 5 code-complete (ORPO execution blocked by TRL 1.19, reported
+    honestly). Full gate green; pushed to origin (91b1ae9..c0c3396). Session
+    entry in §12 has the evidence.
+-   [ ] OQ-1: TRL/ORPO dependency decision — the pinned TRL 1.19 ships no ORPO
+    API; an ORPO-capable pin (or a transformers downgrade, or a different
+    library) is a user decision. Investigation report lands in
+    `.superpowers/sdd/2026-12-07-complete-everything/trl-orpo-report.md`.
+-   [ ] OQ-2: phase-5 promotion needs real preference pairs (learning DB starts
+    empty; ~200 episodes accumulate only from real runs) plus human sign-off.
+-   [ ] OQ-3: optional backlog — dashboard approvals button, true 2/3-role
+    roster, personality voice in reports/dashboard, HTTP API for
+    capabilities/lessons/assignments, semantic retrieval, remaining domain
+    packs, 17 pre-existing pyright findings in tests/ (outside verify.sh scope).
