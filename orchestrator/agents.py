@@ -378,6 +378,10 @@ class Dispatcher:
         lessons: str = "",
     ) -> str:
         correction = ""
+        # The role options come from the contract, never a hand-written list:
+        # a stale enumeration once made the prompt offer `task_planner`, which
+        # PLAN_ROLES had already dropped, and the live planner failed twice.
+        role_options = "|".join(PLAN_ROLES)
         if feedback:
             correction = (
                 "\n\nYour previous plan was rejected for these reasons:\n- "
@@ -393,7 +397,7 @@ class Dispatcher:
             '{\n  "notes": "short planning rationale",\n'
             '  "tasks": [\n    {\n      "task_id": "T1",\n'
             '      "description": "specific work item",\n'
-            '      "role": "product_manager|system_architect|task_planner|frontend_engineer|backend_engineer",\n'
+            f'      "role": "{role_options}",\n'
             '      "dependencies": ["T0"],\n'
             '      "scope": ["workspace/relative/path-or-directory"],\n'
             '      "acceptance_criteria": ["verifiable criterion"],\n'
