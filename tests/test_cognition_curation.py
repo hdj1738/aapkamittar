@@ -17,11 +17,10 @@ import unittest
 from pathlib import Path
 
 from orchestrator.learning.curation import (
-    InsufficientData,
+    CurationError,
     NeuralTrainer,
     PeftPreferenceTrainer,
     PreferenceCurator,
-    TrainingUnavailable,
     ValidationReport,
 )
 from orchestrator.learning.memory import MemoryCore
@@ -286,28 +285,42 @@ class CurationTest(unittest.TestCase):
             )
             for index in range(5)
         ]
-        with self.assertRaises(InsufficientData) as caught:
+        # The pair gate is the trainer's first step (bad data is refused
+        # before anything heavy is imported), so the failure it raises is the
+        # gate's CurationError naming the reason, not the old boundary stub.
+        with self.assertRaises(CurationError) as caught:
             trainer.train(pairs, out_dir=str(Path(self._dir.name) / "out"))
+        self.assertIn("insufficient evidence", str(caught.exception))
         self.assertIn("200", str(caught.exception))
 
     def test_trainer_reports_training_unavailable_without_torch(self) -> None:
-        trainer = PeftPreferenceTrainer(min_pairs=1)
+        # Enough valid pairs to pass the pair gate, so the behaviour under
+        # test is the missing-dependency path. Per the trainer contract a
+        # missing package is a typed RESULT, not an exception: nothing is
+        # written and the reason names the package.
+        trainer = PeftPreferenceTrainer(min_pairs=10)
         pairs = [
             PreferencePair(
-                pair_id="PREF-1",
+                pair_id=f"PREF-{index}",
                 episode_id="EPI-1",
                 target="action_quality",
                 chosen="a",
                 rejected="b",
             )
+            for index in range(10)
         ]
+        out_dir = Path(self._dir.name) / "out"
         with _packages_hidden("torch", "trl", "peft"):
-            with self.assertRaises(TrainingUnavailable) as caught:
-                trainer.train(pairs, out_dir=str(Path(self._dir.name) / "out"))
-        message = str(caught.exception)
+            result = trainer.train(pairs, out_dir=str(out_dir))
+        self.assertEqual(result["status"], "unavailable")
+        message = str(result.get("reason", ""))
         self.assertTrue(
             "torch" in message or "trl" in message,
-            f"the error must name the missing package: {message}",
+            f"the reason must name the missing package: {message}",
+        )
+        self.assertFalse(
+            out_dir.exists() and any(out_dir.iterdir()),
+            "an unavailable trainer must write no artifacts",
         )
 
 
