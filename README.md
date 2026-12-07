@@ -419,7 +419,12 @@ seed + dataset hash + code version pinned) is the only thing allowed to say
 change. See [`docs/cognitive-architecture.md`](docs/cognitive-architecture.md)
 for the architecture, invariants and phase gates, and the CLI
 (`python -m orchestrator.learning episodes|episode <id>|memories|models|
-benchmark|promote|rollback|export-preferences`) for inspecting all of it. The
+benchmark|promote|rollback|export-preferences|retrieve <query>|recall|
+advisory <task> --signature X|applications|score <run_id>`) for inspecting all
+of it. Retrieval answers from a durable vector index inside `learning.db` when
+`LEARNING_EMBEDDING_MODEL` is set (default-off, token matching otherwise), and
+predictor advisories are gated by `cognitive_advisory_mode`
+(`off|shadow|live`, default `off`) with every application scored. The
 same data is browsable read-only at `python -m orchestrator serve --port 8765`
 (the web UI under `orchestrator/webui/`, bearer-token protected, local assets
 only, GET-only routes — no agent in the loop).

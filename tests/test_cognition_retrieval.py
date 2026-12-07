@@ -287,5 +287,42 @@ class AliasResolutionTest(unittest.TestCase):
         self.assertIsNotNone(real_routing())
 
 
+class AliasCacheRefreshTest(unittest.TestCase):
+    """A config edit is picked up without a restart (deferred-minor fix)."""
+
+    def test_alias_table_reloads_when_the_config_file_changes(self) -> None:
+        import time
+
+        from orchestrator.learning import embeddings as embeddings_module
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "config.yaml"
+            config.write_text(
+                "model_list:\n"
+                "  - model_name: first-alias\n"
+                "    litellm_params:\n"
+                "      model: ollama/first-model\n",
+                encoding="utf-8",
+            )
+            original = embeddings_module._alias_config_path
+            embeddings_module._alias_config_path = lambda: config
+            try:
+                resolved, _ = embeddings_module.resolve_embedding_model("first-alias")
+                self.assertEqual(resolved, "ollama/first-model")
+                time.sleep(0.01)
+                config.write_text(
+                    "model_list:\n"
+                    "  - model_name: second-alias\n"
+                    "    litellm_params:\n"
+                    "      model: ollama/second-model\n",
+                    encoding="utf-8",
+                )
+                resolved, _ = embeddings_module.resolve_embedding_model("second-alias")
+                self.assertEqual(resolved, "ollama/second-model")
+            finally:
+                embeddings_module._alias_config_path = original  # type: ignore[method-assign]
+                embeddings_module._ALIAS_CACHE = None
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -21,29 +21,39 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 DEFAULT_THRESHOLD = 0.72
 GATEWAY_TIMEOUT = 10  # seconds
 
-#: The gateway's alias table (``litellm/config.yaml``), read once per process.
-_ALIAS_CACHE: Optional[Dict[str, Dict[str, Any]]] = None
+#: The gateway's alias table (``litellm/config.yaml``), cached with the file's
+#: mtime so a config edit is picked up without a restart.
+_ALIAS_CACHE: Optional[Tuple[Optional[int], Dict[str, Dict[str, Any]]]] = None
+
+
+def _alias_config_path() -> Path:
+    """The gateway config path; a seam tests can point at a temp file."""
+
+    return Path(__file__).resolve().parents[2] / "litellm" / "config.yaml"
 
 
 def _alias_table() -> Dict[str, Dict[str, Any]]:
-    """Parse ``litellm/config.yaml`` into ``{alias: entry}``; empty on failure."""
+    """Parse the gateway config into ``{alias: entry}``; empty on failure."""
 
     global _ALIAS_CACHE
-    if _ALIAS_CACHE is not None:
-        return _ALIAS_CACHE
+    try:
+        stamp: Optional[int] = _alias_config_path().stat().st_mtime_ns
+    except OSError:
+        stamp = None
+    if _ALIAS_CACHE is not None and stamp is not None and _ALIAS_CACHE[0] == stamp:
+        return _ALIAS_CACHE[1]
     table: Dict[str, Dict[str, Any]] = {}
-    config_path = Path(__file__).resolve().parents[2] / "litellm" / "config.yaml"
     try:
         import yaml  # type: ignore
 
-        with config_path.open("r", encoding="utf-8") as handle:
+        with _alias_config_path().open("r", encoding="utf-8") as handle:
             config = yaml.safe_load(handle) or {}
         for entry in config.get("model_list", []) or []:
             if isinstance(entry, dict) and isinstance(entry.get("model_name"), str):
                 table[entry["model_name"]] = entry
     except Exception:
         table = {}
-    _ALIAS_CACHE = table
+    _ALIAS_CACHE = (stamp, table) if stamp is not None else None
     return table
 
 

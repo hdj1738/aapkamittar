@@ -300,5 +300,49 @@ class AdvisoryWiringTest(unittest.TestCase):
         self.assertIn("cognition_advisory_failed", failing_log.names())
 
 
+    def test_live_mode_banner_appears_once_per_prompt(self) -> None:
+            # The lesson block and the predictor block each carry an
+            # "advisory only" contract; when both render, the banner is not repeated.
+            orchestrator = self._orchestrator()
+            orchestrator.config.cognitive_advisory_mode = "live"
+            orchestrator.config.cognitive_min_episodes = 0
+            learning = self._learning(orchestrator)
+            self._seed(learning, 1, 2)
+            # A validated lesson for the same task makes the lesson block non-empty.
+            from orchestrator.learning.models import Lesson, LessonOrigin, LessonStatus
+
+            learning.insert_lesson(
+                Lesson(
+                    lesson_id="",
+                    situation="write the pytest suite",
+                    recommended_action="start from a red test",
+                    signature="run:failed:verification_gap",
+                    status=LessonStatus.VALIDATED,
+                    origin=LessonOrigin.HUMAN_CONFIRMED,
+                    confidence=0.9,
+                    sample_size=3,
+                    evidence_runs=("RUN-1",),
+                    scope="",
+                    not_applicable_when="",
+                    limitations="",
+                    created_at="",
+                    updated_at="",
+                )
+            )
+            orchestrator.run_task(_TASK)
+            self.assertTrue(
+                any("predictor_advisory" in prompt for prompt in self.prompts),
+                "live mode injects the advisory block",
+            )
+            for prompt in self.prompts:
+                if "predictor_advisory" in prompt:
+                    self.assertEqual(
+                        prompt.count("never overrides"),
+                        1,
+                        "the advisory-only banner is stated once per prompt",
+                    )
+                    break
+
+
 if __name__ == "__main__":
     unittest.main()

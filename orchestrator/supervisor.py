@@ -689,7 +689,9 @@ class Supervisor:
         before phase 3.
         """
         lesson_block = self._retrieve_lessons(run_id, task, log, role=role)
-        predictor_block = self._predictor_advisory_for(run_id, task, log, role=role)
+        predictor_block = self._predictor_advisory_for(
+            run_id, task, log, role=role, with_banner=not bool(lesson_block)
+        )
         if not lesson_block and not predictor_block:
             return ""
         if not lesson_block:
@@ -743,11 +745,21 @@ class Supervisor:
             return None
         return self._advisory
 
-    def _predictor_advisory_for(self, run_id: str, task: str, log: EventLog, role: str) -> str:
+    def _predictor_advisory_for(
+        self,
+        run_id: str,
+        task: str,
+        log: EventLog,
+        role: str,
+        *,
+        with_banner: bool = True,
+    ) -> str:
         """The predictor advisory block for a prompt; "" unless live mode.
 
         Shadow mode records the advisory and logs it instead of rendering it,
         so the applications accumulate scores without shaping anything.
+        *with_banner* is False when a lesson block in the same prompt already
+        stated the advisory-only terms.
         """
 
         engine = self._advisory_engine()
@@ -774,7 +786,7 @@ class Supervisor:
                     category="governance",
                 )
                 return ""
-            return engine.render(advisory, role=role)
+            return engine.render(advisory, role=role, with_banner=with_banner)
         except Exception as exc:  # noqa: BLE001 - advisory must never gate work
             log.record(
                 "cognition_advisory_failed",

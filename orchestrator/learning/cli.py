@@ -420,11 +420,11 @@ def _parser() -> argparse.ArgumentParser:
     retrieve = subparsers.add_parser(
         "retrieve", help="search episodic, semantic and procedural memory"
     )
-    retrieve.add_argument("query")
+    retrieve.add_argument("query", help="what to search memory for")
     retrieve.add_argument(
         "--kinds", default=None, help="comma-separated: episodic,semantic,procedural"
     )
-    retrieve.add_argument("--limit", type=int, default=10)
+    retrieve.add_argument("--limit", type=int, default=10, help="max hits")
     retrieve.add_argument(
         "--no-embed",
         action="store_true",
@@ -437,8 +437,8 @@ def _parser() -> argparse.ArgumentParser:
     recall = subparsers.add_parser(
         "recall", help="score token, embedding and vector retrieval recall@k"
     )
-    recall.add_argument("--k", type=int, default=5)
-    recall.add_argument("--limit", type=int, default=20)
+    recall.add_argument("--k", type=int, default=5, help="recall@k")
+    recall.add_argument("--limit", type=int, default=20, help="episodes scored")
     recall.add_argument(
         "--no-embed",
         action="store_true",
@@ -459,9 +459,13 @@ def _parser() -> argparse.ArgumentParser:
     applications = subparsers.add_parser(
         "applications", help="advisory applications with their scored outcomes"
     )
-    applications.add_argument("--run", default=None)
-    applications.add_argument("--outcome", default=None)
-    applications.add_argument("--limit", type=int, default=100)
+    applications.add_argument("--run", default=None, help="only this run id")
+    applications.add_argument(
+        "--outcome",
+        default=None,
+        help="helped|neutral|hurt|unknown",
+    )
+    applications.add_argument("--limit", type=int, default=100, help="max rows")
     applications.set_defaults(func=_cmd_applications)
     _add_json(applications)
 

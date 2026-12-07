@@ -288,18 +288,34 @@ class AdvisoryEngine:
         return len(rows)
 
     # ---------------------------------------------------------------- render
-    def render(self, advisory: Advisory, role: str = "planner") -> str:
-        """The ``<predictor_advisory>`` block — advisory, with provenance."""
+    def render(self, advisory: Advisory, role: str = "planner", *, with_banner: bool = True) -> str:
+        """The predictor advisory block — advisory, with provenance.
 
-        lines = [
-            f"<{role}_predictor_advisory>",
-            f"This predictor block is advisory only; it never overrides policy,"
-            f" permission, or capability rules (model {advisory.model_name}"
-            f" v{advisory.model_version}).",
-            advisory.why,
-            f"advisory rework cap: {advisory.rework_cap if advisory.rework_cap is not None else 'none'}",
-            f"advisory human-ask: {'yes' if advisory.human_ask else 'no'}",
-        ]
+        *with_banner* drops the "advisory only / never overrides" sentence when
+        the caller already rendered a lesson block stating the same contract;
+        provenance and numbers always render.
+        """
+
+        lines = [f"<{role}_predictor_advisory>"]
+        if with_banner:
+            lines.append(
+                f"This predictor block is advisory only; it never overrides policy,"
+                f" permission, or capability rules (model {advisory.model_name}"
+                f" v{advisory.model_version})."
+            )
+        else:
+            lines.append(
+                f"Predictor advice (model {advisory.model_name}"
+                f" v{advisory.model_version}), under the advisory terms above:"
+            )
+        lines.extend(
+            [
+                advisory.why,
+                f"advisory rework cap:"
+                f" {advisory.rework_cap if advisory.rework_cap is not None else 'none'}",
+                f"advisory human-ask: {'yes' if advisory.human_ask else 'no'}",
+            ]
+        )
         if advisory.capabilities:
             lines.append("capability order:")
             for decision in advisory.capabilities:
