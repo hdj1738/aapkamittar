@@ -609,5 +609,46 @@ class ExecutionBoundaryTest(unittest.TestCase):
         self.assertIn("src/components/Counter.tsx", result["report"]["files_changed"])
 
 
+class RetiredRoleNeverOfferedTest(CapabilityFixture):
+    """A role the contract cannot schedule must never be offered as eligible.
+
+    Regression: ``task_planner`` was dropped from ``PLAN_ROLES`` (the plan is
+    the planner's own deliverable), but the capability model still listed it as
+    an eligible file-delivery role and ``reassign_plan`` kept proposing it. A
+    live run on 2026-12-07 failed to converge because the planner was told to
+    reassign to a role it cannot emit.
+    """
+
+    def test_no_eligible_set_contains_a_role_the_contract_cannot_schedule(
+        self,
+    ) -> None:
+        from orchestrator.contracts import PLAN_ROLES
+
+        for capability in Capability:
+            offered = self.model.eligible_roles((capability,))
+            for role in offered:
+                self.assertIn(
+                    role,
+                    PLAN_ROLES,
+                    f"'{role}' cannot be scheduled but was offered for"
+                    f" '{capability}'",
+                )
+
+    def test_reassignment_proposal_respects_plan_roles(self) -> None:
+        from orchestrator.contracts import PLAN_ROLES
+
+        plan, _ = normalize_plan(
+            {"tasks": [_task("T1", "product_manager", ["src/components/App.tsx"])]}
+        )
+        _, decisions = reassign_plan(plan, self.registry, self.model)
+        self.assertTrue(decisions, "a proposal was expected for this plan")
+        for decision in decisions:
+            for role in ROLES:
+                if role not in PLAN_ROLES:
+                    self.assertNotIn(
+                        role, decision, f"proposal named unschedulable '{role}'"
+                    )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -39,7 +39,7 @@ from typing import (
     Tuple,
 )
 
-from .contracts import ROLES
+from .contracts import PLAN_ROLES, ROLES
 from .errors import ConfigurationError
 
 
@@ -283,10 +283,21 @@ class CapabilityModel:
         return tuple(sorted(trees))
 
     def eligible_roles(self, required: Iterable[Capability]) -> Tuple[str, ...]:
-        """Roles that hold every capability in *required* (any role if empty)."""
+        """Roles that hold every capability in *required* (any role if empty).
+
+        Restricted to ``PLAN_ROLES``: a role the contract can no longer
+        schedule (``task_planner`` was dropped from plan roles) must never be
+        offered as an eligible assignment or a reassignment target — a live
+        run failed to converge on 2026-12-07 because the rejection feedback
+        kept proposing a role the planner cannot emit.
+        """
 
         needed = set(required)
-        return tuple(role for role in ROLES if needed.issubset(capabilities_of(role)))
+        return tuple(
+            role
+            for role in ROLES
+            if role in PLAN_ROLES and needed.issubset(capabilities_of(role))
+        )
 
     # ----------------------------------------------------------- requirements
     def required_capabilities(
@@ -386,7 +397,9 @@ class CapabilityModel:
                     role=role if isinstance(role, str) else "",
                     capability=None,
                     reason="the task declares no role, so it cannot be assigned",
-                    eligible_roles=roles_with(Capability.DELIVER_ARTIFACT),
+                    eligible_roles=self.eligible_roles(
+                        (Capability.DELIVER_ARTIFACT,)
+                    ),
                 )
             ]
 
@@ -397,7 +410,9 @@ class CapabilityModel:
                     role=role,
                     capability=None,
                     reason=f"'{role}' is not a defined role in this project",
-                    eligible_roles=roles_with(Capability.DELIVER_ARTIFACT),
+                    eligible_roles=self.eligible_roles(
+                        (Capability.DELIVER_ARTIFACT,)
+                    ),
                 )
             ]
 
