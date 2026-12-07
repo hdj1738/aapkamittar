@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from . import agent_flow, dashboard_report, file_activity
 from . import observer as observer_logic
 from .eventtypes import CATEGORIES
+from .personality import check_line, closing_line
 
 #: Filename pattern for the report kept after each run.
 REPORT_SUFFIX = "-observer-report"
@@ -590,7 +591,33 @@ def render(sections: Dict[str, Any]) -> str:
         "records; commit details come from a read-only `git` inspection of the "
         "workspace and are labelled as such. Nothing else is inferred."
     )
+    # --- closing line (voice-governed, check_line enforced) ---
+    run_state = sections["run"].get("state") or ""
+    verification = sections.get("verification", {})
+    unverified = verification.get("unverified", 0)
+
+    if run_state == "FAILED":
+        verdict = "failed"
+    elif run_state == "COMPLETED" and unverified == 0:
+        verdict = "verified_success"
+    elif run_state == "COMPLETED" and unverified > 0:
+        verdict = ""
+    else:
+        verdict = ""
+
+    rp = sections["run"].get("run_id") or ""
+    closing = closing_line(run_state, verdict, rp, "")
+
+    problems = check_line(closing)
+    if problems:
+        raise ValueError(
+            f"Closing line overclaims — cannot ship: {problems}"
+        )
+
+    lines.append(closing)
     lines.append("")
+    # -----------------------------------------------------
+
     return "\n".join(lines)
 
 
