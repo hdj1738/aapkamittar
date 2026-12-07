@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import os
 import sqlite3
 import sys
 from datetime import datetime, timezone
@@ -18,6 +19,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from urllib.parse import quote
 
 from . import dashboard_report
+from .approvals import pending_approvals, render_pending
 from .config import RuntimeConfig
 from .contracts import ROLES
 
@@ -555,6 +557,22 @@ def read_snapshot(
         "events_observed": len(events),
     }
 
+    # ----------------------------------------------------------------- pending approvals
+    # Read the audit log (append-only, interceptor-generated) without re-parsing.
+    # Reuse the same path resolution as the interceptor: MCP_AUDIT_LOG env var,
+    # otherwise fallback to mcp_audit.log alongside the state DB.
+    # Missing/empty/malformed → clean "none", never crash the popup.
+    try:
+        log_path = os.environ.get("MCP_AUDIT_LOG") or str(
+            Path(db_path).parent.resolve() / "mcp_audit.log"
+        )
+        _pending = pending_approvals(log_path)
+        approvals_text = render_pending(_pending)
+    except Exception:  # broad: never crash the popup for malformed/log issues
+        approvals_text = "No pending run-loop approvals."
+    # ----------------------------------------------------------------- elapsed
+    elapsed_s = _age_seconds(run.get("created_at"), now)
+
     return {
         "error": None,
         "runs": runs,
@@ -567,7 +585,8 @@ def read_snapshot(
         "usage": usage,
         "limits": limits,
         "quota_note": QUOTA_NOTE,
-        "elapsed_s": _age_seconds(run.get("created_at"), now),
+        "approvals": approvals_text,
+        "elapsed_s": elapsed_s,
     }
 
 
