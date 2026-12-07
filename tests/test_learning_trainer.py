@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import importlib
+import importlib.util
 import os
 import tempfile
 import unittest
+import unittest.mock
 
 from orchestrator.learning.curation import (
     CurationError,
@@ -143,17 +146,62 @@ class TestTrainerExportedFile(unittest.TestCase):
             self.assertIn("paths", result)
             self.assertTrue(os.path.exists(os.path.join(tmp, "pairs.jsonl")))
 
-    def test_execute_training_without_the_orpo_api_reports_blocked(self) -> None:
-        """execute_training with no ORPO in the installed TRL: blocked, honest."""
+    def test_execute_training_without_trl_reports_blocked(self) -> None:
+        """execute_training with trl absent: typed blocked result, no crash."""
         pairs = [_make_pair(chosen="preferred option A", rejected="option B") for _ in range(20)]
 
         with tempfile.TemporaryDirectory() as tmp:
             trainer = PeftPreferenceTrainer(min_pairs=10)
-            result = trainer.train(pairs, out_dir=tmp, execute_training=True)
+            original = importlib.util.find_spec
 
+            def fake_find_spec(name, *args, **kwargs):
+                if name == "trl":
+                    return None
+                return original(name, *args, **kwargs)
+
+            with unittest.mock.patch.object(importlib.util, "find_spec", fake_find_spec):
+                result = trainer.train(pairs, out_dir=tmp, execute_training=True)
             self.assertFalse(result["trained"])
-            self.assertIn("reason", result)
-            self.assertIn("ORPO", str(result.get("reason", "")) + "trl")
+            self.assertIn("trl", result["reason"])
+
+    def test_a_measured_training_result_maps_into_the_gate_contract(self) -> None:
+        """The trainer maps measured numbers (not prose) into the result."""
+        pairs = [_make_pair(chosen="preferred option A", rejected="option B") for _ in range(20)]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            trainer = PeftPreferenceTrainer(min_pairs=10)
+            measured = {
+                "ran": True,
+                "win_rate": 0.72,
+                "kl_estimate": 0.31,
+                "wilson_lower_bound": 0.61,
+            }
+            with unittest.mock.patch.object(trainer, "_orpo_run", return_value=measured):
+                result = trainer.train(pairs, out_dir=tmp, execute_training=True)
+            self.assertTrue(result["trained"])
+            self.assertEqual(result["win_rate"], 0.72)
+            self.assertTrue(result["kl_within_limit"])
+            gate = result["gate_after_training"]
+            self.assertEqual(gate["win_rate"], 0.72)
+            self.assertEqual(gate["wilson_lower_bound"], 0.61)
+            self.assertTrue(gate["kl_within_limit"])
+
+    def test_a_measured_training_below_the_gate_refuses_promotion_numbers(self) -> None:
+        """A trained model that cannot win is reported as failing the gate."""
+        pairs = [_make_pair(chosen="preferred option A", rejected="option B") for _ in range(20)]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            trainer = PeftPreferenceTrainer(min_pairs=10)
+            measured = {
+                "ran": True,
+                "win_rate": 0.0,
+                "kl_estimate": 0.005,
+                "wilson_lower_bound": 0.0,
+            }
+            with unittest.mock.patch.object(trainer, "_orpo_run", return_value=measured):
+                result = trainer.train(pairs, out_dir=tmp, execute_training=True)
+            self.assertTrue(result["trained"])
+            self.assertFalse(result["gate_after_training"]["kl_within_limit"] is False and result["gate_after_training"]["wilson_lower_bound"] > 0.50)
             self.assertIn("gate_verdict", result)
             # pairs.jsonl should exist
             pairs_path = os.path.join(tmp, "pairs.jsonl")

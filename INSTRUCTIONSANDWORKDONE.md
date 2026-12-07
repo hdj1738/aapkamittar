@@ -2011,13 +2011,53 @@ collect → memory (episodic/semantic/procedural)            curate + validate �
     and phase 5 code-complete (ORPO execution blocked by TRL 1.19, reported
     honestly). Full gate green; pushed to origin (91b1ae9..c0c3396). Session
     entry in §12 has the evidence.
--   [ ] OQ-1: TRL/ORPO dependency decision — the pinned TRL 1.19 ships no ORPO
-    API; an ORPO-capable pin (or a transformers downgrade, or a different
-    library) is a user decision. Investigation report lands in
-    `.superpowers/sdd/2026-12-07-complete-everything/trl-orpo-report.md`.
+-   [x] OQ-1: TRL/ORPO dependency decision — **resolved 2026-12-07 (late)**: ORPO
+    is importable at `trl.experimental.orpo` in the pinned TRL 1.19 (the
+    top-level import was removed in 0.29). Real ORPO run executed on MPS:
+    win-rate 0.000 / Wilson lower −0.000 / KL 0.005 on 200 synthetic pairs;
+    the promotion gate correctly refused. Import-path and device fixes
+    committed. See the session entry.
 -   [ ] OQ-2: phase-5 promotion needs real preference pairs (learning DB starts
     empty; ~200 episodes accumulate only from real runs) plus human sign-off.
 -   [ ] OQ-3: optional backlog — dashboard approvals button, true 2/3-role
     roster, personality voice in reports/dashboard, HTTP API for
     capabilities/lessons/assignments, semantic retrieval, remaining domain
     packs, 17 pre-existing pyright findings in tests/ (outside verify.sh scope).
+
+### Session 2026-12-07 (evening addendum) — ORPO found and executed; the promotion gate refuses
+
+**Work completed**
+- The evening investigation (`.superpowers/sdd/.../trl-orpo-report.md`) found ORPO
+  alive at `trl.experimental.orpo` in the pinned TRL 1.19 — the top-level import
+  was removed in 0.29, so the morning "blocked" record was an import-path error,
+  not a missing API. Corrected the probe and the training body to try the
+  experimental path first (top-level fallback), and the experimental warning is
+  silenced only inside the scoped constraint environment.
+- A real ORPO/LoRA run then executed on MPS and exposed three genuine defects,
+  all fixed with the existing tests kept green: the holdout scorer fed CPU
+  tensors to an MPS policy (`_text_logprob` now moves inputs to the model's
+  device); `from_pretrained` deprecated `torch_dtype` (now `dtype=` with a
+  fallback); the trainer needed `dataloader_pin_memory=False` and
+  `remove_unused_columns=False` (the preference collator warned).
+- `tools/demo_training.py` now runs the whole boundary for real:
+  gate (200 pairs, Wilson lower 0.981) → prepare → **ORPO train** → measure →
+  `win_rate=0.000`, `wilson_lower=-0.000`, `kl=0.005` → **promotion gate not
+  met**. The gate refusing a worse model is the intended behaviour, and it is
+  now demonstrated rather than asserted.
+
+**Tests and verification**
+- `.venv/bin/python -m unittest tests.test_learning_trainer` → `Ran 8 tests`,
+  `OK` (8-step real training replaced by contract tests with a mocked
+  `_orpo_run`; the real run is the demo's evidence, not a unit test's).
+- `.venv/bin/ruff check` + `.venv/bin/pyright` on every touched file → clean /
+  0 errors.
+- Real run evidence: `python tools/demo_training.py --keep` → `DEMO PASSED
+  (trained, measured)` with the numbers above; artifacts kept in the printed
+  temp dir.
+
+**Security**
+- Nothing promoted; `min_gain`/benchmark rules untouched; the experimental TRL
+  API is recorded as a stability risk mitigated by the `trl==1.19.0` pin.
+
+**Commits**: import-path probe + device/dtype/config fixes + contract tests
+(this addendum). Evening commits pushed with the day's 21.

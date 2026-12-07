@@ -433,24 +433,20 @@ class PeftPreferenceTrainer(NeuralTrainer):
         if missing:
             return dict(not_ran, reason=f"missing package: {', '.join(missing)}")
         try:
-            import trl
-
-            has_orpo = hasattr(trl, "ORPOConfig") and hasattr(trl, "ORPOTrainer")
+            # TRL 1.19 ships ORPO only under trl.experimental (the top-level
+            # import was removed in 0.29); older/newer layouts are tried too.
+            try:
+                from trl.experimental.orpo import ORPOConfig, ORPOTrainer  # type: ignore[attr-defined]  # noqa: F401
+            except ImportError:
+                from trl import ORPOConfig, ORPOTrainer  # type: ignore[attr-defined]  # noqa: F401
         except Exception as exc:  # a broken install is not a training run
-            return dict(not_ran, reason=f"trl unusable: {exc}")
-        if not has_orpo:
-            # TRL 1.19 ships no ORPO API at all; this is the honest blocked
-            # path a caller reports as "TRAINING BLOCKED", never a fabricated
-            # success.
-            return dict(
-                not_ran,
-                reason="the installed TRL exposes no ORPO API"
-                f" ({importlib.metadata.version('trl')})",
-            )
+            return dict(not_ran, reason=f"no ORPO API in the installed trl: {exc}")
 
         try:
             mps = self._mps_config()
-            with _mps_environment(mps):
+            # The experimental-API warning is silenced for the duration too;
+            # _mps_environment restores every value it sets.
+            with _mps_environment({**mps, "TRL_EXPERIMENTAL_SILENCE": "1"}):
                 return self._orpo_run_locked(
                     pairs, holdout_pairs, out_path, mps=mps, max_steps=max_steps
                 )
@@ -481,19 +477,31 @@ class PeftPreferenceTrainer(NeuralTrainer):
             from datasets import Dataset
             from peft import LoraConfig
             from transformers import AutoModelForCausalLM, AutoTokenizer
-            from trl import ORPOConfig, ORPOTrainer  # type: ignore[attr-defined]
+            try:
+                from trl.experimental.orpo import ORPOConfig, ORPOTrainer  # type: ignore[attr-defined]
+            except ImportError:
+                from trl import ORPOConfig, ORPOTrainer  # type: ignore[attr-defined]
 
             tokenizer = AutoTokenizer.from_pretrained(
                 self.base_model, revision=self.revision
             )
             if tokenizer.pad_token is None:
                 tokenizer.pad_token = tokenizer.eos_token
-            model = AutoModelForCausalLM.from_pretrained(
-                self.base_model,
-                revision=self.revision,
-                torch_dtype="float16" if mps["fp16"] else "auto",
-                attn_implementation=mps["attn_implementation"],
-            )
+            dtype = "float16" if mps["fp16"] else "auto"
+            try:
+                model = AutoModelForCausalLM.from_pretrained(
+                    self.base_model,
+                    revision=self.revision,
+                    dtype=dtype,
+                    attn_implementation=mps["attn_implementation"],
+                )
+            except TypeError:  # older transformers spell it torch_dtype
+                model = AutoModelForCausalLM.from_pretrained(
+                    self.base_model,
+                    revision=self.revision,
+                    torch_dtype=dtype,
+                    attn_implementation=mps["attn_implementation"],
+                )
             rows = [
                 {
                     "prompt": f"Pick the better {pair.target} option.",
@@ -516,14 +524,19 @@ class PeftPreferenceTrainer(NeuralTrainer):
                 report_to=[],
                 save_strategy="no",
                 logging_steps=1,
+                dataloader_pin_memory=False,
+                remove_unused_columns=False,
             )
-            trainer = ORPOTrainer(
-                model=model,
-                args=config,
-                train_dataset=Dataset.from_list(rows),
-                tokenizer=tokenizer,
-                peft_config=LoraConfig(r=8, lora_alpha=16, task_type="CAUSAL_LM"),
-            )
+            trainer_kwargs: Dict[str, Any] = {
+                "model": model,
+                "args": config,
+                "train_dataset": Dataset.from_list(rows),
+                "peft_config": LoraConfig(r=8, lora_alpha=16, task_type="CAUSAL_LM"),
+            }
+            try:  # transformers 5 renamed the trainer's tokenizer parameter
+                trainer = ORPOTrainer(processing_class=tokenizer, **trainer_kwargs)
+            except TypeError:  # older trainers still take tokenizer=
+                trainer = ORPOTrainer(tokenizer=tokenizer, **trainer_kwargs)  # type: ignore[call-arg]
             trainer.train()
             (out_path / "training_metrics.json").write_text(
                 _json.dumps(
@@ -537,13 +550,22 @@ class PeftPreferenceTrainer(NeuralTrainer):
                 ),
                 encoding="utf-8",
             )
-            base = AutoModelForCausalLM.from_pretrained(
-                self.base_model,
-                revision=self.revision,
-                torch_dtype="float16" if mps["fp16"] else "auto",
-                attn_implementation=mps["attn_implementation"],
-            )
+            try:
+                base = AutoModelForCausalLM.from_pretrained(
+                    self.base_model,
+                    revision=self.revision,
+                    dtype=dtype,
+                    attn_implementation=mps["attn_implementation"],
+                )
+            except TypeError:
+                base = AutoModelForCausalLM.from_pretrained(
+                    self.base_model,
+                    revision=self.revision,
+                    torch_dtype=dtype,
+                    attn_implementation=mps["attn_implementation"],
+                )
             policy = trainer.model
+            assert policy is not None, "the trainer must expose its policy model"
             policy.eval()
             base.eval()
             import torch
@@ -597,7 +619,9 @@ def _text_logprob(model: Any, tokenizer: Any, text: str) -> float:
 
     import torch
 
+    device = next(model.parameters()).device
     encoded = tokenizer(text, return_tensors="pt", truncation=True, max_length=128)
+    encoded = {key: value.to(device) for key, value in encoded.items()}
     if encoded["input_ids"].shape[-1] < 2:
         return float("-inf")
     logits = model(**encoded).logits[:, :-1]
