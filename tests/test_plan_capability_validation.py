@@ -18,7 +18,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, cast
 
 os.environ.setdefault("ORCHESTRATOR_ENABLE_MOCK_BACKEND", "1")
 
@@ -33,7 +33,7 @@ from orchestrator.capabilities import (  # noqa: E402
 )
 from orchestrator.config import RuntimeConfig  # noqa: E402
 from orchestrator.contracts import ROLES, normalize_plan  # noqa: E402
-from orchestrator.models import MockBackend, ModelRequest  # noqa: E402
+from orchestrator.models import MockBackend, ModelRequest, ModelRouter  # noqa: E402
 from orchestrator.planner import (  # noqa: E402
     analyze_task,
     validate_plan_assignments,
@@ -107,9 +107,9 @@ class TableConsistencyTest(CapabilityFixture):
         original = ROLE_CAPABILITIES["code_auditor"]
         try:
             ROLE_CAPABILITIES["code_auditor"] = original | {Capability.IMPLEMENT_SOURCE}
-            check_manifest_consistency.cache_clear() if hasattr(
-                check_manifest_consistency, "cache_clear"
-            ) else None
+            cache_clear = getattr(check_manifest_consistency, "cache_clear", None)
+            if callable(cache_clear):
+                cache_clear()
             problems = check_manifest_consistency(self.registry)
         finally:
             ROLE_CAPABILITIES["code_auditor"] = original
@@ -281,6 +281,7 @@ class PlanLevelValidationTest(CapabilityFixture):
             {"tasks": [_task("T1", "frontend_engineer", ["src/components"])]}
         )
         self.assertEqual(errors, [])
+        assert plan is not None
         self.assertEqual(validate_plan_assignments(plan, self.registry), [])
         self.assertEqual(validate_plan_roles(plan, self.registry), [])
 
@@ -295,6 +296,7 @@ class PlanLevelValidationTest(CapabilityFixture):
         }
         plan, errors = normalize_plan(payload)
         self.assertEqual(errors, [])
+        assert plan is not None
         violations = validate_plan_assignments(plan, self.registry)
         self.assertEqual([v.task_id for v in violations], ["T3", "T4"])
         # The manifest layer adds its own scope rejections on top (T3 and T4
@@ -316,6 +318,7 @@ class PlanLevelValidationTest(CapabilityFixture):
         }
         plan, errors = normalize_plan(payload)
         self.assertEqual(errors, [])
+        assert plan is not None
         first = [v.message() for v in validate_plan_assignments(plan, self.registry)]
         for _ in range(5):
             self.assertEqual(
@@ -326,6 +329,7 @@ class PlanLevelValidationTest(CapabilityFixture):
         plan, _ = normalize_plan(
             {"tasks": [_task("T7", "product_manager", ["src/api/handler.ts"])]}
         )
+        assert plan is not None
         message = validate_plan_assignments(plan, self.registry)[0].message()
         self.assertIn("task 'T7'", message)
         self.assertIn("role 'product_manager'", message)
@@ -337,6 +341,7 @@ class PlanLevelValidationTest(CapabilityFixture):
             {"tasks": [_task("T1", "product_manager", ["src/components/App.tsx"])]}
         )
         reassigned, decisions = reassign_plan(plan, self.registry, self.model)
+        reassigned = cast(Any, reassigned)
         self.assertEqual(
             decisions,
             ("task 'T1': reassigned from 'product_manager' to 'frontend_engineer'",),
@@ -355,7 +360,9 @@ class PlanLevelValidationTest(CapabilityFixture):
             {"tasks": [_task("T1", "product_manager", [], run_tests=True)]}
         )
         self.assertEqual(errors, [])
+        assert plan is not None
         reassigned, decisions = reassign_plan(plan, self.registry, self.model)
+        reassigned = cast(Any, reassigned)
         self.assertEqual(reassigned.tasks[0].role, "product_manager")
         self.assertEqual(
             decisions,
@@ -408,7 +415,12 @@ class PlannerLoopTest(CapabilityFixture):
                 )()
 
         router = _Router()
-        return Planner(Dispatcher(router, self.registry), self.registry, self.tmpdir.name), router
+        planner = Planner(
+            Dispatcher(cast(ModelRouter, router), self.registry),
+            self.registry,
+            self.tmpdir.name,
+        )
+        return planner, router
 
     def test_valid_plan_is_accepted(self):
         planner, _ = self._planner(
@@ -500,6 +512,7 @@ class ExecutionBoundaryTest(unittest.TestCase):
             # through the runtime's own error handling instead of raising.
             result = orchestrator.run_task("write the PRD", quiet=True)
             run = orchestrator.get(result["run"]["run_id"])
+            assert run is not None
         finally:
             orchestrator.close()
         self.assertEqual(run["state"], "FAILED")
@@ -507,6 +520,7 @@ class ExecutionBoundaryTest(unittest.TestCase):
         # The run row keeps the rejection reason, so the failure is diagnosable
         # from the stored evidence rather than from a transient exception.
         errors = run["error"]
+        assert errors is not None
         self.assertEqual(errors["category"], "invalid_model_response")
         self.assertTrue(
             any(
@@ -555,6 +569,7 @@ class ExecutionBoundaryTest(unittest.TestCase):
                 {"tasks": [_task("T1", "product_manager", ["src/components/App.tsx"])]}
             )
             self.assertEqual(errors, [])
+            assert plan is not None
             orchestrator.store.save_plan(run_id, plan)
             orchestrator.store.set_state(run_id, RunState.ANALYZING, "restore")
             orchestrator.store.set_state(run_id, RunState.PLANNING, "restore")
