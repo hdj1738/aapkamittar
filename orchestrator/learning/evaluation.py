@@ -72,7 +72,18 @@ class Benchmark:
                         episode_id=episode.episode_id,
                         target="task_success",
                         subject=episode.signature,
-                        context={"signature": episode.signature},
+                        # The signature stays for the baseline predictors; the
+                        # episode and its experiences travel too so any
+                        # predictor behind the protocol (a torch model reading
+                        # derived features) can score the same case. Baseline
+                        # predictors ignore the extra keys.
+                        context={
+                            "signature": episode.signature,
+                            "episode": episode,
+                            "experiences": self._memory.store.experiences(
+                                episode.episode_id
+                            ),
+                        },
                         expected=(1.0 if episode.outcome.value == "success" else 0.0),
                         created_at=episode.created_at,
                     )
