@@ -97,9 +97,15 @@ class Capability(str, Enum):
 #: Capabilities granted per role. A task may only be assigned to a role whose
 #: set covers everything the task declares it needs.
 #:
-#: ``product_manager`` deliberately holds no file-delivery capability: its
-#: deliverable is the handoff ``result`` text, so a planner cannot hand it
-#: file-writing work and then discover the failure at verification time.
+#: ``product_manager`` holds ``DELIVER_ARTIFACT`` because the manifest grants
+#: it ``docs/**`` and ``.agent_tasks/**`` (that is the PRD flow the runtime
+#: deliberately kept: file delivery is manifest-gated, not role-hard-coded).
+#: Denying it outright made every documentation task unplannable — live runs
+#: on 2026-12-07 dead-ended exactly there, because no *schedulable* role can
+#: write ``docs/**``. The assignment rule that still matters is enforced one
+#: layer down: product_manager holds no ``IMPLEMENT_SOURCE`` and no
+#: ``DEFINE_CONTRACT``, so it can never be assigned implementation or
+#: contract work, whatever the manifest technically allows.
 #:
 #: ``qa_engineer`` holds a narrowly scoped file capability (test files under
 #: ``tests/**``) that the existing architecture already relies on; the manifest
@@ -118,6 +124,7 @@ ROLE_CAPABILITIES: Dict[str, FrozenSet[Capability]] = {
         {
             Capability.READ_PROJECT,
             Capability.PROPOSE_PLAN,
+            Capability.DELIVER_ARTIFACT,
             Capability.REVIEW_CHANGES,
         }
     ),

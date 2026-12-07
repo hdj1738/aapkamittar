@@ -192,18 +192,27 @@ class ValidAssignmentTest(CapabilityFixture):
 
 
 class InvalidAssignmentTest(CapabilityFixture):
-    def test_product_manager_cannot_be_assigned_file_writing(self):
+    def test_product_manager_cannot_be_assigned_implementation_work(self):
         violations = self.model.validate_assignment(
-            "product_manager", ["docs/PRD.md"], task_id="T1"
+            "product_manager", ["src/components/App.tsx"], task_id="T1"
         )
-        self.assertEqual(len(violations), 1)
-        violation = violations[0]
-        self.assertEqual(violation.capability, Capability.DELIVER_ARTIFACT)
-        self.assertEqual(violation.role, "product_manager")
-        self.assertIn("product_manager", violation.message())
-        self.assertIn("deliver_artifact_files", violation.message())
-        self.assertIn("frontend_engineer", violation.message())
-        self.assertNotIn("product_manager", violation.eligible_roles)
+        self.assertEqual(
+            [v.capability for v in violations], [Capability.IMPLEMENT_SOURCE]
+        )
+        self.assertEqual(violations[0].role, "product_manager")
+        self.assertNotIn("product_manager", violations[0].eligible_roles)
+
+    def test_product_manager_can_be_assigned_its_manifest_documentation_work(self):
+        # docs/** and .agent_tasks/** are PM's manifest trees (the PRD flow),
+        # so documentation work is a valid assignment. Denying it made every
+        # docs task unplannable: no other schedulable role can write docs/**.
+        # The manifest still confines the actual paths at write time.
+        self.assertEqual(
+            self.model.validate_assignment(
+                "product_manager", ["docs/PRD.md"], task_id="T1"
+            ),
+            [],
+        )
 
     def test_qa_cannot_be_assigned_implementation_work(self):
         violations = self.model.validate_assignment(
@@ -287,14 +296,14 @@ class PlanLevelValidationTest(CapabilityFixture):
         plan, errors = normalize_plan(payload)
         self.assertEqual(errors, [])
         violations = validate_plan_assignments(plan, self.registry)
-        self.assertEqual([v.task_id for v in violations], ["T1", "T3", "T4", "T4"])
+        self.assertEqual([v.task_id for v in violations], ["T3", "T4"])
         # The manifest layer adds its own scope rejections on top (T3 and T4
         # declare paths outside their role's writable tree), so the rendered
         # list is longer than the capability list. Every rejection is explicit.
         rendered = validate_plan_roles(plan, self.registry)
-        self.assertEqual(len(rendered), 6)
+        self.assertEqual(len(rendered), 4)
         self.assertEqual(
-            sum(1 for message in rendered if "lacks capability" in message), 4
+            sum(1 for message in rendered if "lacks capability" in message), 2
         )
 
     def test_error_output_is_deterministic(self):
@@ -315,13 +324,13 @@ class PlanLevelValidationTest(CapabilityFixture):
 
     def test_rejection_messages_name_task_role_capability_and_reason(self):
         plan, _ = normalize_plan(
-            {"tasks": [_task("T7", "product_manager", ["docs/PRD.md"])]}
+            {"tasks": [_task("T7", "product_manager", ["src/api/handler.ts"])]}
         )
         message = validate_plan_assignments(plan, self.registry)[0].message()
         self.assertIn("task 'T7'", message)
         self.assertIn("role 'product_manager'", message)
-        self.assertIn("capability 'deliver_artifact_files'", message)
-        self.assertIn("declares scope", message)
+        self.assertIn("capability 'implement_source_code'", message)
+        self.assertIn("implementation tree", message)
 
     def test_reassignment_moves_work_to_an_eligible_role_and_records_it(self):
         plan, _ = normalize_plan(
@@ -337,10 +346,14 @@ class PlanLevelValidationTest(CapabilityFixture):
         self.assertEqual(validate_plan_assignments(reassigned, self.registry), [])
 
     def test_reassignment_keeps_the_original_when_no_role_qualifies(self):
-        # docs/ is not inside any eligible role's writable tree, so no
-        # reassignment can be offered. The task must stay as it was, with the
-        # decision recorded, rather than being silently moved somewhere wrong.
-        plan, errors = normalize_plan({"tasks": [_task("T1", "product_manager", ["docs/PRD.md"])]})
+        # A scope-free task that declares run_tests for a role that cannot run
+        # them: the eligible roles hold the capability, but with no declared
+        # scope no writable-tree match is possible, so no reassignment can be
+        # offered. The task must stay as it was, with the decision recorded,
+        # rather than being silently moved somewhere wrong.
+        plan, errors = normalize_plan(
+            {"tasks": [_task("T1", "product_manager", [], run_tests=True)]}
+        )
         self.assertEqual(errors, [])
         reassigned, decisions = reassign_plan(plan, self.registry, self.model)
         self.assertEqual(reassigned.tasks[0].role, "product_manager")
@@ -472,7 +485,7 @@ class ExecutionBoundaryTest(unittest.TestCase):
         )
 
     def test_invalid_plan_stops_before_any_worker_or_file_write(self):
-        invalid_plan = {"tasks": [_task("T1", "product_manager", ["docs/PRD.md"])]}
+        invalid_plan = {"tasks": [_task("T1", "product_manager", ["src/api/handler.ts"])]}
         worker_calls = []
 
         def handler(request: ModelRequest) -> Any:
@@ -497,7 +510,7 @@ class ExecutionBoundaryTest(unittest.TestCase):
         self.assertEqual(errors["category"], "invalid_model_response")
         self.assertTrue(
             any(
-                "deliver_artifact_files" in item
+                "implement_source_code" in item
                 for item in errors.get("detail", {}).get("errors", [])
             ),
             errors,
