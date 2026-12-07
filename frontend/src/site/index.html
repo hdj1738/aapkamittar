@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CAT · Multi-agent orchestration kit showcase</title>
+    <link rel="stylesheet" href="../design/tokens.css" />
+    <link rel="stylesheet" href="./showcase.css" />
+  </head>
+  <body>
+    <header class="app-header sticky" aria-label="Site header">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">=^･ω･^=</span>
+        <div>
+          <h1>CAT</h1>
+          <p class="muted">Python multi-agent orchestration kit — deny-by-default, human-in-the-loop</p>
+        </div>
+      </div>
+      <div class="toolbar">
+        <label class="theme-switch" for="theme-toggle" aria-label="Switch theme">
+          <span class="muted">Theme</span>
+          <input id="theme-toggle" type="checkbox" role="switch" aria-checked="false" />
+          <span class="theme-label">rose-noir</span>
+        </label>
+      </div>
+    </header>
+
+    <section class="hero" aria-labelledby="hero-title">
+      <h2 id="hero-title">Run a pipeline through every stage</h2>
+      <p class="muted">
+        One task flows Plan → Implement → QA → Independent audit → Report. Each stage flips
+        pending → running → completed as it runs.
+      </p>
+      <div id="pipeline" class="pipeline" role="region" aria-label="Pipeline stages">
+        <div class="stage" id="stage-plan" data-status="pending">Plan</div>
+        <div class="stage" id="stage-implement" data-status="pending">Implement</div>
+        <div class="stage" id="stage-qa" data-status="pending">QA</div>
+        <div class="stage" id="stage-audit" data-status="pending">Independent audit</div>
+        <div class="stage" id="stage-report" data-status="pending">Report</div>
+      </div>
+      <div class="pipeline-foot">
+        <button id="btn-run" class="button button-primary" type="button">Run a task</button>
+        <button id="btn-reset" class="button button-ghost" type="button">Reset</button>
+      </div>
+      <div id="run-verdict" class="run-verdict" role="status" aria-live="polite"></div>
+      <div id="run-report-path" class="muted"></div>
+    </section>
+
+    <section class="panel-grid">
+      <!-- 1. Governance & deny-by-default -->
+      <section class="panel" aria-label="Governance &amp; deny-by-default">
+        <header class="panel-head">
+          <h3>Governance &amp; deny-by-default</h3>
+          <div class="panel-tools"></div>
+        </header>
+        <div class="panel-body">
+          <p class="muted small">
+            Demo mirroring <code>mcp_governance/manifest.json</code>: deny-by-default,
+            identity from trusted orchestration metadata, never self-declared.
+          </p>
+          <div class="field-row">
+            <div class="field">
+              <span>Role</span>
+              <select id="gov-role" aria-label="Role">
+                <option value="frontend_engineer">frontend_engineer</option>
+                <option value="backend_engineer">backend_engineer</option>
+                <option value="system_architect">system_architect</option>
+                <option value="task_planner">task_planner</option>
+                <option value="product_manager">product_manager</option>
+                <option value="qa_engineer">qa_engineer</option>
+                <option value="code_auditor">code_auditor</option>
+                <option value="orchestrator">orchestrator</option>
+              </select>
+            </div>
+            <div class="field">
+              <span>Path</span>
+              <input id="gov-path" type="text" placeholder="src/components/Button.ts" aria-label="Path" />
+            </div>
+            <div class="field">
+              <span>Action</span>
+              <select id="gov-action" aria-label="Action">
+                <option value="read">read</option>
+                <option value="create">create</option>
+                <option value="modify">modify</option>
+                <option value="delete">delete</option>
+              </select>
+            </div>
+            <button id="gov-check" class="button button-primary" type="button">Check</button>
+          </div>
+          <div class="gov-verdict" id="gov-verdict" aria-live="polite"></div>
+          <p class="gov-note muted small">
+            All roles read anywhere in-workspace. Out-of-workspace path → DENY.
+            A write under <code>src/types/**</code> → APPROVAL (governance path).
+          </p>
+        </div>
+      </section>
+
+      <!-- 2. Human-in-the-loop approvals -->
+      <section class="panel" aria-label="Human-in-the-loop approvals">
+        <header class="panel-head">
+          <h3>Human-in-the-loop approvals</h3>
+          <div class="panel-tools"></div>
+        </header>
+        <div class="panel-body">
+          <div id="approvals-list" class="approvals-list"></div>
+          <p class="muted small">
+            Durable and idempotent. Self-approval is forbidden. Approve/Reject below flips the
+            pill client-side for this demo.
+          </p>
+        </div>
+      </section>
+
+      <!-- 3. Conflict detection -->
+      <section class="panel" aria-label="Conflict detection">
+        <header class="panel-head">
+          <h3>Conflict detection</h3>
+          <div class="panel-tools"></div>
+        </header>
+        <div class="panel-body">
+          <div class="field-row">
+            <div class="field">
+              <span>Branch A</span>
+              <input id="conf-a" type="text" placeholder="src/api/user.ts, src/types/**" aria-label="Branch A paths" />
+            </div>
+            <div class="field">
+              <span>Branch B</span>
+              <input id="conf-b" type="text" placeholder="src/api/user.ts" aria-label="Branch B paths" />
+            </div>
+            <button id="conf-check" class="button button-primary" type="button">Check</button>
+          </div>
+          <div class="conf-verdict" id="conf-verdict" aria-live="polite"></div>
+          <div class="conf-presets muted small">
+            <button type="button" class="button button-ghost conf-preset" data-a="src/api/user.ts, src/types/**" data-b="src/api/user.ts">Overlap (conflict)</button>
+            <button type="button" class="button button-ghost conf-preset" data-a="src/api/user.ts" data-b="src/components/Button.ts">Disjoint (clear)</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Role × capability matrix -->
+      <section class="panel" aria-label="Role × capability matrix">
+        <header class="panel-head">
+          <h3>Role × capability matrix</h3>
+          <div class="panel-tools"></div>
+        </header>
+        <div class="panel-body">
+          <table class="matrix-table" aria-label="Role capabilities">
+            <thead>
+              <tr>
+                <th>Role</th>
+                <th>Read</th>
+                <th>Create</th>
+                <th>Modify</th>
+                <th>Delete</th>
+                <th>Shell</th>
+                <th>Tests</th>
+                <th>Governance write</th>
+              </tr>
+            </thead>
+            <tbody id="matrix-body"></tbody>
+          </table>
+          <p class="muted small">
+            ✓ allowed · — denied · ▲ approval required. Governance writes under
+            <code>src/types/**</code> need approval even for <code>system_architect</code>.
+          </p>
+        </div>
+      </section>
+
+      <!-- 5. Phase-0 contract gate -->
+      <section class="panel" aria-label="Phase-0 contract gate">
+        <header class="panel-head">
+          <h3>Phase-0 contract gate</h3>
+          <div class="panel-tools"></div>
+        </header>
+        <div class="panel-body">
+          <p class="muted small">
+            Two task-directory inputs plus a “contract file exists” toggle. Real
+            <code>orchestrator/phase0.py</code> problems: overlapping directories,
+            duplicate ids, missing target dir, missing/empty contract file.
+          </p>
+          <div class="field-row">
+            <div class="field">
+              <span>Task A directory</span>
+              <input id="p0-dir-a" type="text" placeholder=".agent_tasks/TASK-001" aria-label="Task A directory" />
+            </div>
+            <div class="field">
+              <span>Task B directory</span>
+              <input id="p0-dir-b" type="text" placeholder=".agent_tasks/TASK-002" aria-label="Task B directory" />
+            </div>
+            <label class="field field-inline" style="align-self:end">
+              <input id="p0-contract" type="checkbox" checked /> Contract file exists
+            </label>
+            <button id="p0-validate" class="button button-primary" type="button">Validate</button>
+          </div>
+          <div class="p0-verdict" id="p0-verdict" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <!-- 6. Observability & replay -->
+      <section class="panel" aria-label="Observability & replay">
+        <header class="panel-head">
+          <h3>Observability & replay</h3>
+          <div class="panel-tools"></div>
+        </header>
+        <div class="panel-body">
+          <div class="timeline-wrap">
+            <table class="timeline-table" aria-label="Timeline">
+              <thead>
+                <tr>
+                  <th>Seq</th>
+                  <th>Time</th>
+                  <th>Category</th>
+                  <th>Event</th>
+                  <th>Agent</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="timeline-body"></tbody>
+            </table>
+          </div>
+          <div class="playback" aria-label="Playback">
+            <span class="muted small">Playback</span>
+            <input id="playback-scrubber" type="range" min="0" max="100" value="0" aria-label="Playback position" />
+            <span id="playback-label" class="muted small">0 / 8</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7. Live Agent Observer -->
+      <section class="panel" aria-label="Live Agent Observer">
+        <header class="panel-head">
+          <h3>Live Agent Observer</h3>
+          <div class="panel-tools"></div>
+        </header>
+        <div class="panel-body">
+          <div class="observer-cards" id="observer-cards"></div>
+          <p class="muted small">
+            Each card shows an agent, what it is doing now in plain English, and a friendly-name
+            input (display only). Read-only popup surface.
+          </p>
+        </div>
+      </section>
+
+      <!-- 8. Learning loop -->
+      <section class="panel" aria-label="Learning loop">
+        <header class="panel-head">
+          <h3>Learning loop</h3>
+          <div class="panel-tools"></div>
+        </header>
+        <div class="panel-body">
+          <div class="loop-steps">
+            <div class="loop-step">
+              <span class="loop-badge">Observations</span>
+              <p>Failed QA runs annotated with root cause.</p>
+            </div>
+            <div class="loop-step">
+              <span class="loop-badge">Lesson</span>
+              <p>Validated after 2 independent runs.</p>
+            </div>
+            <div class="loop-step">
+              <span class="loop-badge">Applied</span>
+              <p>Advisory only — never changes a plan silently.</p>
+            </div>
+            <div class="loop-step">
+              <span class="loop-badge">Scored</span>
+              <p>Did it help? Measured on the next run.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 9. Domain packs -->
+      <section class="panel" aria-label="Domain packs">
+        <header class="panel-head">
+          <h3>Domain packs</h3>
+          <div class="panel-tools"></div>
+        </header>
+        <div class="panel-body">
+          <div class="field-row">
+            <div class="field">
+              <span>Pack</span>
+              <select id="domain-pack" aria-label="Domain pack">
+                <option value="software">software</option>
+                <option value="data_science">data_science</option>
+              </select>
+            </div>
+            <div class="field">
+              <span>Routed task type</span>
+              <span id="domain-task" class="mono">api_endpoint</span>
+            </div>
+            <button id="domain-switch" class="button button-primary" type="button">Switch pack</button>
+          </div>
+          <p class="muted small">
+            A pack can never grant permissions — it only routes task types. The manifest
+            remains the authority on what each role may do.
+          </p>
+        </div>
+      </section>
+
+      <!-- 10. Detached runs -->
+      <section class="panel" aria-label="Detached runs">
+        <header class="panel-head">
+          <h3>Detached runs</h3>
+          <div class="panel-tools"></div>
+        </header>
+        <div class="panel-body">
+          <p class="muted small">
+            <code>orchestrator run --detach</code> survives shell exit. The parent creates the
+            run and hands execution to a detached child; output goes to a log file and the pid
+            is recorded.
+          </p>
+          <div id="detached-grid" class="detail-grid"></div>
+        </div>
+      </section>
+
+      <!-- 11. Approval visibility CLI -->
+      <section class="panel" aria-label="Approval visibility CLI">
+        <header class="panel-head">
+          <h3>Approval visibility CLI</h3>
+          <div class="panel-tools"></div>
+        </header>
+        <div class="panel-body">
+          <pre class="code-block" id="approvals-cli">Pending: run R-7, agent frontend_engineer, action file.create on src/components/Button.ts
+Grant via MCP_APPROVE_FRONTEND_ENGINEER_FILE_CREATE=1</pre>
+          <p class="muted small">
+            Read-only output from <code>orchestrator approvals</code>. The interceptor remains
+            the only enforcer; this CLI only reports what the runtime requested and never consumed.
+          </p>
+        </div>
+      </section>
+
+      <!-- 12. Design intelligence (theme toggle demo) -->
+      <section class="panel" aria-label="Design intelligence">
+        <header class="panel-head">
+          <h3>Design intelligence</h3>
+          <div class="panel-tools"></div>
+        </header>
+        <div class="panel-body">
+          <p class="muted small">
+            The theme toggle above is the demo: switching to <code>rose-noir</code> redefines a
+            subset of tokens and this stylesheet remaps the rest by name. You just used the same
+            tokens the Tk dashboard uses.
+          </p>
+          <table class="contrast-table" aria-label="Contrast ratios">
+            <thead>
+              <tr><th>Pair</th><th>Ratio</th><th>WCAG</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Text on bg</td><td>16.29:1</td><td>AAA</td></tr>
+              <tr><td>Muted on bg</td><td>7.16:1</td><td>AA</td></tr>
+              <tr><td>Accent on panel</td><td>6.75:1</td><td>AA</td></tr>
+              <tr><td>Danger on panel</td><td>5.73:1</td><td>AA</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <footer class="site-footer" aria-label="Footer">
+      <p class="muted small">
+        Run it yourself: <code class="mono">.venv/bin/python -m orchestrator run "…"</code> ·
+        <code class="mono">doctor</code> · <code class="mono">dashboard</code> · <code class="mono">approvals</code>
+      </p>
+      <p class="muted small">813 tests · ruff clean · deny-by-default</p>
+    </footer>
+
+    <script type="module" src="./showcase.mjs"></script>
+  </body>
+</html>
