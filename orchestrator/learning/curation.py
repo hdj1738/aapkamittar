@@ -565,7 +565,8 @@ class PeftPreferenceTrainer(NeuralTrainer):
                     attn_implementation=mps["attn_implementation"],
                 )
             policy = trainer.model
-            assert policy is not None, "the trainer must expose its policy model"
+            if policy is None:  # caught below as an infrastructure failure
+                raise RuntimeError("the trainer exposed no policy model")
             policy.eval()
             base.eval()
             import torch
