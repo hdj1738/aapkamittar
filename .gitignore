@@ -13,3 +13,6 @@ src/dist/
 # Runtime logs and local databases are machine-local.
 .orchestrator/logs/
 .orchestrator/litellm.pid
+.orchestrator/*.db
+.orchestrator/reports/
+mcp_audit.log
