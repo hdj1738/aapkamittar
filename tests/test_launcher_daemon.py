@@ -6,6 +6,7 @@ temporary key material. These tests need no system service users.
 """
 
 import base64
+import contextlib
 import os
 import socket
 import struct
@@ -158,7 +159,11 @@ class TestLauncherDaemon(unittest.TestCase):
         self.launcher.uid_role_map = {}
         client = self._connect()
         try:
-            self._send(client, {"type": "issue_credential", "version": 1})
+            # The daemon may reject and close the socket before the client
+            # finishes sending (that IS the rejection); a broken pipe on send
+            # is therefore an acceptable outcome, not a test failure.
+            with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                self._send(client, {"type": "issue_credential", "version": 1})
             response = self._recv(client)
             self.assertEqual(response["type"], "error")
             self.assertEqual(response["code"], "UNAUTHORIZED")
