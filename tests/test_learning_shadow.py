@@ -19,6 +19,7 @@ from orchestrator.learning.models import (
     LearningError,
     PredictionRecord,
 )
+from orchestrator.learning.shadow import ShadowRunner
 from orchestrator.learning.store import LearningStore
 
 
@@ -301,3 +302,60 @@ class ShadowPromotionRegressionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ShadowFallbackVersionTest(unittest.TestCase):
+    """A fallback must record the version that actually made the prediction."""
+
+    def test_a_corrupted_artifact_records_the_baseline_version(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = LearningStore(str(Path(tmp) / "learning.db"))
+            memory = MemoryCore(store)
+            registry = ModelRegistry(store)
+            episode, _ = store.upsert_episode(
+                Episode(
+                    episode_id="",
+                    run_id="TASK-SHADOW-FALLBACK",
+                    task_id=None,
+                    kind="run",
+                    outcome=EpisodeOutcome.SUCCESS,
+                    signature="run:verified_success",
+                    summary="fallback version probe",
+                    role="orchestrator",
+                    model_alias="mock",
+                    domain_pack="software",
+                    request="probe the shadow fallback",
+                    metrics={"tasks": 1},
+                    context={},
+                    created_at="",
+                )
+            )
+            bad_artifact = Path(tmp) / "corrupt.pt"
+            bad_artifact.write_bytes(b"not a torch checkpoint")
+            registry.register(
+                "task_success",
+                "9.9.9-broken",
+                implementation="deterministic torch logistic regression",
+                artifact={"format": "cat.torch_success_predictor", "path": str(bad_artifact)},
+            )
+            warnings: List[str] = []
+
+            class _Log:
+                def warn(self, event, message, **fields):
+                    warnings.append(event)
+
+            class _Source:
+                def subtasks(self, run_id):
+                    return [
+                        {
+                            "task_id": "T1",
+                            "attempts": 1,
+                            "description": "shadow fallback probe",
+                            "role": "frontend_engineer",
+                        }
+                    ]
+
+            records = ShadowRunner(memory, registry).record(episode, _Source(), _Log())
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0].version, "baseline-1")
+            self.assertIn("shadow_prediction_failed", warnings)

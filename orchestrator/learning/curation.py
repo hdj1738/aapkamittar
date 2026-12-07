@@ -17,12 +17,15 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import importlib.metadata
+import importlib.util
 import json
 import math
 import os
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ..models import redact
 from .memory import MemoryCore
@@ -73,7 +76,9 @@ class ValidationReport:
 class PreferenceCurator:
     """Collects, validates and exports preference pairs from memory."""
 
-    def __init__(self, memory: MemoryCore) -> None:
+    def __init__(self, memory: Optional[MemoryCore]) -> None:
+        # Optional because the export path needs no memory: the gate and
+        # the redaction are pure functions of the pairs.
         self.memory = memory
 
     # ----------------------------------------------------------------- collect
@@ -85,6 +90,10 @@ class PreferenceCurator:
         return pairs
 
     def _from_episodes(self) -> List[PreferencePair]:
+        if self.memory is None:
+            raise CurationError(
+                "collecting pairs requires a memory; the export path does not"
+            )
         grouped: Dict[str, Dict[str, List[Episode]]] = {}
         for episode in self.memory.store.episodes(limit=SCAN_LIMIT):
             bucket = grouped.setdefault(episode.signature, {"success": [], "failed": []})
@@ -116,6 +125,10 @@ class PreferenceCurator:
         return pairs
 
     def _from_applications(self) -> List[PreferencePair]:
+        if self.memory is None:
+            raise CurationError(
+                "collecting pairs requires a memory; the export path does not"
+            )
         pairs: List[PreferencePair] = []
         lessons: List[Lesson] = sorted(
             self.memory.store.lessons(limit=SCAN_LIMIT), key=lambda item: item.lesson_id
@@ -324,9 +337,18 @@ class PeftPreferenceTrainer(NeuralTrainer):
         curator.export_jsonl(pairs, out_path / "pairs.jsonl", gate=True)
 
         # --- step 4: deterministic 10% holdout split ---
-        # Pairs are not reordered silently; split at a fixed position.
+        # Ordered by a stable hash of the pair id, not a tail slice: pairs
+        # arrive ordered by episode, and a tail slice would measure a biased
+        # fold while looking deterministic. The hash is stable across
+        # processes (no PYTHONHASHSEED dependence) and uses no randomness.
         holdout_size = max(1, int(len(pairs) * 0.1))
-        holdout_pairs = pairs[-holdout_size:]
+        ordered = sorted(
+            pairs,
+            key=lambda pair: hashlib.sha256(
+                (pair.pair_id or "").encode("utf-8")
+            ).hexdigest(),
+        )
+        holdout_pairs = ordered[:holdout_size]
 
         # --- step 5: without execute_training this is a prepared dataset ---
         if not execute_training:
@@ -396,6 +418,56 @@ class PeftPreferenceTrainer(NeuralTrainer):
         models: the trained policy and the base model.
         """
 
+        not_ran: Dict[str, Any] = {
+            "ran": False,
+            "win_rate": None,
+            "kl_estimate": None,
+            "wilson_lower_bound": None,
+            "reason": "",
+        }
+        missing = [
+            package
+            for package in ("datasets", "peft", "transformers", "trl")
+            if importlib.util.find_spec(package) is None
+        ]
+        if missing:
+            return dict(not_ran, reason=f"missing package: {', '.join(missing)}")
+        try:
+            import trl
+
+            has_orpo = hasattr(trl, "ORPOConfig") and hasattr(trl, "ORPOTrainer")
+        except Exception as exc:  # a broken install is not a training run
+            return dict(not_ran, reason=f"trl unusable: {exc}")
+        if not has_orpo:
+            # TRL 1.19 ships no ORPO API at all; this is the honest blocked
+            # path a caller reports as "TRAINING BLOCKED", never a fabricated
+            # success.
+            return dict(
+                not_ran,
+                reason="the installed TRL exposes no ORPO API"
+                f" ({importlib.metadata.version('trl')})",
+            )
+
+        try:
+            mps = self._mps_config()
+            with _mps_environment(mps):
+                return self._orpo_run_locked(
+                    pairs, holdout_pairs, out_path, mps=mps, max_steps=max_steps
+                )
+        except Exception as exc:  # infrastructure failure, never fabricated
+            return dict(not_ran, reason=f"{type(exc).__name__}: {exc}")
+
+    def _orpo_run_locked(
+        self,
+        pairs: Sequence[PreferencePair],
+        holdout_pairs: Sequence[PreferencePair],
+        out_path: Path,
+        *,
+        mps: Mapping[str, Any],
+        max_steps: int,
+    ) -> Dict[str, Any]:
+        """The training body; the caller scopes the MPS environment around it."""
+
         import json as _json
 
         not_ran: Dict[str, Any] = {
@@ -410,17 +482,6 @@ class PeftPreferenceTrainer(NeuralTrainer):
             from peft import LoraConfig
             from transformers import AutoModelForCausalLM, AutoTokenizer
             from trl import ORPOConfig, ORPOTrainer  # type: ignore[attr-defined]
-        except ImportError as exc:
-            # TRL 1.19 ships no ORPO API at all; this is the honest blocked
-            # path a caller reports as "TRAINING BLOCKED", never a fabricated
-            # success.
-            return dict(not_ran, reason=f"missing package or API: {exc}")
-
-        try:
-            mps = self._mps_config()
-            for key, value in mps.items():
-                if isinstance(value, str):
-                    os.environ[key] = value
 
             tokenizer = AutoTokenizer.from_pretrained(
                 self.base_model, revision=self.revision
@@ -468,6 +529,7 @@ class PeftPreferenceTrainer(NeuralTrainer):
                 _json.dumps(
                     {
                         "base_model": self.base_model,
+                        "revision": self.revision,
                         "steps": max_steps,
                         "pairs": len(rows),
                     },
@@ -512,7 +574,6 @@ class PeftPreferenceTrainer(NeuralTrainer):
             "kl_estimate": min(drift / scored, 1.0),
             "wilson_lower_bound": _wilson_lower_bound(wins, scored),
         }
-
 
     @staticmethod
     def _require(package: str) -> Any:
@@ -580,6 +641,30 @@ def _wilson_lower_bound(k: int, n: int, confidence: float = 0.95) -> float:
     center = (p_hat + z * z / (2 * n)) / (1 + z * z / n)
     margin = z * math.sqrt(p_hat * (1 - p_hat) / n + z * z / (4 * n * n)) / (1 + z * z / n)
     return center - margin
+
+
+@contextmanager
+def _mps_environment(config: Mapping[str, Any]):
+    """Apply the MPS constraints to this process for the duration only.
+
+    ``os.environ`` is process-global: a concurrent training run would
+    otherwise clobber (or inherit) another's constraints, and a failed run
+    would leave them behind. Values are restored on exit, in order.
+    """
+
+    keys = [key for key, value in config.items() if isinstance(value, str)]
+    saved = {key: os.environ.get(key) for key in keys}
+    for key, value in config.items():
+        if isinstance(value, str):
+            os.environ[key] = value
+    try:
+        yield
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
 
 def pair_gate(
