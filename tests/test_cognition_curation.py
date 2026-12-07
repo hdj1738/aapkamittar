@@ -8,7 +8,10 @@ the trainer refuses small datasets and missing heavy dependencies.
 
 from __future__ import annotations
 
+import contextlib
+import importlib.abc
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -33,6 +36,44 @@ from orchestrator.learning.models import (
     new_lesson_id,
 )
 from orchestrator.learning.store import LearningStore
+
+
+@contextlib.contextmanager
+def _packages_hidden(*packages: str):
+    """Simulate packages that are not installed.
+
+    Hiding them from ``sys.modules`` and inserting a meta-path finder that
+    refuses them is the only honest way to test the missing-dependency path
+    now that the optional neural stack is actually installed: asserting on
+    the environment's package list made this suite pass or fail with the
+    venv, not with the code.
+    """
+    roots = tuple(packages)
+    prefixes = tuple(p + "." for p in roots)
+
+    class _Hider(importlib.abc.MetaPathFinder):
+        def find_spec(self, fullname, path=None, target=None):
+            root = fullname.split(".")[0]
+            if root in roots:
+                raise ImportError(f"no module named {root!r} (hidden by test)")
+            return None
+
+    hider = _Hider()
+    sys.meta_path.insert(0, hider)
+    saved = {
+        name: sys.modules.pop(name)
+        for name in list(sys.modules)
+        if name in roots or name.startswith(prefixes)
+    }
+    try:
+        yield
+    finally:
+        sys.meta_path.remove(hider)
+        for name in [
+            n for n in list(sys.modules) if n in roots or n.startswith(prefixes)
+        ]:
+            del sys.modules[name]
+        sys.modules.update(saved)
 
 
 def _episode(**kwargs) -> Episode:
@@ -260,8 +301,9 @@ class CurationTest(unittest.TestCase):
                 rejected="b",
             )
         ]
-        with self.assertRaises(TrainingUnavailable) as caught:
-            trainer.train(pairs, out_dir=str(Path(self._dir.name) / "out"))
+        with _packages_hidden("torch", "trl", "peft"):
+            with self.assertRaises(TrainingUnavailable) as caught:
+                trainer.train(pairs, out_dir=str(Path(self._dir.name) / "out"))
         message = str(caught.exception)
         self.assertTrue(
             "torch" in message or "trl" in message,

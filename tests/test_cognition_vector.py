@@ -7,8 +7,10 @@ package is absent.
 
 from __future__ import annotations
 
+import subprocess
 import sys
 import unittest
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 from unittest import mock
 
@@ -92,8 +94,31 @@ class VectorAbstractionTest(unittest.TestCase):
         self.assertIn("qdrant-client", str(caught.exception))
 
     def test_optional_adapters_are_not_imported_at_module_import(self) -> None:
-        for name in ("qdrant_client", "sentence_transformers", "torch"):
-            self.assertNotIn(name, sys.modules)
+        # Run in a fresh interpreter: the in-process check this replaced passed
+        # for years only because the packages were absent from the venv. Now
+        # that the optional neural stack is installed, any earlier test that
+        # legitimately imports torch leaves it in sys.modules; what actually
+        # matters is that importing the module pulls in no heavy dependency.
+        repo_root = Path(__file__).resolve().parents[1]
+        probe = (
+            "import sys; import orchestrator.learning.vector; "
+            "leaked = [n for n in ('qdrant_client', 'sentence_transformers',"
+            " 'torch', 'trl', 'transformers') if n in sys.modules];"
+            "print(','.join(leaked))"
+        )
+        done = subprocess.run(
+            [sys.executable, "-c", probe],
+            capture_output=True,
+            text=True,
+            cwd=str(repo_root),
+            timeout=300,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+        self.assertEqual(
+            done.stdout.strip(),
+            "",
+            f"importing the vector module pulled optional adapters: {done.stdout}",
+        )
 
 
 if __name__ == "__main__":
