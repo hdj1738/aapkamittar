@@ -509,6 +509,8 @@ class PredictionRecord:
     predicted: float
     actual: Optional[float] = None
     created_at: str = ""
+    #: Shadow rows are evidence only and can never feed a runtime decision.
+    shadow: bool = False
 
     def as_dict(self) -> Dict[str, Any]:
         return {
@@ -521,6 +523,7 @@ class PredictionRecord:
             "predicted": self.predicted,
             "actual": self.actual,
             "created_at": self.created_at,
+            "shadow": self.shadow,
         }
 
 

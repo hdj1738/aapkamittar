@@ -371,5 +371,142 @@ class PipelineTest(unittest.TestCase):
         self.assertTrue(rows[0]["row_hash"])
 
 
+    @staticmethod
+    def _canonical_decision_bytes(value: Any) -> bytes:
+        """Serialize decisions without run ids, timestamps, or timings."""
+
+        volatile = {
+            "id",
+            "event_id",
+            "episode_id",
+            "run_id",
+            "ts",
+            "created_at",
+            "updated_at",
+            "duration_ms",
+            "correlation_id",
+        }
+
+        def clean(item: Any) -> Any:
+            if isinstance(item, dict):
+                return {key: clean(child) for key, child in item.items() if key not in volatile}
+            if isinstance(item, (list, tuple)):
+                return [clean(child) for child in item]
+            if isinstance(item, str):
+                item = re.sub(r"TASK-\d{14}-[0-9A-F]{6}", "<RUN>", item)
+                return re.sub(r"EPI-[a-f0-9]{12}", "<EPISODE>", item)
+            return item
+
+        return json.dumps(
+            clean(value), ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+
+    def test_shadow_on_off_have_identical_report_audit_and_event_decisions(self) -> None:
+        from unittest.mock import patch
+
+        orchestrator = self._orchestrator()
+        learning = self._learning_store(orchestrator)
+        learning.register_model("task_success", "baseline-1", implementation="baseline")
+        learning.set_model_status(
+            "task_success", "baseline-1", "active", actor="test", reason="fixture"
+        )
+        qa = {
+            "decision": "ACCEPT",
+            "summary": "mock QA accepts",
+            "acceptance_criteria": [
+                {"criterion": "Counter exists", "met": True, "evidence": "mock"}
+            ],
+            "tests_run": [],
+            "findings": [],
+        }
+        audit = {
+            "decision": "APPROVE",
+            "summary": "mock auditor approves",
+            "findings": [],
+            "scope_violations": [],
+            "acceptance_blocked": False,
+        }
+
+        self.assertFalse(orchestrator.config.shadow_predictions)
+        with (
+            patch.object(orchestrator.supervisor, "_run_qa", return_value=qa),
+            patch.object(orchestrator.supervisor, "_run_auditor", return_value=audit),
+        ):
+            off = orchestrator.run_task("build a counter", quiet=True)
+            self.assertEqual(learning.predictions("task_success"), [])
+
+            # Recreate the same initial filesystem state; otherwise the second
+            # run correctly records files.write instead of files.create.
+            (self.workspace / "src/components/Counter.tsx").unlink()
+            orchestrator.config.shadow_predictions = True
+            on = orchestrator.run_task("build a counter", quiet=True)
+
+        rows = learning.predictions("task_success")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].subject, "T1")
+        self.assertTrue(rows[0].shadow)
+        self.assertEqual(on["run"]["state"], off["run"]["state"])
+        self.assertEqual(on["report"]["verdict"], off["report"]["verdict"])
+        self.assertEqual(
+            json.dumps(on["subtasks"][0]["audit"], sort_keys=True),
+            json.dumps(off["subtasks"][0]["audit"], sort_keys=True),
+        )
+        self.assertEqual(
+            self._canonical_decision_bytes(on["report"]),
+            self._canonical_decision_bytes(off["report"]),
+        )
+        self.assertEqual(
+            self._canonical_decision_bytes(on["events"]),
+            self._canonical_decision_bytes(off["events"]),
+        )
+
+    def test_shadow_store_failure_keeps_the_terminal_verdict(self) -> None:
+        from unittest.mock import patch
+
+        orchestrator = self._orchestrator()
+        learning = self._learning_store(orchestrator)
+        learning.register_model("task_success", "baseline-1", implementation="baseline")
+        learning.set_model_status(
+            "task_success", "baseline-1", "active", actor="test", reason="fixture"
+        )
+        orchestrator.config.shadow_predictions = True
+        qa = {
+            "decision": "ACCEPT",
+            "summary": "mock QA accepts",
+            "acceptance_criteria": [
+                {"criterion": "Counter exists", "met": True, "evidence": "mock"}
+            ],
+            "tests_run": [],
+            "findings": [],
+        }
+        audit = {
+            "decision": "APPROVE",
+            "summary": "mock auditor approves",
+            "findings": [],
+            "scope_violations": [],
+            "acceptance_blocked": False,
+        }
+
+        with (
+            patch.object(orchestrator.supervisor, "_run_qa", return_value=qa),
+            patch.object(orchestrator.supervisor, "_run_auditor", return_value=audit),
+            patch.object(
+                LearningStore,
+                "insert_prediction",
+                side_effect=RuntimeError("shadow store offline"),
+            ),
+        ):
+            result = orchestrator.run_task("build a counter", quiet=True)
+
+        self.assertEqual(result["run"]["state"], "COMPLETED")
+        self.assertEqual(result["report"]["verdict"], "verified_success")
+        failures = [
+            item
+            for item in result["events"]
+            if item["event"] == "shadow_prediction_failed" and item["level"] == "WARN"
+        ]
+        self.assertTrue(failures)
+
+
 if __name__ == "__main__":
     unittest.main()

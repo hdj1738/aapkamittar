@@ -1903,3 +1903,102 @@ collect → memory (episodic/semantic/procedural)            curate + validate �
 | Schema migration on existing `learning.db` | additive migration + a test that opens a pre-cognition DB |
 | Model quality in phases 4–5 disappointing | promotion gate means we simply don't promote; baselines remain active |
 | Episodes never accumulate fast enough to gate phase 3 | offline mock harness can generate synthetic episodes for interface tests; real gate stays real |
+
+
+---
+
+### Session 2026-12-07 (completion day) --- risk clearance, HEAD self-sufficiency, Cognitive Core phases 4-5, and a live-run defect ladder
+
+**Starting Git state**
+- Branch `main` @ `2165559`, 15 commits ahead of `origin/main` (never pushed), with the preserved
+  uncommitted tree (30 modified + 9 untracked files) the user had been holding. User authorised
+  completing everything today: all risks first, the HEAD split problem, then all 5 phases.
+- Proven defect before any work: `git archive HEAD` copy → `python -m orchestrator approvals` →
+  `ModuleNotFoundError` (committed `cli.py` imported untracked `orchestrator/approvals.py`).
+
+**Work completed**
+1. *Risk clearance (Track 0).* Committed the untracked load-bearing files (`8ec4ade`) and proved the
+   fresh-archive smoke test (approvals CLI + 3 test modules, 24 tests OK). Untracked runtime
+   artifacts (`state.db`, `mcp_audit.log`, ignored `learning.db`, `reports/`) and committed the
+   preserved source tree (`f01cdab`, `1f1552f`). Installed gitleaks 8.30.1 (`~/.local/bin`).
+2. *Live-run defect ladder (gateway healthy, Groq free tier, temp workspaces).* Seven live runs
+   found and fixed five real defects, each with tests:
+   - planner prompt's hardcoded role list still named the retired `task_planner` → options now
+     derived from `PLAN_ROLES` (`9b3aaa5`);
+   - capability model offered the unschedulable `task_planner` as eligible/reassignment target →
+     eligible roles are now `PLAN_ROLES`-filtered (`1c3ce12`);
+   - undeliverable roles' manifest paths shown as assignable → annotated reference-only (`9cab6c6`);
+   - a descriptive criterion ("contains a short haiku about a cat") grep'd as a literal → prose
+     objects are now `unverified`, never `unmet` (`04d2cea`);
+   - PM's manifest trees (`docs/**`, `.agent_tasks/**`) made every docs task unplannable → PM
+     restored `DELIVER_ARTIFACT`, implementation trees stay sealed (`f553233`);
+   - the worker prompt's own example (`workspace/relative/path`) deadlocked the scope gate →
+     prompt fixed, paths normalised (workspace-prefix stripped, dot-dirs preserved, traversal
+     rejected) (`ba00699`).
+   Run #7: `verdict=verified_success`, QA `ACCEPT`, audit `APPROVE`, 0 rework.
+3. *Phase 4 (Track 2).* `torch_models.TorchSuccessPredictor` behind the unchanged protocol
+   (import-guarded, deterministic, save/load with artifact validation) (`1a712ab`); benchmark cases
+   carry the episode+experiences so any predictor scores the same evidence; config-gated
+   `shadow_predictions` records per-task rows (`shadow=1`) that never touch a verdict
+   (shadow runner + additive store migration + one supervisor call site); `tools/demo_neural.py`
+   trains, measures (accuracy 1.000, Brier 0.000 vs baseline 0.500/0.250 on synthetic data),
+   registers and leaves promotion to the gates.
+4. *Phase 5 (Track 3).* Wilson-CI pair gate before a gated training export (`7a68b09`); MPS-safe
+   ORPO/LoRA trainer boundary — gate first, typed `unavailable` result for missing packages,
+   `prepared` (never a fabricated `success`) until training actually runs, deterministic holdout,
+   measured win-rate + KL proxy from the two real models, model revision pinned
+   (`6fe7679`, `ade2008`, `7d48523`). `tools/demo_training.py` proves the gate on 200 synthetic
+   pairs and reports `TRAINING BLOCKED: cannot import name 'ORPOConfig' from 'trl'` — the pinned
+   TRL 1.19 ships no ORPO API, so no real training run exists and none is claimed.
+5. *Environment.* `requirements-neural.txt` pins torch 2.15.0 / trl 1.19.0 / peft 0.22.0 /
+   accelerate 1.16.0 (MPS available; runtime `requirements.txt` untouched). Qwen2.5-0.5B-Instruct
+   cached locally.
+
+**Tests and verification**
+- `.venv/bin/python -m unittest discover -s tests -p "test_*.py"` after every commit; final
+  `Ran 1011 tests in 47.4s`, `OK`, exit 0 (966 at session start; +45: torch models 6, pair gate 6,
+  trainer 5, shadow 10, prompt-roles 3, scope-paths 4, retired-role 2, descriptive-contains 3,
+  ledger-adjacent updates).
+- `.venv/bin/ruff check .` → All checks passed. `.venv/bin/pyright orchestrator/` → 0 errors.
+- `.venv/bin/bandit -r orchestrator/ mcp_governance/ tools/ -s B608` → exit 0 (two new B615
+  unpinned-download findings found and fixed by pinning the revision; demos' asserts replaced
+  with reported failures).
+- gitleaks 8.30.1 → `no leaks found`.
+- `node --test frontend/src/design/ frontend/src/features/approvals/` → 33 pass.
+- `./verify.sh` full run (ruff/pyright/bandit/gitleaks/unittest/`src` npm verify 25 tests) → all
+  sections green.
+- `tools/mock_run.py --workers 2` → `verified_success`; `tools/demo_neural.py` → DEMO PASSED;
+  `tools/demo_training.py` → DEMO PASSED (gate verified, training blocked with reason).
+- Live evidence: run `TASK-20261207104955-85853A` `verified_success` (report kept in its
+  workspace; historical live runs remain labelled historical).
+
+**Security**
+- No secrets added; gitleaks clean; the new submission/prediction paths reuse the existing
+  redaction. No check loosened: the capability gate still rejects implementation work for PM;
+  promotion still requires a benchmark row and a measured gain; shadow can only add a row.
+- Ruling recorded (user-visible): PM regained file delivery for its manifest documentation trees.
+  The alternative (docs tasks unplannable) was proven by live runs.
+
+**Commits** (20 total today; main, NOT pushed)
+`8ec4ade` `3c949a2` `f01cdab` `1f1552f` `e7c9ab3` `4103ac9` `9b3aaa5` `1c3ce12` `9cab6c6`
+`f553233` `1a712ab` `7a68b09` `04d2cea` `6fe7679` `ba00699` `ade2008` shadow wiring
+`7d48523` + docs commits. Each commit carries only its own slice (explicit `git add <paths>`).
+
+**Remaining issues**
+- P1: push to `origin/main` (15+ commits ahead) — awaiting the user's word.
+- P1: ORPO execution is blocked by the pinned TRL 1.19 (no ORPO API). Code path is complete and
+  honestly reports blocked; an ORPO-capable TRL/version is a dependency decision for the user.
+- P2: the promotion gate for a trained model (phase 5's last step) requires measured win-rate +
+  CI + KL **and human sign-off**; no real preference pairs exist yet (learning DB starts empty;
+  ~200 episodes accumulate only from real runs).
+- P2: OS provisioning (8 macOS service users, group, socket dir, launchd) remains the only
+  production-deployment blocker; local runs use trusted orchestration metadata.
+- P2: 17 pre-existing pyright findings in `tests/test_plan_capability_validation.py` (`tests/` is
+  outside verify.sh's pyright scope) — recorded, not fixed.
+
+**Score reassessment**
+- Categories: Core functionality, Security and governance, Testing and verification, Reliability
+  and fault tolerance, Documentation.
+- Evidence: five live-found defects fixed with regression tests and a `verified_success` live run;
+  phases 4-5 exist in code with synthetic-data proof and honest gates; HEAD is now self-sufficient
+  and the full gate is green. Score change: not asserted as a number; the evidence is recorded.
