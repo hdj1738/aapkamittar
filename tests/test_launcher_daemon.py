@@ -20,8 +20,8 @@ import cbor2
 sys.path.insert(
     0, os.path.join(os.path.dirname(__file__), "..", "mcp_governance", "launcher")
 )
-from daemon import TrustedLauncher  # noqa: E402
 from credential import generate_keypair, write_keys  # noqa: E402
+from daemon import TrustedLauncher  # noqa: E402
 
 
 class TestLauncherDaemon(unittest.TestCase):

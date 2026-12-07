@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import sqlite3
 import tempfile
 import threading
 import unittest
@@ -205,7 +204,7 @@ class StoreTest(unittest.TestCase):
                 self.store.record_decision(created.approval_id, kind, actor="alice")
                 with lock:
                     outcomes.append(("ok", kind))
-            except Conflict as exc:
+            except Conflict:
                 with lock:
                     outcomes.append(("conflict", kind))
             except Exception as exc:  # pragma: no cover - defensive

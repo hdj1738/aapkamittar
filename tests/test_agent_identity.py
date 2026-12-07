@@ -6,9 +6,7 @@ Tests that the proxy correctly validates agent identity and prevents spoofing.
 Run with: python3 tests/test_agent_identity.py -v
 """
 
-import json
 import os
-import subprocess
 import sys
 import unittest
 

@@ -16,7 +16,6 @@ import uuid
 
 from mcp_governance import interceptor
 
-
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REAL_MANIFEST = os.path.join(REPO_ROOT, "mcp_governance", "manifest.json")
 
@@ -875,15 +874,18 @@ class PopulatedManifestTests(InterceptorTestBase):
         )
         self.assert_denied(result)
 
-    def test_system_architect_can_read_and_create_architecture_files(self) -> None:
+    def test_system_architect_can_read_architecture_files(self) -> None:
         result = interceptor._intercept(
             self.make_request("files.read", target="architecture.md"), "system_architect", self.root, self.real_manifest
         )
         self.assert_allowed(result)
+
+    def test_system_architect_writing_the_shared_contract_requires_approval(self) -> None:
         result = interceptor._intercept(
             self.make_request("files.create", target="src/types/contract.ts"), "system_architect", self.root, self.real_manifest
         )
-        self.assert_allowed(result)
+        self.assertIn("error", result)
+        self.assertIn("APPROVAL_REQUIRED", result["error"]["data"]["decision"])
 
     def test_task_planner_can_read_and_create_task_specs(self) -> None:
         result = interceptor._intercept(

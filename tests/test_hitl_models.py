@@ -9,7 +9,6 @@ import hitl_test_support as support  # noqa: F401  (path bootstrap)
 from orchestrator.hitl.models import (
     ApprovalStatus,
     DecisionKind,
-    Expired,
     InvalidTransition,
     RiskLevel,
     ValidationError,

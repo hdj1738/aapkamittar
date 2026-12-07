@@ -10,7 +10,7 @@ branches are merged.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Protocol, Sequence
+from typing import Any, Dict, List, Optional, Protocol, Sequence
 
 from .models import ApprovalRequest, ApprovalStatus, to_iso, utc_now
 

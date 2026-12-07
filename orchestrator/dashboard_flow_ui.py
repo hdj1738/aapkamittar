@@ -132,7 +132,7 @@ def build_flow_tab(parent: Any, db_path: str) -> Dict[str, Any]:
             width = 150 if node["kind"] == "agent" else 176
             height = 54
             shape = "oval" if node["kind"] == "agent" else "rect"
-            item_id = canvas.create_polygon(
+            canvas.create_polygon(
                 *([x, y, x + width, y, x + width, y + height, x, y + height]
                   if shape == "rect" else
                   [x + width // 2, y, x + width, y + height // 2,

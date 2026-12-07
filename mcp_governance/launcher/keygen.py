@@ -3,13 +3,12 @@
 
 import os
 import sys
-from pathlib import Path
 
 # Ensure we can import from parent directory
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519
 
 
 def generate_keypair(key_dir: str) -> tuple[bytes, bytes]:
@@ -77,7 +76,6 @@ def main():
     if args.distribute:
         # Distribute to agent users
         import pwd
-        import grp
         import shutil
 
         agents = [

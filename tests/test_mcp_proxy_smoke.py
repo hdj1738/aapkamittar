@@ -19,8 +19,8 @@ PROXY = os.path.join(MCP_GOVERNANCE, "mcp_proxy.py")
 sys.path.insert(0, MCP_GOVERNANCE)
 sys.path.insert(0, LAUNCHER)
 
-from daemon import TrustedLauncher  # noqa: E402
 from credential import generate_keypair, write_keys  # noqa: E402
+from daemon import TrustedLauncher  # noqa: E402
 
 
 class MCPProxySmokeTest(unittest.TestCase):

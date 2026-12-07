@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 import os
-import threading
 import tempfile
+import threading
 import unittest
 import urllib.error
 import urllib.request

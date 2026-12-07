@@ -7,11 +7,10 @@ expiry, and concurrent access.
 
 import os
 import sys
-import time
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "mcp_governance"))
-from launcher.session import SessionRegistry, Session
+from launcher.session import SessionRegistry
 
 
 class TestSessionCreation(unittest.TestCase):

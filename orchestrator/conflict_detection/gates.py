@@ -16,21 +16,18 @@ modify the working tree.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .detector import ChangeReport
-from .engine import ConflictEngine, ConflictDetectionResult
+from .engine import ConflictDetectionResult, ConflictEngine
 from .models import (
-    DEFAULT_PROTECTED_FILES,
     DEFAULT_PROTECTED_DIRS,
-    ConflictSeverity,
-    ConflictState,
+    DEFAULT_PROTECTED_FILES,
     GateOutcome,
     GateResult,
     IntegrationReadiness,
     ReadinessDecision,
-    utc_now,
 )
 from .store import ConflictStore
 

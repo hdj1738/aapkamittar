@@ -23,7 +23,7 @@ import threading
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .models import (
     ApprovalDecision,
@@ -460,7 +460,7 @@ class ApprovalStore:
         now_iso = to_iso(current_time)
         reason = (reason or "")[:2000]
         try:
-            metadata_json = _json(metadata or {})
+            _ = _json(metadata or {})
         except (TypeError, ValueError) as exc:
             raise ValidationError("decision metadata must be JSON serialisable") from exc
 

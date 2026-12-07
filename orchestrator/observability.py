@@ -13,9 +13,8 @@ import re
 import sys
 from typing import Any, Dict, List, Optional, TextIO
 
-from .models import redact, _REDACT_PATTERNS
+from .models import _REDACT_PATTERNS, redact
 from .store import Store
-
 
 #: Default truncation budget for a single string inside an event payload.
 PAYLOAD_STRING_LIMIT = 4000

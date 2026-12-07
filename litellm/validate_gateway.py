@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """LiteLLM Gateway Configuration Validation Script."""
 
-import yaml
-import sys
 import os
+import sys
+
+import yaml
 
 errors = []
 
@@ -43,7 +44,7 @@ if missing_from_registry:
     errors.append(f"Models in config but not in registry: {missing_from_registry}")
     print(f"[FAIL] Models in config but not in registry: {missing_from_registry}")
 else:
-    print(f"[PASS] All config model aliases exist in model_registry.yaml")
+    print("[PASS] All config model aliases exist in model_registry.yaml")
 
 not_in_config = registry_aliases - config_model_names
 print(f"[INFO] Registry models not in config: {not_in_config}")
@@ -62,7 +63,7 @@ for m in config.get("model_list", []):
             paid_found = True
 
 if not paid_found:
-    print(f"[PASS] No paid model indicators found in model_list")
+    print("[PASS] No paid model indicators found in model_list")
 print()
 # ---------------------------------------------------------------------------
 # 4. Cerebras is excluded from model_list
@@ -73,9 +74,9 @@ cerebras_in_config = any(
 )
 if cerebras_in_config:
     errors.append("Cerebras model found in config.yaml — should be excluded")
-    print(f"[FAIL] Cerebras model found in config.yaml")
+    print("[FAIL] Cerebras model found in config.yaml")
 else:
-    print(f"[PASS] Cerebras excluded from config.yaml model_list")
+    print("[PASS] Cerebras excluded from config.yaml model_list")
 print()
 # ---------------------------------------------------------------------------
 # 5. Budgets are all $0.00
@@ -86,7 +87,7 @@ if all_zero and budgets:
     print(f"[PASS] All budgets are $0.00 ({len(budgets)} budget entries)")
 else:
     errors.append(f"Not all budgets are $0.00: {budgets}")
-    print(f"[FAIL] Not all budgets are $0.00")
+    print("[FAIL] Not all budgets are $0.00")
 print()
 
 # ---------------------------------------------------------------------------
@@ -109,7 +110,7 @@ if hardcoded_keys:
     )
     print(f"[FAIL] API keys not using os.environ/ references: {hardcoded_keys}")
 else:
-    print(f"[PASS] All API keys use environment variable references")
+    print("[PASS] All API keys use environment variable references")
 print()
 
 # ---------------------------------------------------------------------------
@@ -121,9 +122,9 @@ opencode_in_config = any(
 )
 if opencode_in_config:
     errors.append("OpenCode found as model provider — should NOT be an inference provider")
-    print(f"[FAIL] OpenCode listed as model provider")
+    print("[FAIL] OpenCode listed as model provider")
 else:
-    print(f"[PASS] OpenCode not listed as model provider (execution platform only)")
+    print("[PASS] OpenCode not listed as model provider (execution platform only)")
 print()
 
 # ---------------------------------------------------------------------------
@@ -146,7 +147,8 @@ else:
 expected_vars = {"GROQ_API_KEY"}
 env_example_path = "litellm/.env.example"
 try:
-    env_example_text = open(env_example_path, encoding="utf-8").read()
+    with open(env_example_path, encoding="utf-8") as handle:
+        env_example_text = handle.read()
 except OSError:
     env_example_text = ""
 
@@ -155,7 +157,7 @@ if undocumented:
     errors.append(f"Missing environment variables: {undocumented}")
     print(f"[FAIL] Missing env vars: {undocumented}")
 else:
-    print(f"[PASS] All expected environment variables documented")
+    print("[PASS] All expected environment variables documented")
 
 env_example_exists = os.path.exists(env_example_path)
 print(f"[INFO] .env.example exists: {env_example_exists}")
@@ -176,7 +178,7 @@ for alias, provider in registry_providers.items():
             print(f"[FAIL] Provider mismatch for {alias}")
 
 if not provider_mismatch:
-    print(f"[PASS] Provider names consistent between registry and config")
+    print("[PASS] Provider names consistent between registry and config")
 print()
 
 # ---------------------------------------------------------------------------
@@ -192,7 +194,7 @@ for fb in router_fallbacks:
             print(f"[FAIL] Fallback model '{fb_model}' not in config model_list")
 
 if not any("Fallback model" in e for e in errors):
-    print(f"[PASS] All router fallback models exist in config model_list")
+    print("[PASS] All router fallback models exist in config model_list")
 print()
 
 # ---------------------------------------------------------------------------

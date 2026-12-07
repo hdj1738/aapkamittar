@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Session management for the trusted launcher."""
 
+import secrets
 import threading
 import time
 import uuid
-import secrets
 from dataclasses import dataclass, field
-from typing import Dict, Optional, Any
+from typing import Dict, Optional
 
 
 @dataclass
@@ -62,7 +62,7 @@ class SessionRegistry:
         ttl = ttl or self.default_ttl
         session_id = session_id or str(uuid.uuid4())
         nonce = nonce or secrets.token_bytes(32)
-        issued_at = time.time()
+        issued_at = now
         expires_at = issued_at + (ttl or self.default_ttl)
 
         with self._lock:
@@ -136,7 +136,7 @@ class SessionRegistry:
         """Revoke all sessions for a given UID. Returns count of revoked sessions."""
         count = 0
         with self._lock:
-            for session_id, session in self._sessions.items():
+            for _, session in self._sessions.items():
                 if session.uid == uid and not session.nonce_consumed:
                     session.nonce_consumed = True
                     count += 1
@@ -144,7 +144,6 @@ class SessionRegistry:
 
     def cleanup_expired(self) -> int:
         """Remove expired sessions. Returns count of removed sessions."""
-        now = time.time()
         removed = 0
         with self._lock:
             expired = [

@@ -5,7 +5,6 @@ Tests that the proxy correctly authenticates with the trusted launcher,
 validates credentials, and rejects spoofing attempts.
 """
 
-import json
 import os
 import sys
 import tempfile
@@ -13,7 +12,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "mcp_governance"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "mcp_governance", "launcher"))
-from credential import CredentialManager, generate_keypair, write_keys, AgentCredential
+from credential import AgentCredential, CredentialManager, generate_keypair, write_keys
 from proxy.auth import ProxyAuth
 
 

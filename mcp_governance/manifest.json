@@ -52,6 +52,7 @@
     "governance_paths": [
       "${WORKSPACE_ROOT}/mcp_governance/manifest.json",
       "${WORKSPACE_ROOT}/mcp_governance/interceptor.py",
+      "${WORKSPACE_ROOT}/src/types/",
       "${WORKSPACE_ROOT}/.clinerules/",
       "${WORKSPACE_ROOT}/AGENTS.md"
     ],

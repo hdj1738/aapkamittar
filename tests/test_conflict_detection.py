@@ -6,46 +6,39 @@ project repository is never modified.
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from orchestrator.conflict_detection import (
+    ConflictCategory,
     ConflictEngine,
+    ConflictSeverity,
+    ConflictState,
     ConflictStore,
     GitChangeDetector,
     IntegrationCoordinator,
     IntegrationGateEngine,
-    OwnershipRegistry,
-    ConflictCategory,
-    ConflictSeverity,
-    ConflictState,
-    GateOutcome,
     IntegrationReadiness,
-    OwnershipScope,
-    default_db_path,
+    OwnershipRegistry,
+    conflict_id_from,
     utc_now,
     validate_agent_id,
     validate_branch,
     validate_file_path,
-    conflict_id_from,
 )
+from orchestrator.conflict_detection.coordinator import IntegrationPlan
+from orchestrator.conflict_detection.detector import ChangeReport
+from orchestrator.conflict_detection.engine import ConflictDetectionResult
 from orchestrator.conflict_detection.models import (
-    GitChange,
     OwnershipRecord,
 )
 from orchestrator.conflict_detection.store import _normalize_path
-from orchestrator.conflict_detection.detector import ChangeReport
-from orchestrator.conflict_detection.engine import ConflictDetectionResult
-from orchestrator.conflict_detection.coordinator import IntegrationPlan
-
 
 # ---------------------------------------------------------------------------
 # Fixtures: temporary Git repositories

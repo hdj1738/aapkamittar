@@ -5,9 +5,8 @@ These tests verify the credential module works correctly with
 temporary keys, without requiring any system configuration.
 """
 
-import json
-import os
 import hashlib
+import os
 import sys
 import tempfile
 import unittest
@@ -16,9 +15,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "mcp_governance
 from credential import (
     AgentCredential,
     CredentialManager,
+    compute_key_id,
     generate_keypair,
     write_keys,
-    compute_key_id,
 )
 
 
@@ -32,7 +31,6 @@ class TestCredentialGeneration(unittest.TestCase):
 
     def test_write_keys_creates_files_with_correct_permissions(self):
         import tempfile
-        import stat
 
         with tempfile.TemporaryDirectory() as tmpdir:
             private_bytes, public_bytes = generate_keypair()

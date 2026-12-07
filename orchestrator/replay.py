@@ -19,7 +19,7 @@ import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import quote
 
 from .eventtypes import CATEGORIES, categorize, is_failure, label_for, status_for
@@ -228,10 +228,7 @@ def _event_matches(
         return False
     if status and event.get("status") != status:
         return False
-    if errors_only and not is_failure(event.get("event"), event.get("level")):
-        if event.get("status") not in ("failed", "denied", "error", "blocked"):
-            return False
-    return True
+    return not (errors_only and not is_failure(event.get("event"), event.get("level")) and event.get("status") not in ("failed", "denied", "error", "blocked"))
 
 
 # ---------------------------------------------------------------------------

@@ -25,14 +25,15 @@ Design notes
 
 from __future__ import annotations
 
+from .coordinator import IntegrationCoordinator
+from .detector import GitChangeDetector
+from .engine import ConflictEngine
+from .gates import IntegrationGateEngine
 from .models import (
     CONFLICT_CATEGORIES,
-    CONFLICT_STATES,
     CONFLICT_SEVERITY_LEVELS,
+    CONFLICT_STATES,
     GATE_OUTCOMES,
-    IntegrationReadiness,
-    OwnershipScope,
-    ReadinessDecision,
     Conflict,
     ConflictCategory,
     ConflictSeverity,
@@ -40,8 +41,11 @@ from .models import (
     GateOutcome,
     GateResult,
     GitChange,
+    IntegrationReadiness,
     IntegrationReport,
     OwnershipRecord,
+    OwnershipScope,
+    ReadinessDecision,
     conflict_id_from,
     utc_now,
     validate_agent_id,
@@ -50,10 +54,6 @@ from .models import (
 )
 from .registry import OwnershipRegistry
 from .store import ConflictStore, default_db_path
-from .detector import GitChangeDetector
-from .engine import ConflictEngine
-from .gates import IntegrationGateEngine
-from .coordinator import IntegrationCoordinator
 
 __version__ = "1.0.0"
 

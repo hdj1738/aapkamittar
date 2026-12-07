@@ -14,36 +14,29 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from .events import (
     APPROVAL_CHANGES_REQUESTED,
     APPROVAL_EXPIRED,
     APPROVAL_REQUESTED,
-    CallbackEventEmitter,
     EventEmitter,
     NullEventEmitter,
     build_event,
     status_event,
 )
 from .models import (
-    APPROVER_ROLES,
     ApprovalRequest,
     ApprovalStatus,
-    AuthenticationError,
     Conflict,
     DecisionKind,
     Expired,
-    HITLError,
-    NotFound,
     Principal,
-    RiskLevel,
     Unauthorized,
     ValidationError,
     highest_risk,
     new_approval_id,
     normalize_create_payload,
-    parse_iso,
     utc_now,
     validate_approval_id,
 )

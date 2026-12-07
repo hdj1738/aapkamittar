@@ -11,7 +11,6 @@ A minimal MCP server that:
 
 import json
 import sys
-import os
 from typing import Any, Dict, List, Optional
 
 

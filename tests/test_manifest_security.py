@@ -61,13 +61,17 @@ class ManifestScopeTest(unittest.TestCase):
     def test_scoped_creates_are_allowed(self):
         cases = [
             ("product_manager", "docs/prd.md"),
-            ("system_architect", "src/types/index.ts"),
             ("task_planner", ".agent_tasks/task_spec.json"),
             ("qa_engineer", "tests/test_feature.py"),
         ]
         for role, path in cases:
             with self.subTest(role=role):
                 self.assertTrue(self._allowed(role, "files.create", path))
+
+    def test_system_architect_shared_contract_requires_approval(self):
+        # Writing the shared contract is a governance modification and requires
+        # human approval; it is not a plain allow.
+        self.assertFalse(self._allowed("system_architect", "files.create", "src/types/index.ts"))
 
     def test_frontend_and_backend_are_directory_isolated(self):
         self.assertTrue(

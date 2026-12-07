@@ -1,22 +1,17 @@
 #!/usr/bin/env python3
 """Credential signing and verification for the trusted launcher."""
 
-import os
-import json
-import struct
-import time
 import hashlib
+import os
 import secrets
-from dataclasses import dataclass, asdict
-from typing import Optional, Dict, Any, Tuple
-from pathlib import Path
-
-from cryptography.hazmat.primitives.asymmetric import ed25519
-from cryptography.hazmat.primitives import serialization
-from cryptography.exceptions import InvalidSignature
+import time
+from dataclasses import dataclass
+from typing import Any, Dict, Optional, Tuple
 
 import cbor2
-
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519
 
 # Constants
 PROTOCOL_VERSION = 1
@@ -205,8 +200,8 @@ class CredentialManager:
             pid=pid,
             session_id=session_id,
             nonce=nonce,
-            issued_at=int(time.time()),
-            expires_at=int(time.time()) + ttl,
+            issued_at=now,
+            expires_at=now + ttl,
             key_id=self.key_id,
             signature=b"",  # Will be filled in
         )
@@ -227,10 +222,10 @@ class CredentialManager:
 
         # Check expiry
         now = int(time.time())
-        if credential.expires_at <= int(time.time()):
+        if credential.expires_at <= now:
             return False, "credential expired"
 
-        if credential.issued_at > int(time.time()):
+        if credential.issued_at > now:
             return False, "credential issued in the future"
 
         # Verify signature
@@ -335,8 +330,7 @@ def distribute_public_key(key_dir: str, agent_users: list[str]) -> None:
             agent_key_dir = os.path.join(user.pw_dir, ".mcp_governance")
             os.makedirs(agent_key_dir, exist_ok=True)
             public_dest = os.path.join(agent_key_dir, "launcher.pub")
-            import shutil
-            shutil.copy2(os.path.join(key_dir, "launcher.pub"), public_dest)
+            shutil.copy2(public_src, public_dest)
             os.chown(agent_key_dir, user.pw_uid, user.pw_gid)
             os.chown(public_dest, user.pw_uid, user.pw_gid)
             print(f"Distributed public key to {agent}: {public_dest}")
@@ -420,7 +414,7 @@ def main():
             ))
             pub_temp = f.name
 
-        cm = CredentialManager(args.private_key, pub_temp)
+        cm = CredentialManager(private_key, pub_temp)
         credential = cm.create_credential(
             role=args.role,
             uid=args.uid,
@@ -446,7 +440,6 @@ def main():
         os.unlink(pub_temp)
 
         # Decode credential
-        import base64
         cred_data = args.credential
         padding = 4 - (len(cred_data) % 4)
         if padding != 4:

@@ -9,8 +9,6 @@ import os
 import tempfile
 import unittest
 
-import hitl_test_support as support
-
 from orchestrator.hitl.cli import main
 
 

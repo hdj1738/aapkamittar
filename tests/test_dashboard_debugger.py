@@ -14,7 +14,6 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 from orchestrator import dashboard_debugger as debug
-from orchestrator.observability import EventLog
 from orchestrator.store import Store
 
 
@@ -663,7 +662,6 @@ class DebuggerTabTest(unittest.TestCase):
     # ----------------------------------------------------------------- search
 
     def test_search_matches_counts_and_selects_the_first_match(self):
-        playback = self.handles["playback"]
         entry = self._search_entry()
         entry.delete(0, "end")
         entry.insert(0, "agent_started")

@@ -17,20 +17,17 @@ The coordinator prepares integration but does NOT:
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .detector import ChangeReport, GitChangeDetector
-from .engine import ConflictEngine, ConflictDetectionResult, ConflictEngineConfig
+from .engine import ConflictDetectionResult, ConflictEngine, ConflictEngineConfig
 from .gates import GateConfig, GateEvaluationResult, IntegrationGateEngine
 from .models import (
     Conflict,
     ConflictSeverity,
     ConflictState,
-    GateOutcome,
-    GateResult,
     IntegrationReport,
-    IntegrationReadiness,
     OwnershipRecord,
     utc_now,
     validate_agent_id,
@@ -363,14 +360,13 @@ class IntegrationCoordinator:
             for branch in c.branches:
                 if branch in branch_conflicts:
                     branch_conflicts[branch].append(c)
-                    if c.severity in (ConflictSeverity.CRITICAL.value, ConflictSeverity.HIGH.value):
-                        if branch not in blocked:
-                            blocked.append(branch)
+                    if c.severity in (ConflictSeverity.CRITICAL.value, ConflictSeverity.HIGH.value) and branch not in blocked:
+                        blocked.append(branch)
 
         # Determine dependencies: if two branches touch the same file, they're coupled
         dependencies: Dict[str, Tuple[str, ...]] = {}
         overlapping = conflict_result.overlapping_files
-        for file_path, branch_list in overlapping.items():
+        for _, branch_list in overlapping.items():
             for branch in branch_list:
                 deps = set(dependencies.get(branch, ()))
                 for other in branch_list:
