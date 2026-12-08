@@ -109,9 +109,8 @@
 - [ ] Launchd plists + Ed25519 key distribution
 
 ### 7. Phase 0 gate + contract ownership
-- [ ] Enforce `.agent_tasks/task_spec.json` as a hard gate
-- [x] ~~Let `system_architect` deliver `file_changes` so it can own
-      `src/types/index.ts` in an automated run~~ — done, gated on the manifest
+- [x] Enforce `.agent_tasks/task_spec.json` as a hard gate (orchestrator/phase0.py + supervisor._phase0_gate + tests/test_phase0_gate.py); Phase 0 IS a hard gate — it fails a run before any model call if task_spec.json is missing/empty, has duplicate ids, overlapping directories, or a task with no target directory; it is a no-op when no spec is declared (tests/test_phase0_gate.py).
+- [x] `system_architect` writes to `src/types/index.ts` are gated by `mcp_governance/manifest.json` governance_paths (line 55: `${WORKSPACE_ROOT}/src/types/`) and interceptor enforcement at write time (`mcp_governance/interceptor.py:612-624`); `governance_modification_requires_approval` is true and the interceptor blocks ungranted modifications.
 
 ### 8. True 2/3-role roster
 - [ ] Make `AgentRegistry` accept a role subset

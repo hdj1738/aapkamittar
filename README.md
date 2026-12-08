@@ -19,6 +19,19 @@ for the handshake but needs OS provisioning for full process isolation; see
 [Known limitations](#known-limitations). This is a working prototype, not a
 production deployment.
 
+## Run
+
+A quick-start guide to the four real entry points for this kit:
+
+| Goal | Command |
+|---|---|
+| Live agents | `./tools/gateway.sh start` then `.venv/bin/python -m orchestrator run "…"` |
+| Dashboard | `.venv/bin/python -m orchestrator dashboard` (macOS GUI / Terminal.app; Tkinter, not a browser) |
+| Offline demo | `.venv/bin/python tools/mock_run.py --workers 2` |
+| Showcase site | `cd frontend/src && python3 -m http.server 8055` → http://127.0.0.1:8055/site/index.html |
+
+Note that `/health` without the LiteLLM master key returns 401; health checks use the unauthenticated liveliness endpoint at `/health/liveliness` (as `tools/gateway.sh` already does).
+
 ## How to verify
 
 Three commands, no agent needed — run whichever is relevant to the change:
@@ -74,7 +87,7 @@ creates and [`docs/learning.md`](docs/learning.md) for the self-learning loop
 | `liverun.md` | Monitored live-run report: findings, fixes, remaining issues |
 | `.orchestrator/` | Runtime database and reports (created on first run) |
 | `src/` | Small demo workspace, not the orchestration core |
-| `src/components/site/` | Website produced by the live test run |
+| `src/components/site/` | Cat Clicker demo (static: index.html + app.js + styles.css). Richer showcase at `frontend/src/site/` served over HTTP (ES modules don't work over file://) |
 
 ## Requirements
 
@@ -82,7 +95,7 @@ creates and [`docs/learning.md`](docs/learning.md) for the self-learning loop
 - Tkinter for the popup dashboard (included with the macOS Python build)
 - Git
 - **Optional:** [Ollama](https://ollama.com) for the local fallback tier
-- **Optional:** a free-tier Groq key for the primary tier
+- **Optional:** a free-tier NVIDIA NIM key (build.nvidia.com, NVIDIA_API_KEY) for the primary tier
 
 Install runtime dependencies into a virtual environment:
 
@@ -104,7 +117,7 @@ set -a; source .env; set +a
 
 | Variable | Purpose | Required? |
 |---|---|---|
-| `GROQ_API_KEY` | Provider key for the Groq aliases in `litellm/config.yaml` | For the hosted tier |
+| `NVIDIA_API_KEY` | Provider key for the NVIDIA NIM aliases in `litellm/config.yaml` | For the hosted tier |
 | `LITELLM_MASTER_KEY` | Local LiteLLM gateway authentication | Yes |
 | `LITELLM_API_KEY` | Key the orchestrator sends to LiteLLM; normally equal to the master key | Yes |
 | `ORCHESTRATOR_REQUEST_TIMEOUT` | Per-request timeout in seconds; raise it for local models | No (default 120) |
@@ -116,6 +129,12 @@ No provider account is needed for them.
 The orchestrator CLI loads `.env` from the current directory and does not
 override already-exported variables. Never commit `.env`.
 
+**Live-run limits:** Groq's free-tier 8K TPM cap was the historical reason the tier
+was swapped out as live primary (back-to-back QA+auditor calls triggered 429s). The
+current posture is: NIM free tier is request-rate limited (RPM), Ollama local has
+no cap, and a 429 still means quota exhaustion, not a broken kit. The context char
+limit can be overridden via `ORCHESTRATOR_CONTEXT_CHARS` if needed.
+
 ### Provider tiers
 
 Every alias has a fallback on the other provider, so the gateway still answers
@@ -123,7 +142,7 @@ when one tier is unavailable:
 
 | Tier | Provider | Credential | Use |
 |---|---|---|---|
-| Primary | Groq free tier | `GROQ_API_KEY` | Hosted reasoning models; more reliable at structured JSON |
+| Primary | NVIDIA NIM free tier (build.nvidia.com, NVIDIA_API_KEY, request-rate limited) | `NVIDIA_API_KEY` | Hosted reasoning models; more reliable at structured JSON |
 | Fallback | Ollama (`http://127.0.0.1:11434`) | none | Local, no quota, no credits |
 
 ```bash
@@ -318,6 +337,13 @@ default) and `full` (the same sanitized payloads; secrets were never persisted,
 so they cannot be recovered). The HTTP API binds to `127.0.0.1` and accepts an
 optional bearer token (`ORCHESTRATOR_API_TOKEN` or `--token`). All routes are
 `GET` and read-only.
+
+**Human approvals for governance writes:** The interceptor's approval store is
+in-process (per-process), so CLI/dashboard HITL cannot inject a grant into a
+running interceptor. Writes to governance paths (`src/types/`, `manifest`, deletes,
+secrets) will stall without the appropriate `MCP_APPROVE_*` environment variable
+grant channel. Do not claim `orchestrator hitl approve` unblocks a live interceptor
+process unless the grant is already present in that process's in-store.
 
 ## Human-in-the-loop approvals and conflict detection
 
@@ -628,7 +654,7 @@ issues.
 
 ## Known limitations
 
-- Real calls depend on provider quota. The Groq free tier limits
+- Real calls depend on provider quota. The NVIDIA NIM free tier is request-rate limited
   (approximately 30 RPM / 1K requests/day / **8K TPM**) are tight: the gateway
   counts *prompt + reserved max_tokens* against the cap, so the runtime keeps
   the project context under 12,000 characters. The local Ollama tier has no cap

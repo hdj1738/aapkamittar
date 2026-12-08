@@ -205,8 +205,7 @@ assignments, a full restart with fresh objects, and `waiting_on` reporting.
 
 - HTTP API for human_tasks: the workspace is currently only accessible via CLI and
   the `AssignmentService` API; no HTTP endpoints are exposed in this slice.
-- Supervisor pausing a run on `waiting_on`: `waiting_on` is a query surface; the
-  supervisor does not automatically pause a run when human work gates it.
+- Supervisor pausing a run on `waiting_on`: the supervisor automatically pauses a run when human work gates it via `_human_gate` (~371-433), transitioning `RUNNING→PAUSED` and persisting state; re-checks on resume in `_prepare_resume` (~1203-1236). Tests: `tests/test_human_gate.py` (11).
 - Multi-operator support: `assigned_to` is stored as free text; there is no
   principal/identity layer beyond the name.
 

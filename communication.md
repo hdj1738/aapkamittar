@@ -246,7 +246,7 @@ The design is complete and technically verified against macOS APIs. All security
 | `dependencies` | None — the plan was a single task, correctly declining an unnecessary contract task |
 | `acceptance_criteria` | Spec-exact file contents, checked by QA against the task's own criteria |
 | `completion_status` | `completed` — verdict `verified_success` |
-| `files_modified` | `src/components/site/index.html`, `styles.css`, `app.js` (3 `files.create` → `ALLOW`) |
+| `files_modified` | `src/components/site/index.html` (restored static demo; showcase at `frontend/src/site` served over HTTP), `styles.css`, `app.js` (3 `files.create` → `ALLOW`) |
 | `test_results` | 172/172 suite tests PASS; `validate_manifest.py` PASS; `litellm/validate_gateway.py` PASS; `compileall` PASS; live MCP call forwarded/denied as expected |
 
 ### Communication summary

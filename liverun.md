@@ -322,13 +322,13 @@ Ordered by impact. None of these block the demo; they are the real gaps the exer
 | # | Issue | Impact |
 |---|---|---|
 | 1 | **No human-approval channel.** A product manager that legitimately needs input has no way to ask; it blocks and the pipeline stalls. `AGENTS.md` requires human approval for contract changes and destructive operations, but there is no `orchestrator approve` command | High |
-| 2 | **The architect can rewrite the shared contract for any task.** `src/types/index.ts` is inside the architect's manifest scope and is applied without a human gate. A request that merely *mentions* types could overwrite the real contract | High |
+| 2 | **The architect can rewrite the shared contract mechanistically** — the governance interceptor blocks ungranted writes to `src/types/**` via `mcp_governance/manifest.json` governance_paths and `mcp_governance/interceptor.py` in-process store; a human grant (via `MCP_APPROVAL_*` env vars) is still required for live runs, leaving a remaining gap for in-process approval channels. | High |
 | 3 | **No integration tests for a live website task.** The plan for a static site had no test command, so QA reviewed file contents only | Medium |
 | 4 | **Context is truncated every run** — `AGENTS.md` alone exceeds the 12,000-char budget and `README.md` is dropped. The free tier's 8,000 TPM cap is the binding constraint | Medium |
-| 5 | **Run processes die when the parent shell exits.** The run reached `RUNNING` and was killed before QA; `resume` recovered it, but the supervisor should detach properly | Medium |
+| 5 | **Run processes die when the parent shell exits** — `resume` recovers a killed run (`orchestrator resume`), but detached runs rely on `resume` rather than fully autonomous survival (no `setsid` + process group persistence). | Medium |
 | 6 | **Groq's 8,000 TPM cap is the single point of failure.** A larger context, a bigger `max_tokens`, or a third provider with a different cap would all re-break it. The Ollama fallback covers this, but the headroom is thin | Medium |
 | 7 | **`file_changes` for non-implementation roles is now applied** — the product manager writes `docs/PRD.md`, the architect writes `src/types/index.ts`. Both are scope-checked and readback-verified, but see issue 2 | Low |
-| 8 | Phase 0 `task_spec.json` is context, not a hard gate | Low |
+| 8 | Phase 0 `task_spec.json` IS a hard gate (orchestrator/phase0.py + supervisor._phase0_gate + tests/test_phase0_gate.py); closed with pointer | Low |
 | 9 | True 2/3-role roster (you chose workers + fixed governance roles, which works) | Low |
 | 10 | OS provisioning for the kernel-verified launcher (optional; the handshake itself works) | Low |
 
