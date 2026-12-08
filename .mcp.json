@@ -5,7 +5,7 @@
       "command": "node",
       "args": [
         "/Users/jadiya/.vscode/extensions/goldwinstewart.dark-code-reader-0.14.2/dist/mcp-server.js",
-        "/Users/jadiya/Downloads/cat"
+        "."
       ]
     }
   }

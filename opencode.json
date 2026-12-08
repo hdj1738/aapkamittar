@@ -5,9 +5,10 @@
       "gov-proxy": {
         "type": "local",
         "command": [
-          "/bin/bash",
-          "/Users/jadiya/Downloads/cat/launch_proxy_test.sh"
-        ]
+          "bash",
+          "tools/launch_proxy_portable.sh"
+        ],
+        "cwd": "."
       }
     }
   }
