@@ -71,7 +71,7 @@ models:
 
   - alias: complex-reasoning
     provider: nvidia_nim
-    model_id: moonshotai/kimi-k3.1-pro
+    model_id: mistralai/mistral-large-4-1t-a52b
     verification_status: verified
     free_tier_confirmed: true
     max_tokens: 8192

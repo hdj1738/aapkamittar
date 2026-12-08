@@ -47,7 +47,7 @@ model_list:
 
   - model_name: complex-reasoning
     litellm_params:
-      model: nvidia_nim/moonshotai/kimi-k3.1-pro
+      model: nvidia_nim/mistralai/mistral-large-4-1t-a52b
       api_key: os.environ/NVIDIA_API_KEY
       timeout: 120
       max_retries: 3
