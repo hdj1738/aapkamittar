@@ -572,6 +572,69 @@ def _criterion_text(criterion: str) -> str:
     return str(criterion).lower().replace("_", " ").strip()
 
 
+# ---------------------------------------------------------------------------
+# Criterion classifier: categorises acceptance criteria into three kinds.
+# ---------------------------------------------------------------------------
+#
+# Kind (a): Mechanically checkable — `check_criterion` can decide True/False.
+#   Examples: file existence, "at least N functions", unique IDs, etc.
+#
+# Kind (b): Agent-verifiable — the auditor can evidence from delivered files
+#   (e.g. footer text, link targets).  These are not auto-checked by
+#   `check_criterion` but can be verified by inspection of the code.
+#
+# Kind (c): NOT agent-verifiable — requires human / manual verification.
+#   Phrases like "manual", "visual", "renders correctly in a browser",
+#   "user experience", "subjective", "look and feel", "ux", "display".
+#   These MUST NEVER set acceptance_blocked or force rework.
+#   The classifier errs on the side of kind (c) (false-negative safe).
+#
+_KW_C = frozenset(
+    {
+        "manual",
+        "visual",
+        "renders correctly in a browser",
+        "user experience",
+        "subjective",
+        "look and feel",
+        "ux",
+        "display",
+    }
+)
+
+
+def classify_criterion(criterion: str) -> str:
+    """Return the kind of an acceptance criterion: 'a', 'b', or 'c'.
+
+    - Kind (a): mechanically checkable by ``check_criterion``.
+    - Kind (b): agent-verifiable by inspecting delivered files.
+    - Kind (c): human / manual verification required — never blocks acceptance.
+
+    The function prefers kind (c) (false-negative safe): if any kind-(c)
+    keyword is present, the criterion is classified as 'c' regardless of
+    other signals.
+    """
+    text = _criterion_text(criterion)
+    # Check kind-(c) keywords first (false-negative safe)
+    for kw in _KW_C:
+        if kw in text:
+            return "c"
+    # Check kind (a) patterns that check_criterion handles.
+    # "at least N <noun>"
+    if re.search(r"at least\s+\d+\s+[a-z_ ]+", text):
+        return "a"
+    # "exists" / "present" with a file path token
+    if ("exist" in text or "present" in text) and re.search(
+        r"[a-zA-Z0-9_][a-zA-Z0-9_./\\-]*\.[a-zA-Z0-9]{1,5}", text
+    ):
+        return "a"
+    # "unique" ids / names
+    if "unique" in text:
+        return "a"
+    # Fall through to 'b' for agent-verifiable or 'c' for human-only.
+    return "b"
+
+
 def _extract_paths(text: str) -> List[str]:
     """Every file-like token in the criterion, most specific first."""
 
@@ -628,4 +691,4 @@ def _duplicate_ids(body: str) -> Optional[List[str]]:
 
 
 __all__ = ["CriterionCheck", "FileCheck", "VerificationResult", "check_criterion",
-           "check_path", "verify_changes", "verify_scope"]
+           "classify_criterion", "check_path", "verify_changes", "verify_scope"]

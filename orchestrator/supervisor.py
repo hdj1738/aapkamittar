@@ -54,7 +54,7 @@ from .planner import Planner, analyze_task
 from .reporting import build_report, render_markdown
 from .store import RunState, Store, can_transition
 from .tools import GovernedTools, TestRun
-from .verification import check_criterion, verify_changes
+from .verification import check_criterion, classify_criterion, verify_changes
 
 _FORCED_REWORK = "REQUEST_REWORK"
 
@@ -1906,7 +1906,9 @@ class Supervisor:
 
         self.store.save_subtask_results(run_id, task_id, qa=qa, audit=audit)
         fresh = self.store.get_subtask(run_id, task_id) or task
-        return self._decide(run_id, fresh, handoff, qa, audit, tests, scope_violations)
+        return self._decide(
+            run_id, fresh, handoff, qa, audit, tests, scope_violations, log=log
+        )
 
     def _gate_failure(
         self,
@@ -2101,6 +2103,10 @@ class Supervisor:
             "- Base findings on the supplied file contents and test evidence.\n"
             "- Set blocks_acceptance=true only for a defect that must be fixed before"
             " acceptance.\n"
+            "- Criteria that require manual or human verification (visual rendering,"
+            " user experience, subjective quality) are NEVER acceptance_blocked and"
+            " never get blocks_acceptance=true; report them as findings with"
+            " blocks_acceptance=false and severity low or medium.\n"
             "- Use BLOCK for governance or environment conditions that prevent review.\n"
         )
         before = self._model_snapshot()
@@ -2141,7 +2147,7 @@ class Supervisor:
             self._capture_models(log)
             return self._worker_error(task, exc, log)
         self.store.save_subtask_results(run_id, task["task_id"], qa=qa, audit=audit)
-        return self._decide(run_id, task, handoff, qa, audit, evidence, [])
+        return self._decide(run_id, task, handoff, qa, audit, evidence, [], log=log)
 
     # ---------------------------------------------------------------- decisions
     def _decide(
@@ -2153,6 +2159,7 @@ class Supervisor:
         audit: Dict[str, Any],
         tests: Sequence[TestRun],
         scope_violations: Sequence[str],
+        log: Optional[Any] = None,
     ) -> Dict[str, Any]:
         reasons: List[str] = []
         rework_available = int(task["rework"]) < self.config.max_rework
@@ -2186,6 +2193,30 @@ class Supervisor:
             for item in qa.get("acceptance_criteria") or []
             if isinstance(item, dict) and item.get("met") is False
         ]
+        # Human-only criteria (manual/visual/subjective) cannot be satisfied by
+        # an agent: demote them from "unmet" to defer-to-human advisories so
+        # they never drive a rework loop that reproduces identical output.
+        human_deferred = [
+            item for item in unmet if classify_criterion(str(item)) == "c"
+        ]
+        unmet = [
+            item for item in unmet if classify_criterion(str(item)) != "c"
+        ]
+        if human_deferred:
+            defer_findings = list(qa.get("findings") or [])
+            defer_findings.extend(
+                {
+                    "severity": "medium",
+                    "file": "",
+                    "issue": f"acceptance criterion deferred to human verification: {item}",
+                    "evidence": "criterion requires manual/human verification; an agent cannot satisfy it from artifacts",
+                    "required_correction": "",
+                    "blocks_acceptance": False,
+                }
+                for item in human_deferred
+            )
+            qa = dict(qa)
+            qa["findings"] = defer_findings
         if unmet:
             reasons.extend(f"acceptance criterion not met: {item}" for item in unmet)
             if qa_decision == "ACCEPT":
@@ -2207,12 +2238,55 @@ class Supervisor:
             for finding in audit.get("findings") or []
             if isinstance(finding, dict) and finding.get("blocks_acceptance")
         ]
-        if audit.get("acceptance_blocked") or blocking_findings:
+        # Same demotion as QA: a blocking finding whose text is a human-only
+        # criterion cannot be satisfied by an agent. Downgrade it in the audit
+        # copy so it stops forcing rework; acceptance_blocked survives only
+        # while a genuine (non-human-only) blocking signal remains attributable.
+        human_only_findings = [
+            finding
+            for finding in blocking_findings
+            if classify_criterion(
+                " ".join(
+                    str(finding.get(key) or "")
+                    for key in ("issue", "evidence", "required_correction")
+                )
+            )
+            == "c"
+        ]
+        genuine_blocking = [
+            finding for finding in blocking_findings if finding not in human_only_findings
+        ]
+        if human_only_findings:
+            audit = dict(audit)
+            audit["findings"] = [
+                {**finding, "blocks_acceptance": False}
+                if finding in human_only_findings
+                else finding
+                for finding in audit.get("findings") or []
+            ]
+            if not genuine_blocking:
+                audit["acceptance_blocked"] = False
+        if audit.get("acceptance_blocked") or genuine_blocking:
             reasons.append("auditor marked the implementation as acceptance-blocked")
             if audit_decision == "APPROVE":
                 audit_decision = _FORCED_REWORK
                 audit = dict(audit)
                 audit["decision"] = _FORCED_REWORK
+
+        if log is not None and (human_deferred or human_only_findings):
+            deferral_notes = [str(item) for item in human_deferred]
+            deferral_notes.extend(
+                str(finding.get("issue") or "") for finding in human_only_findings
+            )
+            log.record(
+                "human_verification_deferred",
+                "deferred to human verification: "
+                + "; ".join(note for note in deferral_notes if note),
+                role=str(task.get("role") or ""),
+                task_id=str(task.get("task_id") or ""),
+                category="review",
+                status="deferred",
+            )
 
         if qa_decision == "BLOCK" or audit_decision == "BLOCK" or denied_tests:
             return {

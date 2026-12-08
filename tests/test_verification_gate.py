@@ -307,6 +307,181 @@ class GateWiringTest(unittest.TestCase):
         self.assertEqual(checks[0]["data"]["checks"][0]["kind"], "unverified")
 
 
+HUMAN_ONLY_CRITERION = (
+    "The page renders correctly in a browser (manual visual check)"
+)
+
+
+class HumanCriterionDemotionTest(unittest.TestCase):
+    """A criterion only a human can check must not drive the rework loop.
+
+    Live run TASK-20261208034233-C7ABAD: the auditor marked the manual visual
+    check acceptance-blocking, rework reproduced identical output, and the
+    circuit breaker failed a complete, correct site. Human-only criteria are
+    demoted to defer-to-human advisories; genuine defects still force rework.
+    """
+
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.workspace = Path(self.tmpdir.name)
+        for relative in ("src/api", ".orchestrator"):
+            (self.workspace / relative).mkdir(parents=True, exist_ok=True)
+        (self.workspace / "AGENTS.md").write_text("# Test\n", encoding="utf-8")
+        self.addCleanup(self.tmpdir.cleanup)
+
+    def _task(self, result: Dict[str, Any]) -> Dict[str, Any]:
+        return next(t for t in result["subtasks"] if t["task_id"] == "T1")
+
+    def _run(self, contents, *, criteria, qa_unmet, audit_blocked, audit_findings):
+        plan = {
+            "notes": "demotion test",
+            "tasks": [
+                {
+                    "task_id": "T1",
+                    "description": "Deliver the artifact",
+                    "role": "backend_engineer",
+                    "dependencies": [],
+                    "scope": ["src/api"],
+                    "acceptance_criteria": criteria,
+                    "expected_output": [TARGET],
+                    "run_tests": False,
+                    "verification": "read the file",
+                }
+            ],
+        }
+
+        def handler(request: ModelRequest) -> Dict[str, Any]:
+            if request.purpose == "plan":
+                return plan
+            if request.purpose == "worker":
+                return {
+                    "task_id": "T1",
+                    "assigned_agent": "backend_engineer",
+                    "objective": "Complete T1",
+                    "input_artifacts": [],
+                    "allowed_directories": [],
+                    "forbidden_directories": [],
+                    "expected_output": [TARGET],
+                    "dependencies": [],
+                    "acceptance_criteria": criteria,
+                    "completion_status": "completed",
+                    "files_modified": [TARGET],
+                    "test_results": [],
+                    "file_changes": [
+                        {"path": TARGET, "content": contents[0]}
+                    ],
+                }
+            if request.purpose == "qa":
+                return {
+                    "decision": "ACCEPT",
+                    "summary": "accepted",
+                    "acceptance_criteria": [
+                        {
+                            "criterion": item,
+                            "met": item not in qa_unmet,
+                            "evidence": "mock",
+                        }
+                        for item in criteria
+                    ],
+                    "tests_run": [],
+                    "findings": [],
+                }
+            if request.purpose == "audit":
+                return {
+                    "decision": "APPROVE",
+                    "summary": "approved",
+                    "findings": audit_findings,
+                    "scope_violations": [],
+                    "acceptance_blocked": audit_blocked,
+                }
+            raise AssertionError(f"unexpected purpose: {request.purpose}")
+
+        orchestrator = build(
+            str(self.workspace),
+            state_dir=str(self.workspace / ".orchestrator"),
+            model_backend="mock",
+            backend=MockBackend(handler),
+            max_rework=2,
+            max_parallel=1,
+        )
+        try:
+            return orchestrator.run_task("Demotion task", quiet=True)
+        finally:
+            orchestrator.close()
+
+    def _reasons(self, result):
+        reasons = []
+        for event in result["events"]:
+            if event["event"] in ("review_decision", "agent_completed"):
+                reasons.append(str(event.get("message") or ""))
+                data = event.get("data") or {}
+                if isinstance(data, dict):
+                    reasons.extend(str(r) for r in data.get("reasons") or [])
+        return reasons
+
+    def test_human_only_criterion_does_not_force_rework(self):
+        result = self._run(
+            [GOOD_PYTHON],
+            criteria=[HUMAN_ONLY_CRITERION],
+            qa_unmet={HUMAN_ONLY_CRITERION},
+            audit_blocked=True,
+            audit_findings=[
+                {
+                    "severity": "medium",
+                    "file": TARGET,
+                    "issue": "No evidence of manual visual verification that the page renders correctly",
+                    "evidence": "no screenshots or test logs",
+                    "required_correction": "",
+                    "blocks_acceptance": True,
+                }
+            ],
+        )
+        self.assertEqual(self._task(result)["state"], "COMPLETED")
+        self.assertEqual(self._task(result)["attempts"], 1)
+        self.assertFalse(
+            any(HUMAN_ONLY_CRITERION in r for r in self._reasons(result)),
+            "human-only criterion must not appear as a blocking reason",
+        )
+
+    def test_genuine_defect_criterion_still_forces_rework(self):
+        genuine = "greeting.py defines greet()"
+        result = self._run(
+            [GOOD_PYTHON],
+            criteria=[genuine],
+            qa_unmet={genuine},
+            audit_blocked=True,
+            audit_findings=[
+                {
+                    "severity": "high",
+                    "file": TARGET,
+                    "issue": "greet function missing from the delivered file",
+                    "evidence": "file content has no greet definition",
+                    "required_correction": "define greet()",
+                    "blocks_acceptance": True,
+                }
+            ],
+        )
+        self.assertEqual(self._task(result)["attempts"], 2)
+        self.assertTrue(
+            any(genuine in r for r in self._reasons(result)),
+            "genuine defect must still be reported as a blocking reason",
+        )
+
+    def test_defer_advisory_is_recorded_for_human_criteria(self):
+        result = self._run(
+            [GOOD_PYTHON],
+            criteria=[HUMAN_ONLY_CRITERION],
+            qa_unmet={HUMAN_ONLY_CRITERION},
+            audit_blocked=False,
+            audit_findings=[],
+        )
+        deferral_events = [
+            e for e in result["events"] if e["event"] == "human_verification_deferred"
+        ]
+        self.assertTrue(deferral_events, "no deferral event was recorded")
+        self.assertIn("deferred to human verification", str(deferral_events[0]))
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
 
