@@ -19,10 +19,10 @@ allow_automatic_billing: false
 # Model aliases — logical names used by agents and routing policy
 # ---------------------------------------------------------------------------
 models:
-  # Groq free-tier models (primary)
+  # NVIDIA NIM free-tier models (primary)
   - alias: simple-fast
-    provider: groq
-    model_id: qwen/qwen3.8-27b
+    provider: nvidia_nim
+    model_id: minimaxai/minimax-m3.1-flash
     verification_status: verified
     free_tier_confirmed: true
     max_tokens: 8192
@@ -30,7 +30,7 @@ models:
     cost_per_1k_tokens_usd: 0.00
     notes: >
       Fast, low-cost model for simple tasks.
-      Free-tier confirmed on Groq.
+      Free-tier confirmed on NVIDIA NIM.
 
   - alias: simple-fast-fallback
     provider: ollama
@@ -45,8 +45,8 @@ models:
       hosted tier is rate limited.
 
   - alias: moderate-standard
-    provider: groq
-    model_id: openai/gpt-oss-20b
+    provider: nvidia_nim
+    model_id: nvidia/nemotron-3.5-lightning-30b-a3b
     verification_status: verified
     free_tier_confirmed: true
     max_tokens: 8192
@@ -55,7 +55,7 @@ models:
     notes: >
       Capable model for moderate complexity tasks (component implementation,
       small API changes, bug investigation).
-      Free-tier confirmed on Groq.
+      Free-tier confirmed on NVIDIA NIM.
 
   - alias: moderate-standard-fallback
     provider: ollama
@@ -70,8 +70,8 @@ models:
       the hosted tier is rate limited.
 
   - alias: complex-reasoning
-    provider: groq
-    model_id: openai/gpt-oss-120b
+    provider: nvidia_nim
+    model_id: moonshotai/kimi-k3.1-pro
     verification_status: verified
     free_tier_confirmed: true
     max_tokens: 8192
@@ -79,9 +79,9 @@ models:
     cost_per_1k_tokens_usd: 0.00
     notes: >
       Strongest model for complex tasks (planning, system architecture,
-      multi-file implementation, security-sensitive changes). Runs on the Groq
-      free tier, which caps tokens per minute — the runtime keeps the project
-      context small enough to stay under that cap.
+      multi-file implementation, security-sensitive changes). Runs on the NVIDIA NIM
+      free tier, which limits request rate per minute — the runtime keeps the
+      project context small enough to stay under that cap.
 
   - alias: complex-reasoning-fallback
     provider: ollama
@@ -96,8 +96,8 @@ models:
       tier is rate limited.
 
   - alias: critical-review
-    provider: groq
-    model_id: openai/gpt-oss-120b
+    provider: nvidia_nim
+    model_id: nvidia/nemotron-3-ultra-550b-a55b
     verification_status: verified
     free_tier_confirmed: true
     max_tokens: 8192
@@ -119,19 +119,6 @@ models:
     notes: >
       Fallback for critical-review. Local, so it still works when the hosted
       tier is rate limited.
-
-  # Additional free models available
-  - alias: allam-2-7b
-    provider: groq
-    model_id: allam-2-7b
-    verification_status: pending
-    free_tier_confirmed: true
-    max_tokens: 8192
-    complexity_tier: simple
-    cost_per_1k_tokens_usd: 0.00
-    notes: >
-      Additional free model available on Groq.
-      Free-tier confirmed on Groq.
 
   # Embeddings — local Ollama, no quota, no network cost.
   - alias: nomic-embed

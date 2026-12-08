@@ -3,24 +3,28 @@
 # LiteLLM handles provider routing/failover. Agent-role x complexity routing
 # is handled by the OpenCode integration layer, not LiteLLM.
 #
-# Primary models run on the Groq free tier: the hosted reasoning models are
-# far more reliable at the structured JSON handoff contract than a small local
-# model. The local Ollama server is the fallback tier — it has no quota, so it
-# still answers when the hosted tier is rate limited.
+# Primary models run on the NVIDIA NIM free tier (env: NVIDIA_API_KEY): the
+# hosted reasoning models are far more reliable at the structured JSON handoff
+# contract than a small local model. The local Ollama server is the fallback
+# tier — it has no quota, so it still answers when the hosted tier is rate
+# limited.
 #
-# The runtime keeps the project context small enough to stay under Groq's
-# tokens-per-minute cap; see orchestrator/config.py context_char_limit.
+# NIM's free tier is request-rate limited, so the sequential call pattern of a
+# run (ORCHESTRATOR_MAX_PARALLEL=1) stays well under it; the context budget in
+# orchestrator/config.py context_char_limit keeps prompts small. Groq's 8k
+# tokens-per-minute cap was the reason the primary tier moved from Groq to NIM
+# on 2026-12-08.
 
 model_list:
-  # Groq (env: GROQ_API_KEY) — primary models
+  # NVIDIA NIM (env: NVIDIA_API_KEY) — primary models
   - model_name: simple-fast
     litellm_params:
-      model: groq/qwen/qwen3.8-27b
-      api_key: os.environ/GROQ_API_KEY
+      model: nvidia_nim/minimaxai/minimax-m3.1-flash
+      api_key: os.environ/NVIDIA_API_KEY
       timeout: 60
       max_retries: 2
     model_info:
-      provider: groq
+      provider: nvidia_nim
       complexity_tier: simple
       verification_status: verified
       free_tier_confirmed: true
@@ -29,15 +33,12 @@ model_list:
 
   - model_name: moderate-standard
     litellm_params:
-      model: groq/openai/gpt-oss-20b
-      api_key: os.environ/GROQ_API_KEY
-      # Low reasoning effort keeps the token budget for the actual handoff
-      # payload; these models otherwise spend most of max_tokens thinking.
-      reasoning_effort: low
+      model: nvidia_nim/nvidia/nemotron-3.5-lightning-30b-a3b
+      api_key: os.environ/NVIDIA_API_KEY
       timeout: 120
       max_retries: 3
     model_info:
-      provider: groq
+      provider: nvidia_nim
       complexity_tier: moderate
       verification_status: verified
       free_tier_confirmed: true
@@ -46,13 +47,12 @@ model_list:
 
   - model_name: complex-reasoning
     litellm_params:
-      model: groq/openai/gpt-oss-120b
-      api_key: os.environ/GROQ_API_KEY
-      reasoning_effort: low
+      model: nvidia_nim/moonshotai/kimi-k3.1-pro
+      api_key: os.environ/NVIDIA_API_KEY
       timeout: 120
       max_retries: 3
     model_info:
-      provider: groq
+      provider: nvidia_nim
       complexity_tier: complex
       verification_status: verified
       free_tier_confirmed: true
@@ -61,13 +61,12 @@ model_list:
 
   - model_name: critical-review
     litellm_params:
-      model: groq/openai/gpt-oss-120b
-      api_key: os.environ/GROQ_API_KEY
-      reasoning_effort: low
+      model: nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b
+      api_key: os.environ/NVIDIA_API_KEY
       timeout: 120
       max_retries: 3
     model_info:
-      provider: groq
+      provider: nvidia_nim
       complexity_tier: critical
       verification_status: verified
       free_tier_confirmed: true
@@ -128,21 +127,6 @@ model_list:
       provider: ollama
       complexity_tier: critical
       verification_status: verified
-      free_tier_confirmed: true
-      cost_per_1k_tokens_usd: 0.00
-      max_tokens: 8192
-
-  # Additional free models available (not in primary routing)
-  - model_name: allam-2-7b
-    litellm_params:
-      model: groq/allam-2-7b
-      api_key: os.environ/GROQ_API_KEY
-      timeout: 30
-      max_retries: 2
-    model_info:
-      provider: groq
-      complexity_tier: simple
-      verification_status: pending
       free_tier_confirmed: true
       cost_per_1k_tokens_usd: 0.00
       max_tokens: 8192

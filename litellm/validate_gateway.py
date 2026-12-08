@@ -143,8 +143,8 @@ if "environment_variables" in config:
 else:
     print("[PASS] No environment_variables override block in config.yaml")
 
-# Only Groq is used in the current free-tier configuration.
-expected_vars = {"GROQ_API_KEY"}
+# Only NVIDIA NIM is used in the current free-tier configuration.
+expected_vars = {"NVIDIA_API_KEY"}
 env_example_path = "litellm/.env.example"
 try:
     with open(env_example_path, encoding="utf-8") as handle:

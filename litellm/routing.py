@@ -112,25 +112,25 @@ ROUTING_TABLE = {
 }
 
 
-# Provider mapping per alias. Primary aliases use the Groq free tier, whose
-# hosted reasoning models are far more reliable at the structured JSON handoff
-# contract. Every alias falls back to the local Ollama server, which has no
-# quota and so still answers when the hosted tier is rate limited.
+# Provider mapping per alias. Primary aliases use the NVIDIA NIM free tier,
+# whose hosted reasoning models are far more reliable at the structured JSON
+# handoff contract. Every alias falls back to the local Ollama server, which has
+# no quota and so still answers when the hosted tier is rate limited.
 PROVIDER_MAP = {
-    SIMPLE_FAST: "groq",
+    SIMPLE_FAST: "nvidia_nim",
     SIMPLE_FAST_FALLBACK: "ollama",
-    MODERATE_STANDARD: "groq",
+    MODERATE_STANDARD: "nvidia_nim",
     MODERATE_STANDARD_FALLBACK: "ollama",
-    COMPLEX_REASONING: "groq",
+    COMPLEX_REASONING: "nvidia_nim",
     COMPLEX_REASONING_FALLBACK: "ollama",
-    CRITICAL_REVIEW: "groq",
+    CRITICAL_REVIEW: "nvidia_nim",
     CRITICAL_REVIEW_FALLBACK: "ollama",
-    "allam-2-7b": "groq",
 }
 
 
 # Environment variable map. The local Ollama provider needs no credentials.
 ENV_VAR_MAP = {
+    "nvidia_nim": "NVIDIA_API_KEY",
     "groq": "GROQ_API_KEY",
     "ollama": None,
 }

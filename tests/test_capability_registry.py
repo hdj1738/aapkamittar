@@ -645,7 +645,7 @@ class RealSourceDiscoveryTests(unittest.TestCase):
         )
 
     def test_real_sources_populate_every_expected_family(self) -> None:
-        registry = self._registry(environment={"GROQ_API_KEY": "present"})
+        registry = self._registry(environment={"NVIDIA_API_KEY": "present"})
         self.assertTrue(registry.records(CapabilityKind.MODEL))
         self.assertEqual(len(registry.records(CapabilityKind.AGENT)), 8)
         self.assertEqual(len(registry.records(CapabilityKind.TOOL)), 4)
@@ -654,14 +654,14 @@ class RealSourceDiscoveryTests(unittest.TestCase):
         self.assertIn("no plugin directory configured", registry.describe())
 
     def test_real_skills_come_from_the_lockfile(self) -> None:
-        registry = self._registry(environment={"GROQ_API_KEY": "present"})
+        registry = self._registry(environment={"NVIDIA_API_KEY": "present"})
         skills = registry.records(CapabilityKind.SKILL)
         if not skills:
             self.skipTest("skills-lock.json not present")
         for record in skills:
             self.assertIn("skills-lock.json", record.source)
 
-    def test_missing_groq_credential_flips_primaries_to_their_fallbacks(self) -> None:
+    def test_missing_nvidia_credential_flips_primaries_to_their_fallbacks(self) -> None:
         registry = self._registry(environment={})
         selection = registry.select(kind=CapabilityKind.MODEL, task_types=["tier:complex"])
         self.assertTrue(selection.ok)
@@ -669,7 +669,7 @@ class RealSourceDiscoveryTests(unittest.TestCase):
         self.assertIn("fallback", selection.decision.reason)
 
     def test_tool_selection_for_a_read_only_role_stays_denied_on_write(self) -> None:
-        registry = self._registry(environment={"GROQ_API_KEY": "present"})
+        registry = self._registry(environment={"NVIDIA_API_KEY": "present"})
         # code_auditor holds no write permission in the manifest.
         selection = registry.select(
             kind=CapabilityKind.TOOL, capability="modify_existing_files", role="code_auditor"
@@ -678,7 +678,7 @@ class RealSourceDiscoveryTests(unittest.TestCase):
         self.assertIn("manifest denies", " ".join(selection.decision.alternatives))
 
     def test_engineer_write_selection_is_allowed(self) -> None:
-        registry = self._registry(environment={"GROQ_API_KEY": "present"})
+        registry = self._registry(environment={"NVIDIA_API_KEY": "present"})
         selection = registry.select(
             kind=CapabilityKind.TOOL, capability="modify_existing_files", role="backend_engineer"
         )
@@ -687,7 +687,7 @@ class RealSourceDiscoveryTests(unittest.TestCase):
         self.assertTrue(selection.decision.authorized)
 
     def test_interceptor_absence_disables_the_tool_family(self) -> None:
-        registry = self._registry(environment={"GROQ_API_KEY": "present"}, interceptor=False)
+        registry = self._registry(environment={"NVIDIA_API_KEY": "present"}, interceptor=False)
         selection = registry.select(kind=CapabilityKind.TOOL, role="backend_engineer")
         self.assertFalse(selection.ok)
         self.assertTrue(
@@ -696,7 +696,7 @@ class RealSourceDiscoveryTests(unittest.TestCase):
 
     def test_discovery_and_selection_do_not_touch_the_workspace(self) -> None:
         before = sorted(path.name for path in Path(self.tmpdir.name).iterdir())
-        registry = self._registry(environment={"GROQ_API_KEY": "present"})
+        registry = self._registry(environment={"NVIDIA_API_KEY": "present"})
         registry.select(kind=CapabilityKind.TOOL, role="backend_engineer")
         registry.select(kind=CapabilityKind.AGENT, capability="implement_source_code")
         registry.evaluate("model:complex-reasoning", environment={})
@@ -704,11 +704,11 @@ class RealSourceDiscoveryTests(unittest.TestCase):
         self.assertEqual(before, after)
 
     def test_evaluate_reports_what_it_checked(self) -> None:
-        registry = self._registry(environment={"GROQ_API_KEY": "present"})
+        registry = self._registry(environment={"NVIDIA_API_KEY": "present"})
         report = registry.evaluate("model:complex-reasoning", environment={})
         self.assertEqual(report["availability"], "unavailable")
         self.assertTrue(report["checked"])
-        self.assertIn("GROQ_API_KEY", report["reason"])
+        self.assertIn("NVIDIA_API_KEY", report["reason"])
         self.assertEqual(
             registry.evaluate("does-not-exist").get("error"), "unknown capability"
         )
