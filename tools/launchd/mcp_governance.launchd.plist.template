@@ -10,6 +10,8 @@
 		<string>{{KIT_DIR}}/mcp_governance/launcher/daemon.py</string>
 		<string>--socket</string>
 		<string>{{SOCKET_DIR}}/launcher.sock</string>
+		<string>--key-dir</string>
+		<string>/var/root/.mcp_governance</string>
 	</array>
 	<key>WorkingDirectory</key>
 	<string>{{KIT_DIR}}</string>
@@ -21,6 +23,10 @@
 	<string>root</string>
 	<key>GroupName</key>
 	<string>{{GROUP}}</string>
+	<key>StandardOutPath</key>
+	<string>/var/log/mcp_governance.out.log</string>
+	<key>StandardErrorPath</key>
+	<string>/var/log/mcp_governance.err.log</string>
 	<key>ServiceDescription</key>
 	<string>MCP Governance Trusted Launcher daemon</string>
 </dict>
