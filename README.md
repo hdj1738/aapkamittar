@@ -659,6 +659,9 @@ issues.
   counts *prompt + reserved max_tokens* against the cap, so the runtime keeps
   the project context under 12,000 characters. The local Ollama tier has no cap
   and is the fallback.
+- The `ORCHESTRATOR_CONTEXT_CHARS` environment variable tunes the project context
+  character limit (default 12,000, set in `orchestrator/config.py`), and a 429 response
+  from the provider indicates quota exhaustion, not a broken kit.
 - ~~**The `system_architect` could write `src/types/**` without a human gate.**~~
   **Closed:** `src/types/**` is now declared a governance path in
   `mcp_governance/manifest.json`, so any contract modification requires the same
