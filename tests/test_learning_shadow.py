@@ -359,3 +359,51 @@ class ShadowFallbackVersionTest(unittest.TestCase):
             self.assertEqual(len(records), 1)
             self.assertEqual(records[0].version, "baseline-1")
             self.assertIn("shadow_prediction_failed", warnings)
+
+
+class CognitiveEnvPlumbingTests(unittest.TestCase):
+    """The accumulation engine used to be constructor-only: shadow mode and the
+    advisory mode could not be switched on from the environment, so an operator
+    had to edit code to start recording. Both are env-driven now, still
+    default-off, and validation still rejects an unknown mode."""
+
+    def test_env_flags_reach_the_config(self):
+        import os
+
+        from orchestrator.config import RuntimeConfig
+
+        with patch.dict(
+            os.environ,
+            {
+                "ORCHESTRATOR_SHADOW_PREDICTIONS": "1",
+                "ORCHESTRATOR_COGNITIVE_ADVISORY_MODE": "shadow",
+            },
+        ):
+            config = RuntimeConfig.build(workspace=".")
+        self.assertTrue(config.shadow_predictions)
+        self.assertEqual(config.cognitive_advisory_mode, "shadow")
+
+    def test_defaults_stay_off(self):
+        import os
+        from unittest.mock import patch
+
+        from orchestrator.config import RuntimeConfig
+
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("ORCHESTRATOR_SHADOW_PREDICTIONS", None)
+            os.environ.pop("ORCHESTRATOR_COGNITIVE_ADVISORY_MODE", None)
+            config = RuntimeConfig.build(workspace=".")
+        self.assertFalse(config.shadow_predictions)
+        self.assertEqual(config.cognitive_advisory_mode, "off")
+
+    def test_unknown_mode_is_still_rejected(self):
+        import os
+        from unittest.mock import patch
+
+        from orchestrator.config import ConfigurationError, RuntimeConfig
+
+        with patch.dict(
+            os.environ, {"ORCHESTRATOR_COGNITIVE_ADVISORY_MODE": "yolo"}
+        ):
+            with self.assertRaises(ConfigurationError):
+                RuntimeConfig.build(workspace=".")

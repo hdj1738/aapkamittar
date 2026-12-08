@@ -40,6 +40,18 @@ def _env_str(name: str, default: str) -> str:
     return value if value not in (None, "") else default
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw in (None, ""):
+        return default
+    lowered = raw.strip().lower()
+    if lowered in ("1", "true", "yes", "on"):
+        return True
+    if lowered in ("0", "false", "no", "off"):
+        return False
+    raise ConfigurationError(f"{name} must be a boolean (got {raw!r})")
+
+
 def _env_int(name: str, default: int, minimum: int, maximum: Optional[int] = None) -> int:
     raw = os.environ.get(name)
     if raw in (None, ""):
@@ -296,6 +308,10 @@ class RuntimeConfig:
             else (os.environ.get("ORCHESTRATOR_DEFAULT_TEST_COMMAND") or None),
             max_file_changes=_env_int("ORCHESTRATOR_MAX_FILE_CHANGES", 20, 1, 500),
             max_file_bytes=_env_int("ORCHESTRATOR_MAX_FILE_BYTES", 400_000, 1024, 10_000_000),
+            cognitive_advisory_mode=_env_str(
+                "ORCHESTRATOR_COGNITIVE_ADVISORY_MODE", "off"
+            ),
+            shadow_predictions=_env_bool("ORCHESTRATOR_SHADOW_PREDICTIONS", False),
         )
         config.validate()
         return config
