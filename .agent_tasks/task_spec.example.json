@@ -1,0 +1,21 @@
+{
+  "version": "1.0",
+  "project_name": "GENERIC_PROJECT",
+  "contract_file": "src/types/index.ts",
+  "tasks": [
+    {
+      "task_id": "TASK_01_UI",
+      "target_directory": "src/components/",
+      "allowed_imports": ["src/types/index.ts"],
+      "forbidden_directories": ["src/api/"],
+      "instructions": "Build UI components using types strictly from src/types/index.ts."
+    },
+    {
+      "task_id": "TASK_02_API",
+      "target_directory": "src/api/",
+      "allowed_imports": ["src/types/index.ts"],
+      "forbidden_directories": ["src/components/"],
+      "instructions": "Build API endpoints using types strictly from src/types/index.ts."
+    }
+  ]
+}
