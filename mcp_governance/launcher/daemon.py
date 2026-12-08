@@ -107,6 +107,11 @@ class TrustedLauncher:
             os.chown(self.socket_path, -1, gid)
         except KeyError:
             logger.warning("Group 'mcp_agents' not found, socket permissions may not work correctly")
+        except OSError as exc:
+            # Partially provisioned or unprivileged context: the process cannot
+            # chown to the group. Degrade to owner-only 0660 instead of dying —
+            # a daemon that never listens locks out every proxy that trusts it.
+            logger.warning(f"Could not set socket group ownership ({exc}); continuing with owner-only permissions")
 
         self.server_socket.listen(32)
         logger.info(f"Launcher listening on {self.socket_path}")

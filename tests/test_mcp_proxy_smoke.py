@@ -4,6 +4,7 @@
 import json
 import os
 import select
+import socket
 import subprocess
 import sys
 import tempfile
@@ -47,11 +48,22 @@ class MCPProxySmokeTest(unittest.TestCase):
         )
         cls.launcher_thread.start()
 
-        deadline = time.time() + 3
-        while not os.path.exists(cls.socket_path) and time.time() < deadline:
-            time.sleep(0.02)
-        if not os.path.exists(cls.socket_path):
-            raise RuntimeError("launcher socket did not appear")
+        # Wait until the socket ACCEPTS, not merely exists: the daemon binds
+        # the file first and calls listen() after its group-ownership step, so
+        # connecting in between raises ECONNREFUSED.
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            probe.settimeout(1)
+            try:
+                probe.connect(cls.socket_path)
+            except OSError:
+                probe.close()
+                time.sleep(0.02)
+                continue
+            probe.close()
+            return
+        raise RuntimeError("launcher socket did not accept connections")
 
     @classmethod
     def tearDownClass(cls):
