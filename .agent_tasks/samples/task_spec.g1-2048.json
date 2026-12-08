@@ -1,0 +1,16 @@
+{
+  "version": "1.0",
+  "project_name": "CAT_GAMES",
+  "contract_file": "",
+  "tasks": [
+    {
+      "task_id": "G1",
+      "target_directory": "src/components/games/puzzle2048/",
+      "role": "frontend_engineer",
+      "required_files": [
+        "src/components/games/puzzle2048/index.html"
+      ],
+      "instructions": "2048 puzzle game: single self-contained index.html, inline CSS and JavaScript, arrow-key sliding tiles that merge, score display, game over state. Plain HTML/CSS/JavaScript only: no TypeScript, no contracts, no build step, no external files, no framework."
+    }
+  ]
+}
