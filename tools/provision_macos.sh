@@ -123,6 +123,29 @@ ensure_dir() {
 	fi
 }
 
+# --- ensure_launcher_keys: the daemon exits 1 without them ---
+# The launchd job runs daemon.py WITHOUT --key-dir, so as the root user it
+# reads ~/.mcp_governance (= /var/root/.mcp_governance). TrustedLauncher
+# raises "Keys not found ... Run keygen.py first" and the job exits 1 when
+# that directory is empty, so the keys must exist before the service starts.
+ROOT_KEY_DIR="/var/root/.mcp_governance"
+KEYGEN="$SCRIPT_DIR/../mcp_governance/launcher/keygen.py"
+
+ensure_launcher_keys() {
+	if [[ -f "$ROOT_KEY_DIR/launcher.key" && -f "$ROOT_KEY_DIR/launcher.pub" ]]; then
+		echo "[skip] launcher keys already present in $ROOT_KEY_DIR"
+		return 0
+	fi
+	if [[ $DRY_RUN -eq 1 ]]; then
+		echo "[plan] would generate Ed25519 launcher keys in $ROOT_KEY_DIR (keygen.py)"
+		return 0
+	fi
+	mkdir -p "$ROOT_KEY_DIR"
+	chmod 700 "$ROOT_KEY_DIR"
+	"$PYTHON" "$KEYGEN" --key-dir "$ROOT_KEY_DIR"
+	echo "[done] launcher keys generated in $ROOT_KEY_DIR"
+}
+
 # --- install_launchd: render the plist template, validate, install ---
 install_launchd() {
 	local template="$SCRIPT_DIR/launchd/mcp_governance.launchd.plist.template"
@@ -172,6 +195,9 @@ done
 echo ""
 
 ensure_dir
+echo ""
+
+ensure_launcher_keys
 echo ""
 
 install_launchd

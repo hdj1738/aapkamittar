@@ -28,6 +28,22 @@ The script validates the rendered launchd plist with `plutil -lint` before insta
 sudo launchctl bootstrap system /Library/LaunchDaemons/mcp_governance.launchd.plist
 ```
 
+The apply step also generates the daemon's Ed25519 keypair into
+`/var/root/.mcp_governance` (the keygen step the daemon requires — without it
+the job exits 1 with *"Keys not found… Run keygen.py first"*). It is skipped
+when the keys already exist, so re-running the script is safe. On a host
+provisioned before this step existed, generate them by hand and restart the
+job:
+
+```bash
+sudo .venv/bin/python mcp_governance/launcher/keygen.py --key-dir /var/root/.mcp_governance
+sudo launchctl kickstart -k system/mcp_governance
+```
+
+Then confirm the daemon is alive — `sudo launchctl list | grep mcp_governance`
+must show a PID, not `-`, and `sudo launchctl print system/mcp_governance`
+must report `state = running`.
+
 ## Where the daemon runs from
 
 The launchd job invokes the daemon directly from the checked-out kit directory
