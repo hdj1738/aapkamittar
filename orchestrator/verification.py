@@ -450,6 +450,49 @@ def check_criterion(
                 command=f"grep {', '.join(quoted)}",
             )
         needle = _clean_needle(captured)
+        # "includes sections: Overview, Hero Section, Footer" — and every other
+        # "contains X: a, b, c" list — names several literals after a colon.
+        # The capture above stops at the colon, so without this the checker
+        # greps for the bare category noun ("sections") and fails correct
+        # work that names each section as a heading.
+        list_match = re.search(
+            r"\b(?:contains?|includes?|has)\s+(?:an?\s+|the\s+)?"
+            r"[A-Za-z0-9_ \-/]{1,40}\s*:\s*(.+)",
+            text,
+        )
+        if list_match:
+            items = [
+                item.strip().strip(".\"'`")
+                for item in re.split(r",|\band\b", list_match.group(1))
+            ]
+            items = [item for item in items if len(item) >= 3]
+            if items:
+                missing = [item for item in items if item.lower() not in low]
+                found = not missing
+                return CriterionCheck(
+                    criterion, found, "met" if found else "unmet",
+                    evidence=(
+                        f"all named items present: {', '.join(items)}"
+                        if found
+                        else f"missing: {', '.join(missing)}"
+                    ),
+                    command=f"grep {', '.join(items)}",
+                )
+        if needle and re.match(
+            r"(zero|one|two|three|four|five|six|seven|eight|nine|ten|\d+)(\b|-)",
+            needle,
+        ):
+            # "a three-item menu list" trims down to the numeral: a bare count
+            # word is not a literal any file can contain, so it describes the
+            # work rather than naming it — unverified, never unmet.
+            return CriterionCheck(
+                criterion, None, "unverified",
+                evidence=(
+                    f"'{needle}' is a count, not a literal;"
+                    " no mechanical check can decide it"
+                ),
+                command="none",
+            )
         if needle and _is_prose_needle(needle):
             # "contains a short haiku about a cat" describes the file's content,
             # not a literal: no file can ever contain that exact phrase, so

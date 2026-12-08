@@ -286,5 +286,49 @@ class DescriptiveContainsTests(unittest.TestCase):
         self.assertEqual(check.kind, "unmet")
 
 
+class ColonListAndNumeralTests(unittest.TestCase):
+    """A live run failed on both shapes: "includes sections: A, B, C" grepped
+    for the bare word "sections", and "a three-item menu list" trimmed down to
+    the numeral "three". Both failed correct work on every attempt."""
+
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.tmp = self.tmpdir.name
+        self.addCleanup(self.tmpdir.cleanup)
+
+    def _write(self, body: str) -> List[str]:
+        path = os.path.join(self.tmp, "index.html")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(body)
+        return ["index.html"]
+
+    def test_colon_list_names_are_checked_individually(self):
+        files = self._write("<h1>Overview</h1><h2>Hero Section</h2><p>Footer</p>")
+        check = verification.check_criterion(
+            "Document includes sections: Overview, Hero Section, Footer",
+            workspace=self.tmp, files=files,
+        )
+        self.assertTrue(check.ok)
+        self.assertEqual(check.kind, "met")
+
+    def test_colon_list_reports_the_missing_names(self):
+        files = self._write("<h1>Overview</h1><h2>Hero Section</h2>")
+        check = verification.check_criterion(
+            "Document includes sections: Overview, Hero Section, Footer",
+            workspace=self.tmp, files=files,
+        )
+        self.assertFalse(check.ok)
+        self.assertIn("footer", check.evidence.lower())
+
+    def test_a_bare_count_word_is_not_a_literal(self):
+        files = self._write("<ul><li>tuna</li><li>salmon</li><li>cream</li></ul>")
+        check = verification.check_criterion(
+            "File contains a three-item menu list",
+            workspace=self.tmp, files=files,
+        )
+        self.assertIsNone(check.ok, "a count word must never fail correct work")
+        self.assertEqual(check.kind, "unverified")
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
