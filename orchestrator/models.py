@@ -535,6 +535,92 @@ class StructuredResult:
     payload: Any
     attempts: int
     raw_responses: List[str] = field(default_factory=list)
+    salvaged: Optional[List[str]] = field(default=None)
+
+
+def _salvage_field(
+    payload: Any,
+    errors: List[str],
+    salvage_set: Optional[set] = None,
+) -> Optional[Tuple[Any, List[str]]]:
+    """Return (payload, notes) if all errors are salvageable non-empty-string
+    errors for fields in *salvage_set*, otherwise None.
+
+    *notes* is a list of human-readable explanations of what was derived.
+    """
+    if salvage_set is None:
+        salvage_set = {"summary"}
+    # Collect only the errors that match the salvage pattern
+    salvage_errors: List[str] = []
+    non_salvage_errors: List[str] = []
+    for err in errors:
+        # Match patterns like:
+        #   QA 'summary' must be a non-empty string
+        #   audit 'summary' must be a non-empty string
+        #   'summary' must be a non-empty string
+        m = re.match(r"^(.?)'([^']+)' must be a non-empty string$", err)
+        if m is None:
+            # Also try the QA/audit prefixed forms
+            m = re.match(r"^(QA|audit) '([^']+)' must be a non-empty string$", err)
+            if m is None:
+                non_salvage_errors.append(err)
+                continue
+        field_name = m.group(2)
+        if field_name in salvage_set:
+            salvage_errors.append(err)
+        else:
+            non_salvage_errors.append(err)
+    if non_salvage_errors:
+        return None
+    # All errors are salvage errors – but we can only derive a summary from
+    # a dict payload. If the payload is not a dict, do not salvage.
+    if not isinstance(payload, dict):
+        return None
+    # All errors are salvage errors – we can synthesise the missing field.
+    return _derive_payload_from_errors(payload, salvage_errors)
+
+
+def _derive_payload_from_errors(payload: Any, salvage_errors: List[str]) -> Tuple[Any, List[str]]:
+    """Derive the missing 'summary' field from the existing payload content.
+
+    The derivation uses only what the model already returned: ``decision``,
+    ``acceptance_criteria`` (criterion + evidence), and ``findings``.
+    The result is labelled as derived, e.g.
+        "[derived] ACCEPT: present; guidelines followed"
+    and limited to 500 characters.
+
+    If *payload* is not a dict, return it unchanged with an empty notes list
+    so the caller can decide whether to salvage or not.
+    """
+    notes: List[str] = []
+    if isinstance(payload, dict):
+        decision = payload.get("decision", "")
+        criteria: List[Dict[str, Any]] = payload.get("acceptance_criteria", [])
+        findings: List[str] = payload.get("findings", [])
+
+        # Gather evidence snippets from acceptance_criteria
+        evidence_snippets: List[str] = []
+        for item in criteria:
+            ev = item.get("evidence", "")
+            if ev:
+                evidence_snippets.append(ev)
+        # Also pull from findings
+        for f in findings:
+            if f:
+                evidence_snippets.append(f)
+
+        body = "; ".join(evidence_snippets)[:500]
+        derived = f"[derived] {decision}: {body}" if body else f"[derived] {decision}"
+        notes.append(
+            f"salvaged summary from decision='{decision}' and {len(evidence_snippets)} evidence snippet(s)"
+        )
+
+        # Produce a new payload with the derived summary added
+        new_payload = dict(payload)
+        new_payload["summary"] = derived
+        return new_payload, notes
+    # Non-dict payload – cannot derive a summary; caller should not salvage.
+    return payload, notes
 
 
 def request_structured(
@@ -557,6 +643,8 @@ def request_structured(
     current_prompt = prompt
     errors: List[str] = []
     raws: List[str] = []
+    payload: Any = None  # assigned in loop; defined for salvage pass after loop
+    final_attempt = max_attempts  # capture for salvage return
 
     for attempt in range(max_attempts):
         response = router.complete(
@@ -580,6 +668,25 @@ def request_structured(
             + "\nReturn ONLY corrected JSON with no prose and no code fences."
         )
         current_prompt = prompt + correction
+
+    # ------------------------------------------------------------------
+    # Salvage pass: if the ONLY errors are "<field> must be a non-empty string"
+    # for fields in the explicit SALVAGE set, synthesise the missing field
+    # from the payload itself and return normally so the caller can proceed.
+    # ------------------------------------------------------------------
+    result = _salvage_field(payload, errors)
+    if result is not None:
+        payload, salvage_notes = result
+        # Attach the last salvage notes to the module-level for the caller
+        # to read (used in the return below).
+        global _last_salvage_notes  # type: ignore[var-annotated]
+        _last_salvage_notes = salvage_notes
+        return StructuredResult(
+            payload=payload,
+            attempts=final_attempt,
+            raw_responses=raws,
+            salvaged=_last_salvage_notes,  # type: ignore[attr-defined]
+        )
 
     raise ModelResponseError(
         f"model output failed validation after {max_attempts} attempt(s): "
