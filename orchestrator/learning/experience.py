@@ -9,6 +9,10 @@ The verdict vocabulary is ``orchestrator/reporting.py``'s, not a new one:
 ``verified_success``→SUCCESS, ``implemented_unverified``→UNVERIFIED,
 ``partial``→PARTIAL, ``failed``/``blocked``/``cancelled`` map directly, so an
 episode's outcome can always be traced to the report the user saw.
+
+Preference pairs are captured **after** a new episode is recorded, via the
+``PreferenceCurator``. The whole pass is fail-soft and respects the
+``ORCHESTRATOR_PREFERENCE_CAPTURE`` kill-switch.
 """
 
 from __future__ import annotations
@@ -197,7 +201,41 @@ class ExperienceCollector:
 
         if self.memory.episode_for_run(run_id, kind="run") is not None:
             return None
-        return self.capture(run_id)
+        episode = self.capture(run_id)
+        if episode is None:
+            return None
+        # ------------------------------------------------------------- preference capture
+        # Run a bounded, fail-soft preference-pair collection pass after a new
+        # episode has been recorded.  The kill-switch ORCHESTRATOR_PREFERENCE_CAPTURE
+        # (default True) gates the entire pass; any error is silently swallowed.
+        try:
+            from orchestrator.config import _env_bool  # local import avoids circulars
+
+            if not _env_bool("ORCHESTRATOR_PREFERENCE_CAPTURE", True):
+                return episode
+
+            from orchestrator.learning.curation import PreferenceCurator
+
+            curator = PreferenceCurator(self.memory)
+            new_pairs = curator.collect()
+
+            # Build a set of existing evidence tuples for dedupe.
+            existing_pairs = self.memory.store.preference_pairs(limit=1000)
+            existing_evidence = {tuple(p.evidence) for p in existing_pairs}
+
+            inserted = 0
+            for pair in new_pairs:
+                evidence_key = tuple(pair.evidence)
+                if evidence_key not in existing_evidence:
+                    self.memory.store.insert_preference_pair(pair)
+                    inserted += 1
+            # Log the count so callers can observe it without breaking the contract.
+            import logging as _lg
+            _lg.debug("preference_capture: inserted=%d new pairs (total now %d)", inserted, len(existing_pairs) + inserted)
+        except Exception:  # fail-soft: never let preference capture break episode capture
+            pass
+        # ------------------------------------------------------------- end preference capture
+        return episode
 
     # ------------------------------------------------------------- construction
     def _episode(

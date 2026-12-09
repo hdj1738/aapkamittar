@@ -122,6 +122,7 @@ class RuntimeConfig:
     #: Phase-4 task-success predictions are recorded only when explicitly
     #: enabled; they never enter prompts or any runtime decision.
     shadow_predictions: bool = False
+    orchestrator_preference_capture: bool = True
     #: Advisory rework caps never go below this (nor above ``max_rework``).
     cognitive_rework_floor: int = 1
     #: The cap used when the advisory engine has no better suggestion.
@@ -322,6 +323,9 @@ class RuntimeConfig:
                 "ORCHESTRATOR_COGNITIVE_ADVISORY_MODE", "off"
             ),
             shadow_predictions=_env_bool("ORCHESTRATOR_SHADOW_PREDICTIONS", False),
+            orchestrator_preference_capture=_env_bool(
+                "ORCHESTRATOR_PREFERENCE_CAPTURE", True
+            ),
         )
         config.validate()
         return config
