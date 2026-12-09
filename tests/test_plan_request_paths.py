@@ -21,6 +21,7 @@ from orchestrator.planner import (
     _check_request_path_consistency,
     _extract_request_paths,
     _fallback_plan,
+    _infer_scope_from_request,
     normalize_plan,
 )
 
@@ -263,6 +264,24 @@ class PlanLoopWiringTest(unittest.TestCase):
         # the request's own path.
         task = outcome.plan.tasks[0]
         self.assertEqual(list(task.scope), ["src/components/games/rps/index.html"])
+
+
+class ReferencePathTest(unittest.TestCase):
+    """A pattern-reference path later in the request must not hijack the deliverable."""
+
+    def test_reference_path_does_not_hijack_the_deliverable(self):
+        request = (
+            "Create a Rock Paper Scissors game at src/components/games/rps/index.html. "
+            "Pattern reference for structure and quality: "
+            "src/components/games/puzzle2048/index.html (read-only reference)."
+        )
+        self.assertEqual(
+            _infer_scope_from_request(request),
+            "src/components/games/rps/index.html",
+        )
+        paths = _extract_request_paths(request)
+        self.assertIn("src/components/games/rps/index.html", paths["file_paths"])
+        self.assertIn("src/components/games/puzzle2048/index.html", paths["file_paths"])
 
 
 if __name__ == "__main__":

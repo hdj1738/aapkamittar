@@ -235,7 +235,10 @@ def _infer_scope_from_request(request: str) -> str:
             seen.add(norm)
             ranked.append(norm)
     # Sort by length descending (most specific first), then alphabetically for stability
-    ranked.sort(key=lambda s: (-len(s), s))
+    # First-named path wins: requests name their deliverable first; anything
+    # named later is context (e.g. a pattern-reference file). Length-ranking
+    # here picked the reference file and scoped the task at the wrong path.
+    # ranked is already in first-occurrence order.
 
     if ranked:
         # Return the full path as the scope; the matching logic below will
