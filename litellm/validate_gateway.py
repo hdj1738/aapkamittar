@@ -198,6 +198,90 @@ if not any("Fallback model" in e for e in errors):
 print()
 
 # ---------------------------------------------------------------------------
+# 11. Reviewer independence: policy is declared and model ids match config
+# ---------------------------------------------------------------------------
+review_policy = routing.get("review_independence") or {}
+policy_ok = (
+    review_policy.get("enforced") is True
+    and bool(review_policy.get("reviewer_roles"))
+    and bool(review_policy.get("implementer_roles"))
+)
+if not policy_ok:
+    errors.append(
+        "routing_policy.yaml is missing an enforced review_independence block "
+        "with reviewer_roles and implementer_roles"
+    )
+    print("[FAIL] review_independence policy missing or not enforced")
+else:
+    print("[PASS] review_independence policy declared and enforced")
+
+try:
+    import importlib.util
+
+    routing_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "routing.py")
+    spec = importlib.util.spec_from_file_location("_gateway_routing", routing_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {routing_path}")
+    review_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(review_mod)
+    model_id_map = dict(getattr(review_mod, "MODEL_ID_MAP", {}))
+except Exception as exc:  # pragma: no cover - defensive
+    review_mod = None
+    model_id_map = {}
+    errors.append(f"unable to load MODEL_ID_MAP from litellm/routing.py: {exc}")
+    print(f"[FAIL] unable to load MODEL_ID_MAP: {exc}")
+
+config_by_alias = {
+    m["model_name"]: m.get("litellm_params", {}).get("model", "")
+    for m in config.get("model_list", [])
+}
+
+drift = []
+for alias, model_id in model_id_map.items():
+    configured = config_by_alias.get(alias)
+    if configured is None:
+        drift.append(f"{alias}: in routing.py but not in config model_list")
+    elif configured != model_id:
+        drift.append(f"{alias}: routing.py={model_id} config={configured}")
+
+if drift:
+    errors.append(f"MODEL_ID_MAP drift from config.yaml: {drift}")
+    print(f"[FAIL] MODEL_ID_MAP drift from config.yaml: {drift}")
+elif not model_id_map:
+    errors.append("MODEL_ID_MAP is empty; routing.py did not load")
+    print("[FAIL] MODEL_ID_MAP is empty")
+else:
+    print(f"[PASS] MODEL_ID_MAP matches config.yaml ({len(model_id_map)} aliases)")
+
+if policy_ok and model_id_map and review_mod is not None:
+    reviewers = list(review_policy.get("reviewer_roles") or [])
+    implementers = list(review_policy.get("implementer_roles") or [])
+    for reviewer in reviewers:
+        for implementer in implementers:
+            for tier in ("simple", "moderate", "complex"):
+                check = review_mod.review_independence(
+                    implementer, reviewer, tier, reviewer_complexity="critical"
+                )
+                if not check["ok"]:
+                    print(
+                        f"[WARN] {implementer}@{tier} vs {reviewer}@critical: "
+                        f"{check['reason']}"
+                    )
+                elif check["degraded"]:
+                    print(
+                        f"[INFO] {implementer}@{tier} vs {reviewer}@critical: "
+                        "different model, same provider — record human sign-off"
+                    )
+            same_tier = review_mod.review_independence(implementer, reviewer, "critical")
+            if not same_tier["ok"]:
+                print(
+                    f"[WARN] {implementer}@critical vs {reviewer}@critical: "
+                    "same model — not an independent review; implement at "
+                    "complex tier or require human sign-off"
+                )
+print()
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 print("=" * 60)

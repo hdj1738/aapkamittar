@@ -175,6 +175,27 @@ routing:
         - critical-review-fallback
 
 # ---------------------------------------------------------------------------
+# Review independence
+# ---------------------------------------------------------------------------
+# A code auditor must not review work with the same model that produced it.
+# The free tier puts every hosted alias on one provider (NVIDIA NIM), so
+# provider independence is preferred but cannot always be met; when only the
+# model can differ, the decision degrades to a recorded human sign-off instead
+# of a paid fallback. Enforced at runtime by litellm/routing.py
+# review_independence() and checked by litellm/validate_gateway.py.
+review_independence:
+  enforced: true
+  reviewer_roles:
+    - code_auditor
+  implementer_roles:
+    - frontend_engineer
+    - backend_engineer
+  require_distinct_model: true
+  require_distinct_provider: preferred
+  on_unavailable: degrade_with_human_signoff
+  fallback_to_paid: false
+
+# ---------------------------------------------------------------------------
 # Fallback behavior
 # ---------------------------------------------------------------------------
 fallback:

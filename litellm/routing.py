@@ -128,6 +128,28 @@ PROVIDER_MAP = {
 }
 
 
+# Exact upstream model behind each alias. Kept in lockstep with
+# litellm/config.yaml; litellm/validate_gateway.py fails when they drift.
+# Independence is checked on these values, not on the alias names: two aliases
+# that point at the same model are the same reviewer.
+MODEL_ID_MAP = {
+    SIMPLE_FAST: "nvidia_nim/minimaxai/minimax-m3.1-flash",
+    SIMPLE_FAST_FALLBACK: "ollama/qwen2.5-coder:7b",
+    MODERATE_STANDARD: "nvidia_nim/nvidia/nemotron-3.5-lightning-30b-a3b",
+    MODERATE_STANDARD_FALLBACK: "ollama/qwen2.5-coder:7b",
+    COMPLEX_REASONING: "nvidia_nim/mistralai/mistral-large-4-1t-a52b",
+    COMPLEX_REASONING_FALLBACK: "ollama/qwen2.5-coder:7b",
+    CRITICAL_REVIEW: "nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b",
+    CRITICAL_REVIEW_FALLBACK: "ollama/qwen2.5-coder:7b",
+}
+
+# Who must not share a model with whom (see routing_policy.yaml
+# review_independence). Independent review is a correctness gate, not a
+# performance preference.
+REVIEWER_ROLES = {"code_auditor"}
+IMPLEMENTER_ROLES = {"frontend_engineer", "backend_engineer"}
+
+
 # Environment variable map. The local Ollama provider needs no credentials.
 ENV_VAR_MAP = {
     "nvidia_nim": "NVIDIA_API_KEY",
@@ -207,6 +229,98 @@ def route_model(role: str, complexity: str) -> Optional[Dict[str, Any]]:
         "env_var": env_var,
         "fallback_chain": chain[1:],  # remaining aliases after primary
     }
+
+
+def review_independence(
+    implementer_role: str,
+    reviewer_role: str,
+    complexity: str,
+    reviewer_complexity: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Check that a reviewer is not the model that did the work.
+
+    ``reviewer_complexity`` lets a review run at a different tier than the
+    implementation (in practice review runs at ``critical``); it defaults to
+    ``complexity``.
+
+    Returns:
+    - ok: False when the reviewer and implementer resolve to the same model.
+    - same_model: True when the upstream model ids match.
+    - same_provider: True when only the provider matches (free-tier limit).
+    - degraded: True when independence rests on the model alone, so the
+      reviewing step needs a recorded human sign-off.
+    - reason: human-readable explanation for logs and handoff records.
+    """
+    result: Dict[str, Any] = {
+        "ok": False,
+        "reviewer_alias": None,
+        "implementer_alias": None,
+        "reviewer_model": None,
+        "implementer_model": None,
+        "same_model": False,
+        "same_provider": False,
+        "degraded": False,
+        "reason": "",
+    }
+
+    if not validate_role(implementer_role) or not validate_role(reviewer_role):
+        result["reason"] = "unknown_role"
+        return result
+    if not validate_complexity(complexity):
+        result["reason"] = "unknown_complexity"
+        return result
+    if reviewer_complexity is not None and not validate_complexity(reviewer_complexity):
+        result["reason"] = "unknown_reviewer_complexity"
+        return result
+
+    implementer_chain = get_model_chain(implementer_role, complexity) or []
+    reviewer_chain = get_model_chain(reviewer_role, reviewer_complexity or complexity) or []
+    if not implementer_chain or not reviewer_chain:
+        result["reason"] = "no_routing_chain"
+        return result
+
+    implementer_alias = implementer_chain[0]
+    reviewer_alias = reviewer_chain[0]
+    implementer_model = MODEL_ID_MAP.get(implementer_alias)
+    reviewer_model = MODEL_ID_MAP.get(reviewer_alias)
+
+    result.update(
+        {
+            "reviewer_alias": reviewer_alias,
+            "implementer_alias": implementer_alias,
+            "reviewer_model": reviewer_model,
+            "implementer_model": implementer_model,
+        }
+    )
+
+    if implementer_model is None or reviewer_model is None:
+        result["reason"] = "alias_missing_from_model_id_map"
+        return result
+
+    if reviewer_alias == implementer_alias or reviewer_model == implementer_model:
+        result["same_model"] = True
+        result["reason"] = (
+            f"reviewer {reviewer_alias} resolves to the implementer's model "
+            f"({reviewer_model}); independent review requires a different model"
+        )
+        return result
+
+    same_provider = get_provider(reviewer_alias) == get_provider(implementer_alias)
+    result["ok"] = True
+    result["same_provider"] = same_provider
+    result["degraded"] = same_provider
+    if same_provider:
+        result["reason"] = (
+            f"reviewer {reviewer_alias} uses a different model on the same provider "
+            f"({get_provider(reviewer_alias)}); record human sign-off for provider "
+            "independence (free tier has one hosted provider)"
+        )
+    else:
+        result["reason"] = (
+            f"reviewer {reviewer_alias} and implementer {implementer_alias} differ "
+            "in provider and model"
+        )
+    return result
 
 
 def resolve_model_with_fallback(
