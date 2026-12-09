@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Typing Test</title>
+  <style>
+    :root {
+      --bg-color: #f5f0e8;
+      --panel-bg: #ffffff;
+      --text-color: #2d3436;
+      --input-bg: #e8e4dc;
+      --correct-color: #2ecc71;
+      --wrong-color: #e74c3c;
+      --stat-color: #85929e;
+      --font-family: system-ui, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--font-family);
+      background: var(--bg-color);
+      color: var(--text-color);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
+    }
+
+    h1 {
+      margin-top: 0;
+      font-size: 2rem;
+      margin-bottom: 1rem;
+    }
+
+    .game-container {
+      background: var(--panel-bg);
+      padding: 2rem;
+      border-radius: 8px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+      max-width: 600px;
+      width: 100%;
+    }
+
+    .sentence {
+      font-size: 1.25rem;
+      line-height: 1.6;
+      margin-bottom: 2rem;
+    }
+
+    .word {
+      position: relative;
+      display: inline-block;
+    }
+
+    .word.correct {
+      color: var(--correct-color);
+    }
+
+    .word.wrong {
+      color: var(--wrong-color);
+      text-decoration: line-through;
+    }
+
+    .word.span {
+      user-select: none;
+    }
+
+    .input-wrapper {
+      margin-bottom: 1.5rem;
+    }
+
+    #typing-input {
+      width: 100%;
+      padding: 0.75rem 1rem;
+      font-size: 1rem;
+      font-family: inherit;
+      background: var(--input-bg);
+      border: 2px solid #d5d8dc;
+      border-radius: 4px;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+
+    #typing-input:focus {
+      border-color: #3498db;
+    }
+
+    .stats {
+      display: flex;
+      justify-content: space-between;
+      width: 100%;
+      margin-top: 1.5rem;
+      padding-top: 1rem;
+      border-top: 1px solid #d5d8dc;
+    }
+
+    .stat {
+      flex: 1;
+      text-align: center;
+      margin: 0 0.5rem;
+    }
+
+    .stat-label {
+      font-size: 0.75rem;
+      color: var(--stat-color);
+      margin-bottom: 0.25rem;
+      display: block;
+    }
+
+    .stat-value {
+      font-size: 1.5rem;
+      font-weight: bold;
+    }
+
+    #restart-btn {
+      margin-top: 1rem;
+      padding: 0.75rem 1.5rem;
+      font-size: 1rem;
+      background: #3498db;
+      color: white;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      font-family: inherit;
+    }
+
+    #restart-btn:hover {
+      background: #2980b9;
+    }
+
+    .instructions {
+      font-size: 0.85rem;
+      color: var(--stat-color);
+      margin-bottom: 1rem;
+      line-height: 1.4;
+    }
+  </style>
+</head>
+<body>
+  <div class="game-container">
+    <h1>Typing Test</h1>
+
+    <div class="instructions">
+      Type the sentence below as quickly and accurately as possible.<br>
+      Press Restart when you're done.
+    </div>
+
+    <div class="sentence" id="sentence"></div>
+
+    <div class="input-wrapper">
+      <input type="text" id="typing-input" autocomplete="off" spellcheck="false" placeholder="Start typing...">
+    </div>
+
+    <div class="stats">
+      <div class="stat">
+        <div class="stat-value" id="wpm">0</div>
+        <div class="stat-label">WPM</div>
+      </div>
+      <div class="stat">
+        <div class="stat-value" id="accuracy">100</div>
+        <div class="stat-label">Accuracy</div>
+      </div>
+    </div>
+
+    <button id="restart-btn">Restart</button>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const sentences = [
+        "The quick brown fox jumps over the lazy dog",
+        "Pack my box with five dozen liquor jugs",
+        "How quickly daft jumping zebras vex",
+        "Sphinx of black quartz, judge my vow",
+        "Waltz, nymph, for quick jigs vex",
+        "The five boxing wizards jump quickly",
+        "Jackdaws love my big sphinx of quartz",
+        "Medium length sentence for typing test",
+        "Practice makes perfect over time",
+        "Speed and accuracy are both important"
+      ];
+
+      const sentenceEl = document.getElementById("sentence");
+      const inputEl = document.getElementById("typing-input");
+      const restartBtn = document.getElementById("restart-btn");
+      const wpmEl = document.getElementById("wpm");
+      const accuracyEl = document.getElementById("accuracy");
+
+      let startTime = null;
+      let correctChars = 0;
+      let totalChars = 0;
+      let wrongChars = 0;
+      let currentSentence = "";
+
+      function renderSentence(sentence) {
+        const words = sentence.split(" ");
+        let html = "";
+        words.forEach((word, wi) => {
+          let chars = word.split("");
+          // Add a trailing space for all but the last word
+          if (wi < words.length - 1) chars.push(" ");
+          html += `<span class="word span" data-word-index="${wi}" spellcheck="false">`;
+          chars.forEach((ch, ci) => {
+            html += `<span class="char" data-char-index="${ci}" spellcheck="false">${ch}</span>`;
+          });
+          html += `</span>`;
+        });
+        sentenceEl.innerHTML = html;
+        // Force reflow for animation
+        sentenceEl.offsetHeight;
+        inputEl.focus();
+      }
+
+      function startNewGame() {
+        // Pick a random sentence
+        currentSentence = sentences[Math.floor(Math.random() * sentences.length)];
+        renderSentence(currentSentence);
+        inputEl.value = "";
+        correctChars = 0;
+        totalChars = 0;
+        wrongChars = 0;
+        startTime = Date.now();
+        updateStats();
+        inputEl.disabled = false;
+        inputEl.focus();
+        // Clear any previous word/class styles
+        document.querySelectorAll(".word span").forEach(s => {
+          s.classList.remove("correct", "wrong");
+        });
+      }
+
+      function updateStats() {
+        const elapsed = (Date.now() - startTime) / 1000; // seconds
+        const wpm = Math.round((correctChars / 5) / elapsed);
+        const accuracy = totalChars > 0 ? Math.round((correctChars / totalChars) * 100) : 100;
+        wpmEl.textContent = wpm === Infinity || wpm === -Infinity || isNaN(wpm) ? 0 : wpm;
+        accuracyEl.textContent = accuracy > 100 ? 100 : accuracy < 0 ? 0 : accuracy;
+      }
+
+      function handleInput(e) {
+        const typed = e.target.value;
+        const sentenceChars = currentSentence.split("");
+        const displayedChars = sentenceEl.querySelectorAll(".char");
+
+        // Only validate up to what we've rendered
+        const limit = Math.min(typed.length, displayedChars.length);
+
+        let changed = false;
+        for (let i = 0; i < limit; i++) {
+          const typedChar = typed[i];
+          const displayedChar = displayedChars[i];
+          totalChars++;
+
+          if (typedChar === displayedChar.textContent) {
+            if (!displayedChar.classList.contains("correct")) {
+              displayedChar.classList.add("correct");
+              correctChars++;
+            }
+          } else {
+            if (!displayedChar.classList.contains("wrong")) {
+              displayedChar.classList.add("wrong");
+              wrongChars++;
+            }
+          }
+          changed = true;
+        }
+
+        // If user typed beyond the sentence, still count total chars but don't mark more
+        if (typed.length > displayedChars.length) {
+          totalChars += typed.length - displayedChars.length;
+        }
+
+        updateStats();
+
+        // If all characters are typed correctly and user pressed space or the input matches
+        if (correctChars >= currentSentence.length && !inputEl.dataset.done) {
+          inputEl.dataset.done = "true";
+          setTimeout(() => {
+            alert("Completed! Great job!");
+            restartGame();
+          }, 100);
+        }
+      }
+
+      function restartGame() {
+        startNewGame();
+      }
+
+      // Event listeners
+      inputEl.addEventListener("input", handleInput);
+      restartBtn.addEventListener("click", restartGame);
+
+      // Initialize
+      startNewGame();
+    })();
+  </script>
+</body>
+</html>

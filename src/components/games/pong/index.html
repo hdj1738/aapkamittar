@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pong</title>
+  <style>
+    :root {
+      --bg-color: #1a1a2e;
+      --primary: #e94560;
+      --secondary: #f5f5f5;
+      --score-bg: #16213e;
+      --game-over-bg: rgba(0, 0, 0, 0.8);
+      --game-over-color: #fff;
+    }
+
+    body {
+      margin: 0;
+      font-family: system-ui, sans-serif;
+      background: var(--bg-color);
+      color: var(--secondary);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+    }
+
+    .score {
+      background: var(--score-bg);
+      padding: 12px 24px;
+      border-radius: 8px;
+      font-size: 1.5rem;
+      margin: 20px 0;
+    }
+
+    .game-over {
+      position: fixed;
+      inset: 0;
+      background: var(--game-over-bg);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      color: var(--game-over-color);
+      flex-direction: column;
+      gap: 1rem;
+    }
+
+    .game-over.hidden { display: none; }
+
+    canvas {
+      border: 2px solid #e94560;
+    }
+  </style>
+</head>
+<body>
+  <div class="score">Player: <span id="playerScore">0</span>  AI: <span id="aiScore">0</span></div>
+  <canvas id="canvas"></canvas>
+  <div class="game-over" id="game-over">
+    <h2 id="game-over-title">Winner</h2>
+    <p>Final Score: <span id="final-score">0</span></p>
+    <button id="restart">Play Again</button>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const canvas = document.getElementById("canvas");
+      const ctx = canvas.getContext("2d");
+      const playerScoreEl = document.getElementById("playerScore");
+      const aiScoreEl = document.getElementById("aiScore");
+      const gameOverEl = document.getElementById("game-over");
+      const finalScoreEl = document.getElementById("final-score");
+      const restartBtn = document.getElementById("restart");
+      const gameOverTitle = document.getElementById("game-over-title");
+
+      const PADDLE_WIDTH = 10;
+      const PADDLE_HEIGHT = 80;
+      const BALL_SIZE = 10;
+      const WINNING_SCORE = 11;
+
+      let playerY = canvas.height / 2 - PADDLE_HEIGHT / 2;
+      let aiY = canvas.height / 2 - PADDLE_HEIGHT / 2;
+      let ballX = canvas.width / 2;
+      let ballY = canvas.height / 2;
+      let ballVelX = 4;
+      let ballVelY = 4;
+      let playerScore = 0;
+      let aiScore = 0;
+      let gameOver = false;
+
+      function resizeCanvas() {
+        canvas.width = window.innerWidth - 40;
+        canvas.height = 400;
+      }
+      resizeCanvas();
+      window.addEventListener("resize", resizeCanvas);
+
+      // Player paddle movement with keyboard
+      let mouseY = canvas.height / 2 - PADDLE_HEIGHT / 2;
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowUp" && playerY > 0) {
+          playerY -= 20;
+        }
+        if (e.key === "ArrowDown" && playerY < canvas.height - PADDLE_HEIGHT) {
+          playerY += 20;
+        }
+      });
+
+      // AI paddle - simple tracking
+      function updateAIPaddle() {
+        const aiCenter = aiY + PADDLE_HEIGHT / 2;
+        if (aiCenter < ballY - 10) {
+          aiY += 5;
+        } else if (aiCenter > ballY + 10) {
+          aiY -= 5;
+        }
+        // Keep AI within bounds
+        if (aiY < 0) aiY = 0;
+        if (aiY > canvas.height - PADDLE_HEIGHT) aiY = canvas.height - PADDLE_HEIGHT;
+      }
+
+      // Reset ball to center
+      function resetBall() {
+        ballX = canvas.width / 2;
+        ballY = canvas.height / 2;
+        ballVelX = -ballVelX;
+        ballVelY = (Math.random() - 0.5) * 4;
+      }
+
+      // Collision detection
+      function checkPaddleCollision(paddleX, paddleY) {
+        return (
+          ballX >= paddleX &&
+          ballX <= paddleX + PADDLE_WIDTH &&
+          ballY >= paddleY &&
+          ballY <= paddleY + PADDLE_HEIGHT
+        );
+      }
+
+      // Draw everything
+      function draw() {
+        // Clear canvas
+        ctx.fillStyle = "#0d0d28";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // Draw center line
+        ctx.strokeStyle = "#333";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(canvas.width / 2, 0);
+        ctx.lineTo(canvas.width / 2, canvas.height);
+        ctx.stroke();
+
+        // Draw player paddle
+        ctx.fillStyle = "#e94560";
+        ctx.fillRect(20, playerY, PADDLE_WIDTH, PADDLE_HEIGHT);
+
+        // Draw AI paddle
+        ctx.fillStyle = "#00d4aa";
+        ctx.fillRect(canvas.width - 30, aiY, PADDLE_WIDTH, PADDLE_HEIGHT);
+
+        // Draw ball
+        ctx.fillStyle = "#fff";
+        ctx.beginPath();
+        ctx.arc(ballX, ballY, BALL_SIZE / 2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Draw scores
+        ctx.fillStyle = "#fff";
+        ctx.font = "20px system-ui";
+        ctx.textAlign = "left";
+        ctx.fillText(playerScore, canvas.width / 4, 40);
+        ctx.textAlign = "right";
+        ctx.fillText(aiScore, (canvas.width * 3) / 4, 40);
+      }
+
+      // Update game state
+      function update() {
+        if (gameOver) return;
+
+        // Move ball
+        ballX += ballVelX;
+        ballY += ballVelY;
+
+        // Wall collision (top/bottom)
+        if (ballY <= 0 || ballY >= canvas.height) {
+          ballVelY = -ballVelY;
+        }
+
+        // Paddle collision
+        if (checkPaddleCollision(20, playerY)) {
+          ballVelX = -ballVelX;
+          ballX = 30; // Prevent sticking
+        }
+        if (checkPaddleCollision(canvas.width - 30, aiY)) {
+          ballVelX = -ballVelX;
+          ballX = canvas.width - 40; // Prevent sticking
+        }
+
+        // Score points
+        if (ballX < 0) {
+          aiScore++;
+          aiScoreEl.textContent = aiScore;
+          if (aiScore >= WINNING_SCORE) {
+            gameOver = true;
+            gameOverTitle.textContent = "AI Wins!";
+            finalScoreEl.textContent = aiScore;
+            gameOverEl.classList.remove("hidden");
+          } else {
+            resetBall();
+          }
+        }
+        if (ballX > canvas.width) {
+          playerScore++;
+          playerScoreEl.textContent = playerScore;
+          if (playerScore >= WINNING_SCORE) {
+            gameOver = true;
+            gameOverTitle.textContent = "Player Wins!";
+            finalScoreEl.textContent = playerScore;
+            gameOverEl.classList.remove("hidden");
+          } else {
+            resetBall();
+          }
+        }
+
+        updateAIPaddle();
+      }
+
+      // Game loop
+      let lastTime = 0;
+      function tick(timestamp) {
+        update();
+        draw();
+        if (!gameOver) {
+          requestAnimationFrame(tick);
+        }
+      }
+      requestAnimationFrame(tick);
+
+      // Game over restart
+      function restartGame() {
+        playerScore = 0;
+        aiScore = 0;
+        playerScoreEl.textContent = "0";
+        aiScoreEl.textContent = "0";
+        gameOver = false;
+        gameOverEl.classList.add("hidden");
+        resetBall();
+      }
+
+      restartBtn.addEventListener("click", restartGame);
+
+      // Initial draw
+      draw();
+    })();
+  </script>
+</body>
+</html>

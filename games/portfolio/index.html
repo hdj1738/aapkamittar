@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Game Portfolio</title>
+  <style>
+    :root {
+      --bg-color: #f5f0e8;
+      --card-bg: #ffffff;
+      --border-color: #d5d8dc;
+      --link-color: #3498db;
+      --name-color: #2c3e50;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: system-ui, sans-serif;
+      background: var(--bg-color);
+      color: #2c3e50;
+      min-height: 100vh;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      padding: 2rem;
+      gap: 2rem;
+    }
+
+    h1 {
+      margin-top: 0;
+      text-align: center;
+      width: 100%;
+      margin-bottom: 2rem;
+      font-size: 2rem;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+      gap: 1.5rem;
+      max-width: 1000px;
+      width: 100%;
+    }
+
+    .card {
+      background: var(--card-bg);
+      border: 2px solid var(--border-color);
+      border-radius: 8px;
+      padding: 1.5rem;
+      text-align: center;
+      transition: transform 0.2s, box-shadow 0.2s;
+      width: 100%;
+    }
+
+    .card:hover {
+      transform: translateY(-4px);
+      box-shadow: 0 8px 16px rgba(0,0,0,0.1);
+    }
+
+    .card-title {
+      font-size: 1.25rem;
+      margin-bottom: 0.5rem;
+      color: var(--name-color);
+    }
+
+    .card-desc {
+      font-size: 0.85rem;
+      color: #7f8c8d;
+      margin-bottom: 1rem;
+      min-height: 3.4rem;
+    }
+
+    .card-link {
+      display: inline-block;
+      padding: 0.5rem 1rem;
+      background: var(--link-color);
+      color: white;
+      border-radius: 4px;
+      text-decoration: none;
+      font-size: 0.9rem;
+      transition: background 0.2s;
+    }
+
+    .card-link:hover {
+      background: #2980b9;
+    }
+
+    .no-games {
+      text-align: center;
+      color: #7f8c8d;
+      padding: 2rem;
+    }
+  </style>
+</head>
+<body>
+  <h1>Game Portfolio</h1>
+
+  <div class="grid">
+    <div class="card">
+      <div class="card-title">Puzzle 2048</div>
+      <div class="card-desc">Slide tiles to combine numbers and reach 2048</div>
+      <a class="card-link" href="../src/components/games/puzzle2048/index.html">Play</a>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Snake</div>
+      <div class="card-desc">Control the snake to eat food and grow longer</div>
+      <a class="card-link" href="../src/components/games/snake/index.html">Play</a>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Pong</div>
+      <div class="card-desc">Classic paddle game - hit the ball and score points</div>
+      <a class="card-link" href="../src/components/games/pong/index.html">Play</a>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Breakout</div>
+      <div class="card-desc">Break bricks with a bouncing ball and paddle</div>
+      <a class="card-link" href="../src/components/games/breakout/index.html">Play</a>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Mole</div>
+      <div class="card-desc">Whack moles as they pop up on a 3x3 grid</div>
+      <a class="card-link" href="../src/components/games/mole/index.html">Play</a>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Typing Test</div>
+      <div class="card-desc">Type displayed sentences to test speed and accuracy</div>
+      <a class="card-link" href="../src/components/games/typing/index.html">Play</a>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Memory Match</div>
+      <div class="card-desc">Flip pairs of cards to find matching emojis</div>
+      <a class="card-link" href="../src/components/games/memory/index.html">Play</a>
+    </div>
+  </div>
+</body>
+</html>

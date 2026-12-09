@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Simon Says</title>
+<style>
+  body{font-family:Arial,sans-serif;text-align:center;background:#222;color:#fff;margin:0;padding:0;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;}
+  #game{display:grid;grid-template-columns:1fr 1fr;gap:10px;width:200px;margin:20px auto;}
+  .btn{width:90px;height:90px;border:none;border-radius:10px;cursor:pointer;opacity:0.8;transition:opacity 0.2s,transform 0.2s;}
+  .btn:active{transform:scale(0.95);}
+  .red{background:#ff4d4d;}
+  .green{background:#4dff4d;}
+  .blue{background:#4d4dff;}
+  .yellow{background:#ffff4d;}
+  .active{opacity:1;}
+  #status{margin-top:20px;font-size:1.2em;}
+  #restart{margin-top:10px;padding:5px 10px;font-size:1em;display:none;}
+</style>
+</head>
+<body>
+<h1>Simon Says</h1>
+<div id="game">
+  <button class="btn red" data-color="red"></button>
+  <button class="btn green" data-color="green"></button>
+  <button class="btn blue" data-color="blue"></button>
+  <button class="btn yellow" data-color="yellow"></button>
+</div>
+<div id="status">Round: 0</div>
+<button id="restart">Restart</button>
+<script>
+const colors = ['red','green','blue','yellow'];
+let sequence = [];
+let playerIndex = 0;
+let round = 0;
+let acceptingInput = false;
+let timeoutId;
+const buttons = document.querySelectorAll('.btn');
+const statusEl = document.getElementById('status');
+const restartBtn = document.getElementById('restart');
+
+function sleep(ms){return new Promise(r=>setTimeout(r,ms));}
+
+async function playSequence(){
+  acceptingInput = false;
+  for(const color of sequence){
+    const btn = document.querySelector(`.btn[data-color="${color}"]`);
+    btn.classList.add('active');
+    await sleep(500);
+    btn.classList.remove('active');
+    await sleep(250);
+  }
+  acceptingInput = true;
+  startTimeout();
+}
+
+function startTimeout(){
+  clearTimeout(timeoutId);
+  timeoutId = setTimeout(()=>{endGame('Timeout!');},5000);
+}
+
+function endGame(msg){
+  acceptingInput = false;
+  statusEl.textContent = msg + ' Final round: ' + round;
+  restartBtn.style.display = 'inline-block';
+}
+
+function addRound(){
+  round++;
+  statusEl.textContent = 'Round: ' + round;
+  sequence.push(colors[Math.floor(Math.random()*4)]);
+  playerIndex = 0;
+  playSequence();
+}
+
+buttons.forEach(btn=>{
+  btn.addEventListener('click',()=>{
+    if(!acceptingInput) return;
+    const color = btn.dataset.color;
+    btn.classList.add('active');
+    setTimeout(()=>btn.classList.remove('active'),200);
+    if(color===sequence[playerIndex]){
+      playerIndex++;
+      if(playerIndex===sequence.length){
+        clearTimeout(timeoutId);
+        setTimeout(addRound,1000);
+      }
+    }else{
+      endGame('Wrong!');
+    }
+  });
+});
+
+restartBtn.addEventListener('click',()=>{
+  sequence=[];round=0;playerIndex=0;acceptingInput=false;statusEl.textContent='Round: 0';restartBtn.style.display='none';addRound();
+});
+
+// start first round
+addRound();
+</script>
+</body>
+</html>

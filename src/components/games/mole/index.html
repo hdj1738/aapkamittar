@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mole</title>
+  <style>
+    :root {
+      --hole-size: 80px;
+      --gap: 8px;
+      --bg-color: #2c3e50;
+      --color: #ecf0f1;
+      --mole-color: #2c3e50;
+      --mole-visible-color: #e74c3c;
+      --score-bg: #f9f6f2;
+      --timer-bg: rgba(0,0,0,0.7);
+      --timer-color: #fff;
+      --game-over-bg: rgba(0,0,0,0.9);
+      --game-over-color: #fff;
+    }
+
+    body {
+      margin: 0;
+      font-family: system-ui, sans-serif;
+      background: var(--bg-color);
+      color: var(--color);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+    }
+
+    .ui {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.5rem;
+      margin-top: 1rem;
+    }
+
+    .score {
+      background: var(--score-bg);
+      padding: 0.5rem 1rem;
+      border-radius: 4px;
+      font-size: 1.2rem;
+    }
+
+    .timer {
+      background: var(--timer-bg);
+      padding: 0.5rem 1rem;
+      border-radius: 4px;
+      font-size: 1.2rem;
+      color: var(--timer-color);
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: var(--gap);
+      padding: var(--gap);
+      background: #34495e;
+      border-radius: 8px;
+      justify-content: center;
+    }
+
+    .hole {
+      position: relative;
+      width: var(--hole-size);
+      height: var(--hole-size);
+      background: var(--mole-color);
+      border-radius: 50%;
+    }
+
+    .mole {
+      position: absolute;
+      bottom: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 30px;
+      height: 30px;
+      background: var(--mole-visible-color);
+      border-radius: 50%;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      font-size: 1rem;
+      font-weight: bold;
+      color: white;
+    }
+
+    .mole.up { display: flex; }
+
+    .game-over {
+      position: fixed;
+      inset: 0;
+      background: var(--game-over-bg);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      color: var(--game-over-color);
+    }
+
+    .game-over.hidden { display: none; }
+  </style>
+</head>
+<body>
+
+  <div class="ui">
+    <div class="score">Score: <span id="score">0</span></div>
+    <div class="timer">Time: <span id="timer">30</span></div>
+  </div>
+
+  <div class="grid" id="grid"></div>
+  <div class="game-over" id="game-over">
+    <h2>Game Over</h2>
+    <p>Final Score: <span id="final-score">0</span></p>
+    <button id="restart">Restart</button>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const gridEl = document.getElementById("grid");
+      const scoreEl = document.getElementById("score");
+      const timerEl = document.getElementById("timer");
+      const restartBtn = document.getElementById("restart");
+      const gameOverEl = document.getElementById("game-over");
+      const scoreDisplay = document.getElementById("final-score");
+
+      // Game constants
+      const TOTAL_TIME = 30; // seconds
+      const MOLE_DURATION_MIN = 500;
+      const MOLE_DURATION_MAX = 1500;
+      const WHACK_POINTS = 1;
+
+      // State
+      let state = {
+        score: 0,
+        timeLeft: TOTAL_TIME,
+        moleTimer: null,
+        gameOver: false,
+        intervalId: null,
+      };
+
+      // Create 3x3 grid of holes
+      function createGrid() {
+        for (let r = 0; r < 3; r++) {
+          for (let c = 0; c < 3; c++) {
+            const hole = document.createElement("div");
+            hole.className = "hole";
+            hole.dataset.row = r;
+            hole.dataset.col = c;
+            gridEl.appendChild(hole);
+          }
+        }
+      }
+
+      // Show mole at random hole
+      function showMole() {
+        const holes = gridEl.querySelectorAll(".hole");
+        // Hide any visible mole first
+        document.querySelectorAll(".mole.up").forEach(m => m.classList.remove("up"));
+
+        // Choose random hole
+        const randomIdx = Math.floor(Math.random() * holes.length);
+        const hole = holes[randomIdx];
+
+        // Create mole element if not exists
+        let mole = hole.querySelector(".mole");
+        if (!mole) {
+          mole = document.createElement("div");
+          mole.className = "mole";
+          mole.textContent = "WHACK!";
+          hole.appendChild(mole);
+        }
+        mole.classList.add("up");
+
+        // Hide after random duration
+        const duration = Math.random() * (MOLE_DURATION_MAX - MOLE_DURATION_MIN) + MOLE_DURATION_MIN;
+        clearTimeout(state.moleTimer);
+        state.moleTimer = setTimeout(() => {
+          mole.classList.remove("up");
+          showMole();
+        }, duration);
+      }
+
+      // Whack mole
+      function whackMole(e) {
+        if (state.gameOver || !e.target.classList.contains("mole")) return;
+        e.target.classList.remove("up");
+        state.score += WHACK_POINTS;
+        scoreEl.textContent = state.score;
+      }
+
+      // Countdown timer
+      function startTimer() {
+        state.intervalId = setInterval(() => {
+          state.timeLeft--;
+          timerEl.textContent = state.timeLeft;
+          if (state.timeLeft <= 0) {
+            endGame();
+          }
+        }, 1000);
+      }
+
+      // End game
+      function endGame() {
+        clearInterval(state.intervalId);
+        state.gameOver = true;
+        clearTimeout(state.moleTimer);
+        document.querySelectorAll(".mole.up").forEach(m => m.classList.remove("up"));
+        gameOverEl.classList.remove("hidden");
+        scoreDisplay.textContent = state.score;
+      }
+
+      // Restart
+      restartBtn.addEventListener("click", () => {
+        clearInterval(state.intervalId);
+        clearTimeout(state.moleTimer);
+        state = {
+          score: 0,
+          timeLeft: TOTAL_TIME,
+          gameOver: false,
+        };
+        scoreEl.textContent = "0";
+        timerEl.textContent = TOTAL_TIME;
+        gameOverEl.classList.add("hidden");
+        // Recreate grid
+        gridEl.innerHTML = "";
+        createGrid();
+        startTimer();
+      });
+
+      // Initialize
+      createGrid();
+      startTimer();
+      showMole();
+
+      // Click handler
+      gridEl.addEventListener("click", whackMole);
+
+    })();
+  </script>
+</body>
+</html>
