@@ -12,7 +12,7 @@ import unittest
 # Guard: skip the whole module if Flask is not importable
 FLASK_AVAILABLE = False
 try:  # pragma: no cover
-    from flask import Flask  # type: ignore
+    from flask import Flask  # type: ignore  # noqa: F401 - availability probe
     FLASK_AVAILABLE = True
 except ImportError:  # pragma: no cover
     pass
@@ -23,7 +23,7 @@ class TestAuthLogin(unittest.TestCase):
     """Tests for the /login endpoint of the auth blueprint."""
 
     def setUp(self) -> None:  # type: ignore[override]
-        from flask import Flask, jsonify, request, Blueprint  # type: ignore
+        from flask import Blueprint, Flask, jsonify, request  # type: ignore
 
         # Recreate the exact same blueprint as src/api/auth/auth.py
         _USERS = {

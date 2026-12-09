@@ -1,0 +1,79 @@
+{
+  "version": "1.0",
+  "project_name": "CAT_SUPERVISED_CAMPAIGN_2026_12_08",
+  "contract_file": "docs/superpowers/specs/2026-12-08-supervised-campaign-design.md",
+  "tasks": [
+    {
+      "task_id": "CAMP-01",
+      "target_directory": "tools/",
+      "allowed_imports": ["orchestrator.learning", "sqlite3", "argparse", "json", "dataclasses"],
+      "forbidden_directories": ["orchestrator/", "src/", "docs/", "mcp_governance/", "litellm/"],
+      "required_files": ["tools/calibration_report.py", "tests/test_calibration_report.py"],
+      "types_to_implement": [],
+      "instructions": "Calibration report over the shadow predictions recorded in .orchestrator/learning.db (read-only). tools/calibration_report.py prints, per subtask class and overall: prediction count, accuracy, brier score, and calibration-by-bin (predicted vs observed). tests/test_calibration_report.py must build a temporary synthetic DB, not depend on the real workspace DB. Run against the real DB and paste measured numbers in the handoff. No model calls, no writes to .orchestrator/."
+    },
+    {
+      "task_id": "CAMP-02",
+      "target_directory": "docs/",
+      "allowed_imports": [],
+      "forbidden_directories": ["orchestrator/", "src/", "tools/", "tests/", "mcp_governance/", "litellm/", ".agent_tasks/"],
+      "required_files": ["docs/planner-reliability-2026-12-08.md"],
+      "types_to_implement": [],
+      "instructions": "Measurement only. Read run records/events in .orchestrator/ (reports, logs) and orchestrator/ source read-only. Write docs/planner-reliability-2026-12-08.md: every recorded run verdict, failures classified into planner-variance classes with quoted evidence per class, counts, and a ranked list. No planner code changes. No fixes proposed beyond one line each."
+    },
+    {
+      "task_id": "CAMP-03",
+      "target_directory": "src/components/games/snake/",
+      "allowed_imports": [],
+      "forbidden_directories": ["src/components/games/pong/", "src/components/games/breakout/", "src/components/games/mole/", "src/components/games/typing/", "src/components/games/memory/", "src/components/games/puzzle2048/", "games/", "tools/", "tests/", "docs/", "orchestrator/", "src/types/"],
+      "required_files": ["src/components/games/snake/index.html"],
+      "types_to_implement": [],
+      "instructions": "Snake game per docs/prd_snake.md. Pattern reference: src/components/games/puzzle2048/index.html. Single self-contained index.html, inline CSS+JS, no external files, no framework, no TypeScript. Score display, game-over state with restart. Verify JS syntax with node --check on the extracted script."
+    },
+    {
+      "task_id": "CAMP-04",
+      "target_directory": "src/components/games/pong/",
+      "allowed_imports": [],
+      "forbidden_directories": ["src/components/games/snake/", "src/components/games/breakout/", "src/components/games/mole/", "src/components/games/typing/", "src/components/games/memory/", "src/components/games/puzzle2048/", "games/", "tools/", "tests/", "docs/", "orchestrator/", "src/types/"],
+      "required_files": ["src/components/games/pong/index.html"],
+      "types_to_implement": [],
+      "instructions": "Pong as the canonical classic (no PRD; my call, approved as batch). Pattern reference: src/components/games/puzzle2048/index.html. Player paddle vs simple AI paddle, ball, score to 11, game-over state with restart. Single self-contained index.html, inline CSS+JS, no external files. node --check the extracted JS."
+    },
+    {
+      "task_id": "CAMP-05",
+      "target_directory": "src/components/games/breakout/",
+      "allowed_imports": [],
+      "forbidden_directories": ["src/components/games/snake/", "src/components/games/pong/", "src/components/games/mole/", "src/components/games/typing/", "src/components/games/memory/", "src/components/games/puzzle2048/", "games/", "tools/", "tests/", "docs/", "orchestrator/", "src/types/"],
+      "required_files": ["src/components/games/breakout/index.html"],
+      "types_to_implement": [],
+      "instructions": "Breakout per docs/PRD_breakout_game.md. Pattern reference: src/components/games/puzzle2048/index.html. Paddle + ball + breakable brick rows, lives, score, win and game-over states. Single self-contained index.html, inline CSS+JS. node --check the extracted JS."
+    },
+    {
+      "task_id": "CAMP-06",
+      "target_directory": "src/components/games/mole/",
+      "allowed_imports": [],
+      "forbidden_directories": ["src/components/games/snake/", "src/components/games/pong/", "src/components/games/breakout/", "src/components/games/typing/", "src/components/games/memory/", "src/components/games/puzzle2048/", "games/", "tools/", "tests/", "docs/", "orchestrator/", "src/types/"],
+      "required_files": ["src/components/games/mole/index.html"],
+      "types_to_implement": [],
+      "instructions": "Whack-a-mole as the canonical classic (no PRD; my call, approved as batch). 3x3 grid, mole pops up at random holes, click/tap to whack, 30-second timer, score, game-over state with restart. Single self-contained index.html, inline CSS+JS. node --check the extracted JS."
+    },
+    {
+      "task_id": "CAMP-07",
+      "target_directory": "src/components/games/typing/",
+      "allowed_imports": [],
+      "forbidden_directories": ["src/components/games/snake/", "src/components/games/pong/", "src/components/games/breakout/", "src/components/games/mole/", "src/components/games/memory/", "src/components/games/puzzle2048/", "games/", "tools/", "tests/", "docs/", "orchestrator/", "src/types/"],
+      "required_files": ["src/components/games/typing/index.html"],
+      "types_to_implement": [],
+      "instructions": "Typing speed test as the canonical classic (no PRD; my call, approved as batch). Sentence/word stream shown, typed input compared live, WPM and accuracy displayed, completion state with restart. Single self-contained index.html, inline CSS+JS. node --check the extracted JS."
+    },
+    {
+      "task_id": "CAMP-08",
+      "target_directory": "src/components/games/memory/",
+      "allowed_imports": [],
+      "forbidden_directories": ["src/components/games/snake/", "src/components/games/pong/", "src/components/games/breakout/", "src/components/games/mole/", "src/components/games/typing/", "src/components/games/puzzle2048/", "games/", "tools/", "tests/", "docs/", "orchestrator/", "src/types/"],
+      "required_files": ["src/components/games/memory/index.html", "games/portfolio/index.html"],
+      "types_to_implement": [],
+      "instructions": "Two deliverables. (1) Memory match game as the canonical classic (no PRD; my call, approved as batch): grid of face-down cards, flip pairs, match logic, move counter, win state; plain HTML/CSS/JS replacement for the placeholder index.html (do not touch MemoryGame.tsx). (2) games/portfolio/index.html: replace the stray duplicate 2048 with a real portfolio page linking every finished game (../src/components/games/<name>/index.html relative links, since portfolio is served from repo root with the games dir). Also delete the two stray duplicate 2048 files ONLY after hash-verifying they duplicate src/components/games/puzzle2048/index.html: games/portfolio/index.html is replaced by the portfolio (same path), and src/components/index.html is deleted if hash-equal. node --check all new JS."
+    }
+  ]
+}
