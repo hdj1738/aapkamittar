@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -1584,10 +1585,7 @@ class Supervisor:
                     if rework_count > 0:
                         rejects = self._rejected_handoffs.get((run_id, task_id), [])
                         if rejects:
-                            capture = getattr(
-                                getattr(self.config, "orchestrator_preference_capture", True),
-                                True,
-                            )
+                            capture = getattr(self.config, "orchestrator_preference_capture", True)
                             if capture:
                                 pairs = build_rework_pairs(
                                     run_id=run_id,
@@ -2283,6 +2281,34 @@ class Supervisor:
 
     # ---------------------------------------------------------------- decisions
     def _decide(
+        self,
+        run_id: str,
+        task: Dict[str, Any],
+        handoff: Dict[str, Any],
+        qa: Dict[str, Any],
+        audit: Dict[str, Any],
+        tests: Sequence[TestRun],
+        scope_violations: Sequence[str],
+        log: EventLog,
+    ) -> Dict[str, Any]:
+        """Decide a task's outcome, tracking rejected attempts for pair capture.
+
+        Every rejection path returns through here, so the rejected handoff is
+        tracked in exactly one place; the ACCEPT path pairs it with the
+        accepted attempt.
+        """
+        outcome = self._decide_raw(
+            run_id, task, handoff, qa, audit, tests, scope_violations, log
+        )
+        if outcome.get("decision") in ("REQUEST_REWORK", "REJECT"):
+            with contextlib.suppress(Exception):
+                # tracking must never change the outcome
+                self._track_rejected_handoff(
+                    run_id, task.get("task_id", ""), task, log
+                )
+        return outcome
+
+    def _decide_raw(
         self,
         run_id: str,
         task: Dict[str, Any],
