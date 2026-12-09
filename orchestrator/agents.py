@@ -28,7 +28,7 @@ from .contracts import (
     ROLES,
 )
 from .errors import ConfigurationError
-from .models import ModelResponse, ModelRouter
+from .models import ModelResponse, ModelRouter, extract_json
 
 ROLE_DUTIES: Dict[str, str] = {
     "orchestrator": (
@@ -282,6 +282,82 @@ class WorkerBrief:
     user_task: str = ""
 
 
+def complete_json_with_retry(
+    router: ModelRouter,
+    *,
+    role: str,
+    purpose: str,
+    system: str,
+    prompt: str,
+    max_tokens: int,
+) -> ModelResponse:
+    """Call router.complete with bounded JSON extraction and escalation.
+
+    Policy:
+    - Attempt 1: normal call. If JSON parses → return (attempts=1, escalated=False).
+    - Attempt 2: same tier with correction prompt. If JSON parses → return
+      (attempts=2, escalated=False).
+    - Attempt 3: escalated with complexity="complex". If JSON parses → return
+      (attempts=3, escalated=True).
+    - All fail → return last response unchanged (rework flow takes over).
+    - Metadata (_json_attempts, _json_escalated) is attached to the returned
+      ModelResponse for visibility.
+    """
+
+    correction = "\n\nYour previous response was not valid JSON. Return exactly one JSON object matching the handoff schema, no prose."
+
+    # Attempt 1: normal call
+    response1 = router.complete(
+        role=role,
+        purpose=purpose,
+        system=system,
+        prompt=prompt,
+        temperature=0.1,
+        max_tokens=max_tokens,
+    )
+    parsed, _ = extract_json(response1.text)
+    if parsed is not None:
+        response1.meta["_json_attempts"] = 1
+        response1.meta["_json_escalated"] = False
+        return response1
+
+    # Attempt 2: same tier with correction prompt
+    response2 = router.complete(
+        role=role,
+        purpose=purpose,
+        system=system,
+        prompt=prompt + correction,
+        temperature=0.1,
+        max_tokens=max_tokens,
+    )
+    parsed, _ = extract_json(response2.text)
+    if parsed is not None:
+        response2.meta["_json_attempts"] = 2
+        response2.meta["_json_escalated"] = False
+        return response2
+
+    # Attempt 3: escalated with complexity="complex"
+    response3 = router.complete(
+        role=role,
+        purpose=purpose,
+        system=system,
+        prompt=prompt + correction,
+        temperature=0.1,
+        max_tokens=max_tokens,
+        complexity="complex",
+    )
+    parsed, _ = extract_json(response3.text)
+    if parsed is not None:
+        response3.meta["_json_attempts"] = 3
+        response3.meta["_json_escalated"] = True
+        return response3
+
+    # All three failed — return last response unchanged
+    response3.meta["_json_attempts"] = 3
+    response3.meta["_json_escalated"] = True
+    return response3
+
+
 class Dispatcher:
     """Build role-specific requests and invoke the configured model backend."""
 
@@ -469,12 +545,12 @@ class Dispatcher:
                 + "; ".join(problem.message() for problem in problems),
                 detail={"role": brief.role, "task_id": brief.task_id},
             )
-        return self.router.complete(
+        return complete_json_with_retry(
+            self.router,
             role=brief.role,
             purpose="worker",
             system=self.system_prompt(brief.role),
             prompt=self.worker_prompt(brief, context_render),
-            temperature=0.1,
             max_tokens=4096,
         )
 

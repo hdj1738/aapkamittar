@@ -371,8 +371,10 @@ class ModelRouter:
         prompt: str,
         temperature: float = 0.1,
         max_tokens: int = 4096,
+        complexity: Optional[str] = None,
     ) -> ModelResponse:
-        complexity = infer_complexity(purpose)
+        if complexity is None:
+            complexity = infer_complexity(purpose)
         chain = self.alias_chain(role, complexity)
         last_error: Optional[OrchestratorError] = None
 
