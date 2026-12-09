@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Rock Paper Scissors</title>
+<style>
+  body{font-family:Arial,sans-serif;text-align:center;margin:0;padding:20px;background:#f0f0f0;}
+  h1{margin-bottom:10px;}
+  .choices button{margin:5px;padding:10px 20px;font-size:16px;}
+  .score{margin-top:20px;font-size:18px;}
+  .game-over{margin-top:20px;font-size:20px;color:#d00;}
+  .restart{margin-top:10px;padding:8px 16px;font-size:16px;}
+</style>
+</head>
+<body>
+<h1>Rock Paper Scissors</h1>
+<div class="choices">
+  <button data-choice="rock">Rock</button>
+  <button data-choice="paper">Paper</button>
+  <button data-choice="scissors">Scissors</button>
+</div>
+<div class="score">
+  Wins: <span id="wins">0</span> | Losses: <span id="losses">0</span> | Draws: <span id="draws">0</span>
+</div>
+<div class="game-over" id="gameOver" style="display:none;"></div>
+<button class="restart" id="restart" style="display:none;">Restart Game</button>
+<script>
+  const choices = ['rock','paper','scissors'];
+  const winMap = {rock:'scissors',paper:'rock',scissors:'paper'};
+  let wins=0,losses=0,draws=0;
+  const winsEl=document.getElementById('wins');
+  const lossesEl=document.getElementById('losses');
+  const drawsEl=document.getElementById('draws');
+  const gameOverEl=document.getElementById('gameOver');
+  const restartBtn=document.getElementById('restart');
+
+  function computerChoice(){return choices[Math.floor(Math.random()*choices.length)];}
+  function playRound(player){
+    const comp=computerChoice();
+    if(player===comp){draws++;drawsEl.textContent=draws;return 'draw';}
+    if(winMap[player]===comp){wins++;winsEl.textContent=wins;return 'win';}
+    losses++;lossesEl.textContent=losses;return 'lose';
+  }
+  function checkGameOver(){
+    if(wins===5||losses===5){
+      gameOverEl.style.display='block';
+      gameOverEl.textContent=(wins===5?'You win!':'You lose!');
+      restartBtn.style.display='inline-block';
+      document.querySelectorAll('.choices button').forEach(b=>b.disabled=true);
+    }
+  }
+  document.querySelectorAll('.choices button').forEach(btn=>{
+    btn.addEventListener('click',()=>{playRound(btn.dataset.choice);checkGameOver();});
+  });
+  restartBtn.addEventListener('click',()=>{wins=losses=draws=0;winsEl.textContent='0';lossesEl.textContent='0';drawsEl.textContent='0';gameOverEl.style.display='none';restartBtn.style.display='none';document.querySelectorAll('.choices button').forEach(b=>b.disabled=false);});
+</script>
+</body>
+</html>

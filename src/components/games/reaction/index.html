@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Reaction Timer Game</title>
+<style>
+  body {font-family: Arial, sans-serif; text-align: center; margin-top: 50px;}
+  #playArea {width: 200px; height: 200px; margin: 0 auto; background-color: #ccc; cursor: pointer;}
+  #stats {margin-top: 20px;}
+  button {margin-top: 10px; padding: 5px 10px;}
+</style>
+</head>
+<body>
+<h1>Reaction Timer</h1>
+<div id="playArea"></div>
+<div id="stats">
+  <p>Last Time: <span id="lastTime">-</span> ms</p>
+  <p>Best Time: <span id="bestTime">-</span> ms</p>
+  <p>Attempts: <span id="attempts">0</span></p>
+  <p id="message"></p>
+</div>
+<button id="restart">Restart</button>
+<script>
+  const playArea = document.getElementById('playArea');
+  const lastTimeEl = document.getElementById('lastTime');
+  const bestTimeEl = document.getElementById('bestTime');
+  const attemptsEl = document.getElementById('attempts');
+  const messageEl = document.getElementById('message');
+  const restartBtn = document.getElementById('restart');
+
+  let startTime = 0;
+  let timeoutId = null;
+  let attempts = 0;
+  let bestTime = null;
+
+  function resetGame() {
+    clearTimeout(timeoutId);
+    playArea.style.backgroundColor = '#ccc';
+    messageEl.textContent = '';
+    startTime = 0;
+    attemptsEl.textContent = attempts;
+    lastTimeEl.textContent = '-';
+    bestTimeEl.textContent = bestTime !== null ? bestTime : '-';
+    scheduleColorChange();
+  }
+
+  function scheduleColorChange() {
+    const delay = 1000 + Math.random() * 2000; // 1-3 seconds
+    timeoutId = setTimeout(() => {
+      playArea.style.backgroundColor = 'green';
+      startTime = performance.now();
+    }, delay);
+  }
+
+  playArea.addEventListener('click', () => {
+    if (startTime === 0) {
+      // false start
+      messageEl.textContent = 'False start! Wait for green.';
+      return;
+    }
+    const reaction = performance.now() - startTime;
+    attempts++;
+    attemptsEl.textContent = attempts;
+    lastTimeEl.textContent = Math.round(reaction);
+    if (bestTime === null || reaction < bestTime) {
+      bestTime = reaction;
+      bestTimeEl.textContent = Math.round(bestTime);
+    }
+    messageEl.textContent = 'Good job!';
+    startTime = 0;
+    scheduleColorChange();
+  });
+
+  restartBtn.addEventListener('click', () => {
+    attempts = 0;
+    bestTime = null;
+    resetGame();
+  });
+
+  // Initialize
+  resetGame();
+</script>
+</body>
+</html>
