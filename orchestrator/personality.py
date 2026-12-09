@@ -75,6 +75,8 @@ def closing_line(
         parts.append(f"{label} is blocked — inspect it before starting a new run")
     elif state == "FAILED":
         parts.append(f"{label} failed")
+    elif state == "COMPLETED_WITH_FAILURES":
+        parts.append(f"{label} completed with limitations")
     else:
         parts.append(f"{label} is {state.lower() or 'in an unknown state'}")
     if verdict:

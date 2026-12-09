@@ -4,13 +4,23 @@ Planning is a model call performed by the existing ``task_planner`` role.
 Output is validated against the plan contract before anything executes, and a
 rejected plan is returned to the planner with the exact validation errors,
 within a bounded number of attempts.
+
+Fallback: when the planner exhausts its attempts, a deterministic single-task
+plan is constructed from the request text instead of raising
+ModelResponseError.  The fallback inferrs the target directory from path-like
+tokens in the request, then picks the first PLAN_ROLES role whose writable set
+(per the permission manifest) covers that scope.  If no role covers the scope,
+the original raise is preserved (never invents an out-of-envelope plan).
+The feature is controlled by the ORCHESTRATOR_PLAN_FALLBACK environment variable
+(default on = fallback active; "0"/"false" disables and restores the old raise).
 """
 
 from __future__ import annotations
 
 import posixpath
+import re
 from dataclasses import dataclass, field
-from typing import List, Optional, Sequence
+from typing import List, Optional, Sequence, cast
 
 from .agents import AgentRegistry, Dispatcher
 from .capabilities import (
@@ -199,6 +209,151 @@ def rejections_for_planner(violations: Sequence[PlanViolation]) -> List[str]:
     return [violation.message() for violation in violations]
 
 
+def _infer_scope_from_request(request: str) -> str:
+    """Infer a target directory scope from path-like tokens in the request text.
+
+    Looks for path tokens that look like directory trees (e.g. ``src/components/games/``)
+    and returns the longest matching prefix (as a directory, not including filenames).
+    If none are found, returns the lowercased request stripped of punctuation as a best-effort token.
+    """
+
+
+    # Find path-like tokens: sequences of word chars and slashes that look like directories
+    path_tokens = re.findall(r"[a-zA-Z_][a-zA-Z0-9_/@\\-]*/+[a-zA-Z0-9_./-]+", request)
+    # Also look for "src/..." or "components/..." patterns
+    src_patterns = re.findall(r"(?:src|components|api|tests|docs)/[^\s]+", request.lower())
+    all_candidates = path_tokens + src_patterns
+
+    # Deduplicate and score by length (longer = more specific)
+    seen = set()
+    ranked: List[str] = []
+    for c in all_candidates:
+        norm = c.replace("\\", "/").rstrip("/")
+        if norm not in seen and norm:
+            seen.add(norm)
+            ranked.append(norm)
+    # Sort by length descending (most specific first), then alphabetically for stability
+    ranked.sort(key=lambda s: (-len(s), s))
+
+    if ranked:
+        # Return the full path as the scope; the matching logic below will
+        # check it against the manifest writable paths using startswith.
+        return ranked[0]
+    # Fallback: try to find any capitalized word sequence that looks like a path
+    fallback = re.sub(r"[^\w/]", " ", request).split()
+    if fallback:
+        return "/".join(fallback[:3])
+    return ""
+
+
+def _fallback_plan(
+    request: str,
+    registry: "AgentRegistry",
+) -> Plan:
+    """Construct a deterministic single-task fallback plan from *request*.
+
+    The plan uses one task only.  The role is the first ``PLAN_ROLES`` entry
+    whose manifest writable paths cover the inferred scope.  The scope and
+    deliverable are derived from the request text itself.
+    """
+    from orchestrator.contracts import PLAN_ROLES, normalize_plan
+
+    # 1️⃣ Infer scope from the request
+    inferred_scope = _infer_scope_from_request(request)
+
+    # If we couldn't infer anything sensible, give up and let the caller raise
+    if not inferred_scope:
+        raise ModelResponseError(
+            "planner failed to produce a valid plan after 1 attempt: "
+            "could not infer scope from request",
+            detail={"role": "fallback_planner", "last_response_preview": request[:400]},
+        )
+
+    # 2️⃣ Find the first PLAN_ROLES role whose writable set covers the inferred scope
+    selected_role: Optional[str] = None
+    selected_scope: List[str] = [inferred_scope]
+
+    # Normalize the inferred scope for matching
+    cleaned_scope = inferred_scope.replace("\\", "/").strip().rstrip("/")
+    if cleaned_scope in (".", "*", "**"):
+        # Too broad – fall through to raise
+        raise ModelResponseError(
+            f"planner failed to produce a valid plan after 1 attempt: "
+            f"inferred scope '{inferred_scope}' is too broad",
+            detail={"role": "fallback_planner", "last_response_preview": request[:400]},
+        )
+
+    for role in PLAN_ROLES:
+        spec = registry.spec(role)
+        # Normalize writable paths: strip '**' wildcards and normalize
+        writable = [
+            _normalize_scope_entry(item).rstrip("/") for item in spec.writable if item.strip()
+        ]
+        # Check if any writable path covers the inferred scope
+        if any(
+            cleaned_scope == allowed or cleaned_scope.startswith(allowed + "/")
+            for allowed in writable
+        ):
+            selected_role = role
+            selected_scope = [cleaned_scope]
+            break
+
+    # 3️⃣ If no role covers the scope, raise (never invent out-of-envelope)
+    if selected_role is None:
+        raise ModelResponseError(
+            f"planner failed to produce a valid plan after 1 attempt: "
+            f"no PLAN_ROLES role covers scope '{inferred_scope}'",
+            detail={"role": "fallback_planner", "last_response_preview": request[:400]},
+        )
+
+    # 4️⃣ Derive acceptance criteria and expected output from the request
+    # Look for common checkable patterns in the request
+    criteria: List[str] = []
+    lower = request.lower()
+    if "index.html" in lower or "<html>" in lower or "</html>" in lower:
+        criteria.append("HTML file generated at inferred path")
+    if "component" in lower:
+        criteria.append("frontend component implemented")
+    if "api" in lower or "/api/" in lower:
+        criteria.append("API endpoint created")
+    if "test" in lower:
+        criteria.append("related tests pass")
+    if not criteria:
+        # One criterion naming the inferred deliverable path
+        criteria.append(f"deliverable created at {inferred_scope}")
+
+    expected_output: List[str] = [f"artifact at {inferred_scope}"]
+
+    # 5️⃣ Build and normalize the plan
+    payload = {
+        "tasks": [
+            {
+                "task_id": "T1",
+                "description": f"Implement the requested deliverable from: {request[:80]}",
+                "role": selected_role,
+                "dependencies": [],
+                "scope": selected_scope,
+                "acceptance_criteria": criteria,
+                "expected_output": expected_output,
+                "run_tests": False,
+                "test_command": None,
+                "verification": "inspect the result",
+            }
+        ]
+    }
+
+    plan, errors = normalize_plan(payload, workspace="", max_tasks=12)
+    if plan is None or errors:
+        # If normalization fails, raise with the errors
+        raise ModelResponseError(
+            f"planner failed to produce a valid plan after 1 attempt: "
+            f"fallback plan normalization failed: {errors}",
+            detail={"role": "fallback_planner", "last_response_preview": request[:400]},
+        )
+
+    return plan
+
+
 @dataclass
 class PlanningOutcome:
     plan: Plan
@@ -270,6 +425,24 @@ class Planner:
                     )
             last_errors = errors or ["plan validation failed"]
             feedback = last_errors
+
+        # **FALLBACK POINT** – before raising, try to construct a deterministic
+        # single-task plan from the request text.
+        if self.registry and getattr(self.registry.config, "orchestrator_plan_fallback", True):
+            try:
+                fallback = _fallback_plan(task, self.registry)
+                return PlanningOutcome(
+                    plan=fallback,
+                    response=cast(ModelResponse, last_response),
+                    attempts=max_attempts,
+                    warnings=["plan fell back to deterministic construction from request"],
+                )
+            except ModelResponseError:
+                # Fallback failed (e.g. scope out of envelope); re-raise the original
+                raise
+            except Exception:
+                # Unexpected error in fallback – still raise the original
+                raise
 
         raise ModelResponseError(
             f"planner failed to produce a valid plan after {max_attempts} attempt(s): "

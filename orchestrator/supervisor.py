@@ -95,6 +95,32 @@ def _clip(text: Any, limit: int) -> str:
     return value[:limit] + f"\n…[truncated {len(value) - limit} characters]"
 
 
+def _norm(path: str) -> str:
+    """Normalize a file path: strip ./ prefix, replace backslashes, lower-case."""
+    cleaned = path.replace("\\", "/")
+    if cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    return cleaned.lower()
+
+
+def _extract_criterion_paths(criterion: str) -> List[str]:
+    """Extract file-path tokens from a criterion string.
+
+    Uses the same pattern as ``verification._extract_paths`` but without
+    depending on that module (avoids circular imports).
+    """
+    import re
+    found = re.findall(
+        r"([A-Za-z0-9_][A-Za-z0-9_./\\-]*\.[A-Za-z0-9]{1,5})", criterion
+    )
+    seen, ordered = set(), []
+    for candidate in found:
+        if candidate not in seen:
+            seen.add(candidate)
+            ordered.append(candidate)
+    return ordered
+
+
 class Supervisor:
     def __init__(
         self,
@@ -1562,23 +1588,64 @@ class Supervisor:
                 )
                 return
 
-            # REQUEST_REWORK
-            signature = "|".join(sorted(reasons))[:1000]
-            if signature and signature == previous_signature:
-                message = "repeated identical failure; stopping correction loop"
-                self.store.save_subtask_results(
-                    run_id, task_id, decision="REJECT", last_error=message
-                )
-                self.store.set_subtask_state(run_id, task_id, "FAILED", message)
-                log.error("rework_stalled", message, role=fresh["role"], task_id=task_id)
-                return
+            # ----- Delivery-mismatch feedback (Change 1) -----
+            # Collect expected paths from the task's acceptance criteria and
+            # actual delivered paths from the subtask's files_modified / handoff.
+            enhanced_reasons: List[str] = list(reasons)  # copy original reasons
+            subtask = self.store.get_subtask(run_id, task_id)
+            if subtask and reasons:
+                delivered: List[str] = subtask.get("files_modified") or []
+                handoff = subtask.get("handoff") or {}
+                if handoff and isinstance(handoff, dict):
+                    dh = handoff.get("files_delivered") or []
+                    if dh:
+                        delivered = list(dh)
+                # Normalise delivered paths for comparison
+                norm_delivered = [_norm(p) for p in delivered]
+                # Per failing criterion, append expected vs actual path info
+                for criterion in task.get("acceptance_criteria", []) or []:
+                    # Extract file-like tokens from the criterion text
+                    expected = _extract_criterion_paths(criterion)
+                    if expected:
+                        norm_expected = [_norm(p) for p in expected]
+                        # Find delivered paths that match expected (normalised)
+                        delivered_match = [p for p in norm_delivered if any(
+                            _norm(p) == _norm(ep) or _norm(p).endswith(_norm(ep)) or _norm(ep).endswith(_norm(p))
+                            for ep in norm_expected
+                        )]
+                        missing = [ep for ep in norm_expected if ep not in delivered_match]
+                        if missing:
+                            enhanced_reasons.append(
+                                f"deliver mismatch: criterion expects {'; '.join(missing)}, "
+                                f"but delivered paths include {'; '.join(delivered_match) or 'none'}"
+                            )
+            # ------------------------------------------------
+
+            # Change 2: identical-failure escalation
+            # - First consecutive identical signature: escalate (feedback now includes
+            #   delivery-mismatch data from Change 1); continue the loop for one more
+            #   rework round.
+            # - Second consecutive identical signature: stop the loop (FAILED).
+            # The rework cap config.max_rework remains the hard bound.
+            signature = "|".join(sorted(enhanced_reasons))[:1000]
+            if signature and (signature == previous_signature) and int(fresh["rework"]) >= 2:
+                    # Second consecutive identical repeat: stop the loop
+                    message = "repeated identical failure; stopping correction loop"
+                    self.store.save_subtask_results(
+                        run_id, task_id, decision="REJECT", last_error=message
+                    )
+                    self.store.set_subtask_state(run_id, task_id, "FAILED", message)
+                    log.error("rework_stalled", message, role=fresh["role"], task_id=task_id)
+                    return
+                # First consecutive identical repeat: escalate with mismatch feedback;
+                # do NOT return, fall through to continue the loop for one more round.
             previous_signature = signature
 
             # The advisory may tighten the rework limit (never loosen it):
             # a low-confidence signature escalates to a human sooner.
-            rework_limit = self._advisory_rework_limit(run_id, fresh, reasons, log)
+            rework_limit = self._advisory_rework_limit(run_id, fresh, enhanced_reasons, log)
             if int(fresh["rework"]) >= rework_limit:
-                message = f"maximum rework ({rework_limit}) reached: " + "; ".join(reasons[:5])
+                message = f"maximum rework ({rework_limit}) reached: " + "; ".join(enhanced_reasons[:5])
                 self.store.save_subtask_results(
                     run_id, task_id, decision="REJECT", last_error=message[:2000]
                 )
@@ -1588,7 +1655,7 @@ class Supervisor:
 
             self.store.increment_subtask_attempt(run_id, task_id, rework=True)
             self.store.set_subtask_state(run_id, task_id, "REWORK", "rework requested")
-            feedback = outcome.get("feedback") or {"reasons": reasons}
+            feedback = outcome.get("feedback") or {"reasons": enhanced_reasons}
             log.info(
                 "rework_started",
                 f"rework attempt {int(fresh['rework']) + 1} of {rework_limit}",
@@ -2556,15 +2623,61 @@ class Supervisor:
         self._terminate(run_id, target, log, reason=exc.message)
 
     def _finalize_run(self, run_id: str, log: EventLog) -> None:
+        run = self.store.get_run(run_id)
         tasks = self.store.subtasks(run_id)
-        if all(task["state"] == "COMPLETED" for task in tasks) and tasks:
+        if not tasks:
+            target = RunState.FAILED
+        elif all(task["state"] == "COMPLETED" for task in tasks):
             target = RunState.COMPLETED
-        elif any(task["state"] == "FAILED" for task in tasks):
-            target = RunState.FAILED
-        elif any(task["state"] == "BLOCKED" for task in tasks):
-            target = RunState.BLOCKED
         else:
-            target = RunState.FAILED
+            # Identify primary deliverable tasks.
+            # The primary task is the first task in the plan whose
+            # expected_output satisfies the request's main artifact,
+            # or the first task in the plan if no marker is present.
+            plan = (run or {}).get("plan") or {}
+            planned_tasks = plan.get("tasks") if isinstance(plan, dict) else []
+            primary_task_ids = set()
+            if planned_tasks:
+                # Use the first task as primary, or find a task whose
+                # expected_output aligns with the run's main artifact.
+                for pt in planned_tasks:
+                    tid = pt.get("task_id")
+                    if tid:
+                        primary_task_ids.add(tid)
+                    # Stop after finding the first primary candidate
+                    break
+            # No stored plan: the first subtask is the primary deliverable,
+            # the rest are auxiliary. (Never make every task primary — one
+            # auxiliary failure would then fail the whole run.)
+            if not primary_task_ids and tasks:
+                primary_task_ids = {tasks[0]["task_id"]}
+
+            # Determine which tasks are primary vs auxiliary
+            task_by_id = {task["task_id"]: task for task in tasks}
+            primary_states = {tid: task["state"] for tid, task in task_by_id.items()
+                            if tid in primary_task_ids}
+            non_primary_states = {tid: task["state"] for tid, task in task_by_id.items()
+                                if tid not in primary_task_ids}
+
+            # If any primary task FAILED → FAILED (honest)
+            if any(state == "FAILED" for state in primary_states.values()):
+                target = RunState.FAILED
+            # If all primary tasks COMPLETED but some non-primary FAILED/BLOCKED → COMPLETED_WITH_FAILURES
+            elif all(state == "COMPLETED" for state in primary_states.values()) and tasks:
+                non_primary_failed_or_blocked = any(
+                    state in ("FAILED", "BLOCKED") for state in non_primary_states.values()
+                )
+                target = RunState.COMPLETED_WITH_FAILURES if non_primary_failed_or_blocked else RunState.COMPLETED
+            # Primary did not deliver because it is BLOCKED (human gate,
+            # dependency): keep the run BLOCKED — resumable by design.
+            elif any(
+                state == "BLOCKED" for state in primary_states.values()
+            ):
+                target = RunState.BLOCKED
+            # Primary did not deliver at all (no COMPLETED/BLOCKED primary):
+            # the run did NOT deliver — honest FAILED.
+            else:
+                target = RunState.FAILED
         self._terminate(run_id, target, log, reason="execution finished")
 
     def _terminate(self, run_id: str, target: str, log: EventLog, *, reason: str = "") -> None:

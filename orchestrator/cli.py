@@ -26,6 +26,7 @@ from .store import RunState
 
 _EXIT_CODES = {
     RunState.COMPLETED: 0,
+    RunState.COMPLETED_WITH_FAILURES: 2,
     RunState.FAILED: 1,
     RunState.BLOCKED: 3,
     RunState.CANCELLED: 4,

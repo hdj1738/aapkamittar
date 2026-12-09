@@ -598,6 +598,8 @@ def render(sections: Dict[str, Any]) -> str:
 
     if run_state == "FAILED":
         verdict = "failed"
+    elif run_state == "COMPLETED_WITH_FAILURES":
+        verdict = "delivered_with_limitations"  # primary delivered, aux tasks failed
     elif run_state == "COMPLETED" and unverified == 0:
         verdict = "verified_success"
     elif run_state == "COMPLETED" and unverified > 0:

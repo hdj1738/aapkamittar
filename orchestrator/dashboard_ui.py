@@ -49,7 +49,7 @@ _TAG_COLOURS = {
 }
 
 _FAILURE_STATUSES = ("failed", "denied", "error", "blocked")
-_FAILED_STATES = ("FAILED", "BLOCKED", "REJECTED")
+_FAILED_STATES = ("FAILED", "BLOCKED", "REJECTED", "COMPLETED_WITH_FAILURES")
 
 #: How often the playback controller is advanced, in milliseconds.
 _TICK_MS = 80

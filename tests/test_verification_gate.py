@@ -461,7 +461,12 @@ class HumanCriterionDemotionTest(unittest.TestCase):
                 }
             ],
         )
-        self.assertEqual(self._task(result)["attempts"], 2)
+        # Escalation adds one round: the first identical repeat now re-runs the
+        # worker with delivery-mismatch feedback before the loop stops, so a
+        # genuine defect gets the initial attempt + one rework + one
+        # escalation round before the task fails (still fails — the defect
+        # is never waved through).
+        self.assertEqual(self._task(result)["attempts"], 3)
         self.assertTrue(
             any(genuine in r for r in self._reasons(result)),
             "genuine defect must still be reported as a blocking reason",

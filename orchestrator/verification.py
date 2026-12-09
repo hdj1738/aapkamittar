@@ -314,9 +314,13 @@ def check_criterion(
     up is how a checker ends up searching a criterion for its own keywords.
     """
 
-    text = _criterion_text(criterion)
+    # Extract paths from the ORIGINAL criterion text so that snake_case
+    # paths like "docs/simon_game_prd.md" are preserved whole.  The
+    # _criterion_text() normalization is still used for keyword matching
+    # (e.g. "exist"/"present" token detection).
+    paths = _extract_paths(criterion)
 
-    paths = _extract_paths(text)
+    text = _criterion_text(criterion)
     if paths and ("exist" in text or "present" in text):
         missing = [
             candidate for candidate in paths

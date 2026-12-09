@@ -40,6 +40,7 @@ class RunState:
     PAUSED = "PAUSED"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
+    COMPLETED_WITH_FAILURES = "COMPLETED_WITH_FAILURES"
     CANCELLED = "CANCELLED"
 
     ALL = (
@@ -53,11 +54,12 @@ class RunState:
         REWORK,
         PAUSED,
         COMPLETED,
+        COMPLETED_WITH_FAILURES,
         FAILED,
         CANCELLED,
     )
 
-    TERMINAL = (COMPLETED, FAILED, CANCELLED)
+    TERMINAL = (COMPLETED, COMPLETED_WITH_FAILURES, FAILED, CANCELLED)
     ACTIVE = (CREATED, ANALYZING, PLANNING, READY, RUNNING, REVIEW, REWORK, BLOCKED, PAUSED)
 
 
@@ -98,12 +100,14 @@ TRANSITIONS: Dict[str, Tuple[str, ...]] = {
         RunState.REWORK,
         RunState.RUNNING,
         RunState.COMPLETED,
+        RunState.COMPLETED_WITH_FAILURES,
         RunState.FAILED,
         RunState.BLOCKED,
         RunState.CANCELLED,
     ),
     RunState.REWORK: (
         RunState.RUNNING,
+        RunState.COMPLETED_WITH_FAILURES,
         RunState.FAILED,
         RunState.BLOCKED,
         RunState.CANCELLED,
@@ -113,6 +117,7 @@ TRANSITIONS: Dict[str, Tuple[str, ...]] = {
     #: ACCEPTED; it can also be cancelled, but never silently expires.
     RunState.PAUSED: (RunState.RUNNING, RunState.CANCELLED),
     RunState.COMPLETED: (),
+    RunState.COMPLETED_WITH_FAILURES: (RunState.FAILED, RunState.COMPLETED, RunState.CANCELLED),
     RunState.FAILED: (),
     RunState.CANCELLED: (),
 }

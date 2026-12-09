@@ -2,6 +2,12 @@
 
 All knobs are environment-overridable so the runtime can be deployed without
 editing source. Every limit is explicit and bounded.
+
+Fallback control:
+  ORCHESTRATOR_PLAN_FALLBACK (default on): when the planner exhausts its
+  attempts, a deterministic fallback plan is constructed from the request
+  instead of raising ModelResponseError. Set to "0" or "false" to disable
+  and restore the old raise behaviour.
 """
 
 from __future__ import annotations
@@ -94,6 +100,7 @@ class RuntimeConfig:
     retry_backoff: float = 0.5
     max_plan_attempts: int = 2
     max_plan_tasks: int = 12
+    orchestrator_plan_fallback: bool = True
     max_rework: int = 2
     max_parallel: int = 1
     max_steps: int = 200
@@ -282,6 +289,9 @@ class RuntimeConfig:
             max_plan_attempts=max_plan_attempts
             if max_plan_attempts is not None
             else _env_int("ORCHESTRATOR_MAX_PLAN_ATTEMPTS", 2, 1, 5),
+            orchestrator_plan_fallback=_env_bool(
+                "ORCHESTRATOR_PLAN_FALLBACK", True
+            ),
             max_plan_tasks=_env_int("ORCHESTRATOR_MAX_PLAN_TASKS", 12, 1, 24),
             max_rework=max_rework
             if max_rework is not None

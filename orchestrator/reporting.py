@@ -12,6 +12,7 @@ from .store import RunState
 
 _VERDICTS = {
     RunState.COMPLETED: "verified_success",
+    RunState.COMPLETED_WITH_FAILURES: "delivered_with_limitations",
     RunState.FAILED: "failed",
     RunState.BLOCKED: "blocked",
     RunState.CANCELLED: "cancelled",
