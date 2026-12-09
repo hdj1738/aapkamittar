@@ -246,6 +246,189 @@ def _infer_scope_from_request(request: str) -> str:
     return ""
 
 
+def _extract_request_paths(request: str) -> dict:
+    """Extract exact file paths and directories from request text.
+
+    Returns a dict with two keys:
+      - "file_paths": list of tokens that have a file extension (e.g. index.html)
+      - "directories": list of tokens ending with a trailing slash (e.g. src/components/)
+
+    Only tokens that look like project-relative paths are returned; free-form
+    prose is ignored.  The intent is to detect when the user explicitly names
+    a file or directory so that the plan can be validated against it.
+    """
+
+    # Pattern for directory tokens: ends with a trailing slash followed by
+    # whitespace or end-of-string (not a substring of a file path like "src/foo/bar.txt").
+    # The trailing slash is included in the captured group.
+    directory_pattern = r"(?:^|\s)((?:[a-zA-Z_][a-zA-Z0-9_/@\\-]*/)+[a-zA-Z_][a-zA-Z0-9_./-]+/)(?=\s|$)"
+
+    # Pattern for file-path tokens: has a dot+extension at the end, no trailing slash.
+    # The extension is the last dot-separated component and consists of alpha-numeric chars.
+    # Must not be immediately followed by a non-whitespace character.
+    file_path_pattern = r"(?:^|\s)((?:[a-zA-Z_][a-zA-Z0-9_/@\\-]*/)*[a-zA-Z_][a-zA-Z0-9_./-]+\.\w+)(?!\S)"
+
+    dir_matches = re.findall(directory_pattern, request)
+    file_matches = re.findall(file_path_pattern, request)
+
+    # Clean leading whitespace that the regex capture group preserves
+    directories = [d.lstrip() for d in dir_matches]
+    file_paths = [f.lstrip() for f in file_matches]
+
+    # Deduplicate while preserving order
+    seen_dirs = set()
+    unique_directories: List[str] = []
+    for d in directories:
+        norm = d.replace("\\", "/").rstrip("/")
+        if norm not in seen_dirs:
+            seen_dirs.add(norm)
+            unique_directories.append(d)
+
+    seen_files = set()
+    unique_file_paths: List[str] = []
+    for f in file_paths:
+        norm = f.replace("\\", "/").rstrip("/")
+        if norm not in seen_files:
+            seen_files.add(norm)
+            unique_file_paths.append(f)
+
+    return {
+        "file_paths": unique_file_paths,
+        "directories": unique_directories,
+    }
+
+
+def _check_request_path_consistency(
+    plan: "Plan", request_paths: dict, registry: "AgentRegistry"
+) -> List[str]:
+    """Validate that planned tasks respect the exact file paths named in the request.
+
+    Returns a list of error strings.  If request_paths has no file_paths (i.e.
+    the request names only free-form text or directories), the returned list is
+    always empty — free-form builds are unaffected.
+
+    For each exact file path named in the request:
+      1. Let <dir> be the file's parent directory and <basename> be the file stem+ext.
+      2. For every task in the plan:
+         a. If the task's scope does NOT contain <dir>, produce a rejection:
+            "task '<task_id>': scope '<scope>' does not contain request file directory '<dir>' (request had '<file_path>')"
+         b. If the task's acceptance_criteria or expected_output contains a path
+            whose basename matches <basename> but at a different directory than <dir>,
+            produce a rejection:
+            "task '<task_id>': acceptance criterion/expected_output '<text>' names '<basename>' at '<other_dir>' instead of '<dir>' (request had '<file_path>')"
+    """
+    file_paths: List[str] = request_paths.get("file_paths", [])
+    if not file_paths:
+        # No exact file paths named in the request → nothing to check
+        return []
+
+    errors: List[str] = []
+    # Build a set of basenames that appear in each file path
+    # e.g. src/components/games/simon/index.html → basename = index.html, dir = src/components/games/simon
+    request_path_info: List[dict] = []
+    for fp in file_paths:
+        # Normalize: strip leading/trailing whitespace and trailing slashes for processing
+        normalized = fp.strip().rstrip("/")
+        # Split into directory portion and basename
+        # Use posixpath to handle the path correctly
+
+
+        # Find the last occurrence of "/" to split dir/basename
+        last_slash = normalized.rfind("/")
+        if last_slash <= 0:
+            # Not a deep path; treat the whole thing as basename with empty dir
+            request_path_info.append(
+                {"file_path": normalized, "directory": "", "basename": normalized}
+            )
+            continue
+        dir_part = normalized[:last_slash]
+        basename = normalized[last_slash + 1 :]
+        request_path_info.append(
+            {"file_path": normalized, "directory": dir_part, "basename": basename}
+        )
+
+    # For each task in the plan, check against each request file path
+    for task in plan.tasks:
+        task_scope = task.scope if task.scope else []
+        # Normalize scope entries for comparison
+        normalized_scope = [
+            _normalize_scope_entry(entry) for entry in task_scope
+        ]
+
+        for req_info in request_path_info:
+            req_dir = req_info["directory"]
+            req_basename = req_info["basename"]
+            req_file_path = req_info["file_path"]
+
+            # ---- Check 1: task scope must contain the file's directory ----
+            # Check if any normalized scope entry is the request dir or a parent of it
+            dir_covered = any(
+                s == req_dir or s.startswith(req_dir + "/") if req_dir else False
+                for s in normalized_scope
+            )
+
+            if not dir_covered:
+                errors.append(
+                    f"task '{task.task_id}': scope '{task_scope}' does not contain "
+                    f"request file directory '{req_dir}' (request had '{req_file_path}')"
+                )
+
+            # ---- Check 2: acceptance_criteria / expected_output must not name
+            # the same basename at a different location ----
+            # Gather all text fields that could contain a path reference
+            criteria_texts: List[str] = []
+            if task.acceptance_criteria:
+                criteria_texts.extend(task.acceptance_criteria)
+            if task.expected_output:
+                criteria_texts.extend(task.expected_output)
+
+            for text in criteria_texts:
+                # Search for a path with the same basename in the text
+                # Look for patterns like "src/..." or "path/to/basename"
+                # We'll find any substring that looks like a path ending with the basename
+                import re as _re
+
+                # Escape basename for regex, but handle potential special chars
+                escaped_basename = _re.escape(req_basename)
+                # Match paths that look like dir/basename or just basename
+                # This pattern looks for path-like segments ending with the basename
+                path_in_text_pattern = (
+                    r"(?:^|[\\s(])"
+                    + r"(?:[a-zA-Z_][a-zA-Z0-9_/@\\-]*/)*"
+                    + r"[a-zA-Z_][a-zA-Z0-9_./-]*"
+                    + escaped_basename
+                    + r"(?![a-zA-Z0-9_])"
+                )
+                matches = _re.findall(path_in_text_pattern, text)
+                for match in matches:
+                    matched_path = match.strip().lstrip()
+                    # Determine the directory of the matched path
+                    # (strip the basename to get the dir part)
+                    if matched_path == req_basename:
+                        # The match is just the filename, no directory component
+                        matched_dir = ""
+                    else:
+                        # Find last slash in the matched path to get its directory
+                        m_last = matched_path.rfind("/")
+                        matched_dir = matched_path[: m_last if m_last > 0 else ""]
+
+                    # If the matched path has a different directory than the request dir,
+                    # and the matched dir is not empty (i.e. it's at a different location)
+                    if matched_dir and matched_dir != req_dir:
+                        # Normalize both dirs for comparison
+                        norm_matched = _normalize_scope_entry(matched_dir) if matched_dir else ""
+                        norm_req = _normalize_scope_entry(req_dir) if req_dir else ""
+                        if norm_matched != norm_req:
+                            errors.append(
+                                f"task '{task.task_id}': acceptance criterion/expected_output "
+                                f"'{text}' names '{req_basename}' at '{matched_dir}' instead of "
+                                f"'{req_dir}' (request had '{req_file_path}')"
+                            )
+                    # If matched_dir is empty or equals req_dir, it's not a conflict
+
+    return errors
+
+
 def _fallback_plan(
     request: str,
     registry: "AgentRegistry",

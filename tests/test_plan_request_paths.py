@@ -1,0 +1,195 @@
+"""Tests for request-path consistency validation.
+
+When a request explicitly names exact file paths, the plan must respect them.
+This guard prevents the planner from delivering a file at a different location
+than the user specified — the exact failure class that surfaced in T2
+(inconsistent file path inside planner-written criteria).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any, Dict, List
+
+from orchestrator.agents import AgentRegistry
+from orchestrator.config import RuntimeConfig
+from orchestrator.planner import (
+    _check_request_path_consistency,
+    _extract_request_paths,
+    _fallback_plan,
+    normalize_plan,
+)
+
+os.environ.setdefault("ORCHESTRATOR_ENABLE_MOCK_BACKEND", "1")
+
+MANIFEST = Path(__file__).resolve().parents[1] / "mcp_governance" / "manifest.json"
+
+
+def _task(
+    task_id: str,
+    role: str,
+    scope: List[str],
+    *,
+    run_tests: bool = False,
+    test_command: Any = None,
+    acceptance_criteria: Any = None,
+    expected_output: Any = None,
+) -> Dict[str, Any]:
+    return {
+        "task_id": task_id,
+        "description": f"work for {task_id}",
+        "role": role,
+        "dependencies": [],
+        "scope": scope,
+        "acceptance_criteria": acceptance_criteria or [f"{task_id} is done"],
+        "expected_output": expected_output or ["a deliverable"],
+        "run_tests": run_tests,
+        "test_command": test_command,
+        "verification": "inspect the result",
+    }
+
+
+class RequestPathExtractionTest(unittest.TestCase):
+    """Extraction of file paths and directories from request text."""
+
+    def test_extract_file_path_with_extension(self):
+        request = "Create src/components/games/simon/index.html"
+        paths = _extract_request_paths(request)
+        self.assertIn("src/components/games/simon/index.html", paths["file_paths"])
+        self.assertEqual(paths["directories"], [])
+
+    def test_extract_directory_with_trailing_slash(self):
+        request = "Create src/components/games/simon/"
+        paths = _extract_request_paths(request)
+        self.assertIn("src/components/games/simon/", paths["directories"])
+        self.assertEqual(paths["file_paths"], [])
+
+    def test_extract_mixed_paths(self):
+        request = "Create src/components/games/simon/index.html at src/components/games/simon/"
+        paths = _extract_request_paths(request)
+        # Both the file and the directory should be extracted
+        self.assertIn("src/components/games/simon/index.html", paths["file_paths"])
+        self.assertIn("src/components/games/simon/", paths["directories"])
+
+    def test_no_paths_free_form(self):
+        request = "build a login form"
+        paths = _extract_request_paths(request)
+        self.assertEqual(paths["file_paths"], [])
+        self.assertEqual(paths["directories"], [])
+
+
+class RequestPathConsistencyTest(unittest.TestCase):
+    """Consistency validation between request file paths and planned tasks."""
+
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+        self.config = RuntimeConfig(
+            workspace=self.tmpdir.name,
+            state_dir=self.tmpdir.name,
+            manifest_path=str(MANIFEST),
+            test_commands=("python3 -m unittest",),
+        )
+        self.registry = AgentRegistry(self.config, manifest)
+
+    def _make_plan(
+        self,
+        tasks: List[Dict[str, Any]],
+    ) -> Any:
+        payload = {"tasks": tasks}
+        plan, errors = normalize_plan(payload, workspace=self.tmpdir.name, max_tasks=12)
+        return plan, errors
+
+    def test_request_file_path_plan_wrong_scope_rejected(self):
+        """Request names src/components/games/simon/index.html; plan delivers src/components/index.html → rejected."""
+        request = "Create src/components/games/simon/index.html"
+        paths = _extract_request_paths(request)
+
+        plan, errors = self._make_plan(
+            [_task("T1", "frontend_engineer", ["src/components/index.html"])]
+        )
+        self.assertIsNotNone(plan)
+
+        consistency_errors = _check_request_path_consistency(plan, paths, self.registry)
+        self.assertTrue(
+            any(
+                "does not contain request file directory" in e
+                for e in consistency_errors
+            ),
+            f"Expected scope-dir rejection, got: {consistency_errors}",
+        )
+
+    def test_request_file_path_plan_correct_scope_accepted(self):
+        """Request names src/components/games/simon/index.html; plan delivers src/components/games/simon/index.html → accepted."""
+        request = "Create src/components/games/simon/index.html"
+        paths = _extract_request_paths(request)
+
+        plan, errors = self._make_plan(
+            [_task("T1", "frontend_engineer", ["src/components/games/simon/index.html"])]
+        )
+        self.assertIsNotNone(plan)
+
+        consistency_errors = _check_request_path_consistency(plan, paths, self.registry)
+        # When scope matches and acceptance criteria use the same path, no errors
+        self.assertEqual(
+            consistency_errors,
+            [],
+            f"Expected no errors when scope matches request path, got: {consistency_errors}",
+        )
+
+    def test_request_directory_plan_accepts_file_inside(self):
+        """Request names a directory src/components/games/simon/; plan delivers src/components/games/simon/index.html → accepted."""
+        request = "Create src/components/games/simon/"
+        paths = _extract_request_paths(request)
+
+        plan, errors = self._make_plan(
+            [_task("T1", "frontend_engineer", ["src/components/games/simon/index.html"])]
+        )
+        self.assertIsNotNone(plan)
+
+        consistency_errors = _check_request_path_consistency(plan, paths, self.registry)
+        # Directory-only request: delivering a file inside that directory is fine
+        self.assertEqual(
+            consistency_errors,
+            [],
+            f"Expected no errors for directory request with file inside, got: {consistency_errors}",
+        )
+
+    def test_no_file_paths_in_request_no_rejection(self):
+        """Request names no paths ('build a login form') → nothing rejected by this check."""
+        request = "build a login form"
+        paths = _extract_request_paths(request)
+
+        plan, errors = self._make_plan(
+            [_task("T1", "frontend_engineer", ["src/components/login.html"])]
+        )
+        self.assertIsNotNone(plan)
+
+        consistency_errors = _check_request_path_consistency(plan, paths, self.registry)
+        self.assertEqual(
+            consistency_errors,
+            [],
+            f"Expected no errors when request has no file paths, got: {consistency_errors}",
+        )
+
+    def test_fallback_plan_passes_consistency_check(self):
+        """A plan that satisfies the request via the fallback constructor passes the check unchanged."""
+        request = "Create src/components/games/simon/index.html"
+        plan = _fallback_plan(request, self.registry)
+
+        paths = _extract_request_paths(request)
+        consistency_errors = _check_request_path_consistency(plan, paths, self.registry)
+        self.assertEqual(
+            consistency_errors,
+            [],
+            f"Expected fallback plan to pass consistency check, got: {consistency_errors}",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
