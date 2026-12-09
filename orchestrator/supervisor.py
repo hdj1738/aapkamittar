@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 import traceback
@@ -2348,12 +2349,76 @@ class Supervisor:
             )
             qa = dict(qa)
             qa["findings"] = defer_findings
-        if unmet:
-            reasons.extend(f"acceptance criterion not met: {item}" for item in unmet)
+        # QA evidence gate: separate unmet criteria into those that gate
+        # (mechanically verifiable or have concrete QA evidence) and those
+        # that are bare/unverifiable with no checkable token and no evidence.
+        # - Mechanically verifiable criteria still force rework/reject.
+        # - Bare unverifiable criteria with no evidence are reported unverified
+        #   instead of blocking; if every criterion is like this the task completes.
+        # - Criteria with concrete QA evidence (path + specific gap) still gate.
+        # - Mixed: evidenced ones gate, bare ones are reported unverified.
+        gate_criteria: List[str] = []
+        unverified_criteria: List[str] = []
+
+        for criterion_str in unmet:
+            # Check if mechanically verifiable: has a file-path token
+            # criterion is guaranteed str by QA validation (validate_qa_result)
+            paths = _extract_criterion_paths(criterion_str)  # type: ignore[arg-type]
+            is_mechanically_verifiable = bool(paths)
+
+            # Get the QA evidence for this criterion
+            qa_evidence = None
+            for item in qa.get("acceptance_criteria") or []:
+                if isinstance(item, dict) and item.get("criterion") == criterion_str:
+                    qa_evidence = item.get("evidence")
+                    break
+
+            # Check if evidence cites concrete evidence:
+            #   - a file-path token (same pattern as _extract_criterion_paths), or
+            #   - a "missing <noun>" pattern that identifies specific content gap
+            has_file_path_in_evidence = bool(
+                qa_evidence and re.search(
+                    r"[A-Za-z0-9_][A-Za-z0-9_./\\-]*\.[A-Za-z0-9]{1,5}",
+                    qa_evidence,
+                )
+            )
+            has_specific_missing = bool(
+                qa_evidence and re.search(r"\bmissing\s+[A-Za-z0-9_]+", qa_evidence)
+            )
+            has_concrete_evidence = has_file_path_in_evidence or has_specific_missing
+
+            if is_mechanically_verifiable:
+                gate_criteria.append(criterion_str)  # type: ignore[arg-type]
+            elif has_concrete_evidence:
+                # Unverifiable criterion but QA gave concrete evidence (path or
+                # specific missing-content pattern). Current behavior unchanged:
+                # reject → rework, rework cap, escalation.
+                gate_criteria.append(criterion_str)  # type: ignore[arg-type]
+            else:
+                # Bare unverifiable criterion with no concrete evidence ->
+                # report as unverified instead of blocking.
+                unverified_criteria.append(criterion_str)  # type: ignore[arg-type]
+
+        if gate_criteria:
+            # At least one criterion still gates → current behavior unchanged
+            reasons.extend(f"acceptance criterion not met: {item}" for item in gate_criteria)
             if qa_decision == "ACCEPT":
                 qa_decision = _FORCED_REWORK
                 qa = dict(qa)
                 qa["decision"] = _FORCED_REWORK
+        elif unverified_criteria:
+            # All bare unverifiable with no evidence → task completes with unverified verdict
+            # Clear any previously added reasons so the task is not blocked.
+            reasons.clear()
+            # Downgrade the QA decision so the run proceeds to COMPLETED
+            # and the verdict becomes implemented_unverified in the report.
+            # We must also update the local qa_decision variable so the contested
+            # check below does not re-block the task.
+            qa = dict(qa)
+            qa["decision"] = "ACCEPT"
+            qa_decision = "ACCEPT"
+            # Do NOT add unverified_criteria to reasons
+        # If both lists are empty (shouldn't happen since unmet was non-empty), do nothing
 
         if failed_tests:
             reasons.extend(

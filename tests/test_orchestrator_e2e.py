@@ -149,7 +149,11 @@ class OrchestratorE2ETest(unittest.TestCase):
                             {
                                 "criterion": "Task completed",
                                 "met": False,
-                                "evidence": "first pass",
+                                # Concrete evidence (path + specific gap): the QA
+                                # evidence gate blocks only rejections the worker
+                                # can act on, so this fixture must cite one to
+                                # exercise the rework machinery.
+                                "evidence": "src/api/service.py missing greet function",
                             }
                         ],
                         "tests_run": [],
