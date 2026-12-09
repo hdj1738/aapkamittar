@@ -41,6 +41,7 @@ from .human_tasks.models import (
 from .human_tasks.service import AssignmentService
 from .human_tasks.store import AssignmentStore, default_db_path
 from .learning.engine import LearningEngine
+from .learning.pairs import build_rework_pairs  # noqa: F401
 from .models import (
     ModelRouter,
     StructuredResult,
@@ -151,6 +152,7 @@ class Supervisor:
         self._domains: Optional[DomainRegistry] = None
         self._assignments: Optional[AssignmentService] = None
         self._advisory: Optional[Any] = None
+        self._rejected_handoffs: Dict[Tuple[str, str], List[dict]] = {}
 
     def _phase0_gate(self, run_id: str, context: ProjectContext, log: EventLog) -> str:
         """Enforce the Phase-0 contract before planning (clinerules/02).
@@ -1008,6 +1010,38 @@ class Supervisor:
                 role="orchestrator",
             )
 
+    def _track_rejected_handoff(
+        self,
+        run_id: str,
+        task_id: str,
+        task: Dict[str, Any],
+        log: EventLog,
+    ) -> None:
+        """Track a rejected handoff for potential preference-pair capture.
+
+        Normalizes the handoff via contracts.normalize_handoff and stores it
+        in self._rejected_handoffs keyed by (run_id, task_id).  Keeps at
+        most 5 entries per task, dropping older ones.
+        """
+        handoff = task.get("handoff")
+        if handoff is None:
+            return
+        if not isinstance(handoff, dict):
+            try:
+                handoff = normalize_handoff(handoff)  # type: ignore[arg-type]
+            except Exception:
+                return
+        if not isinstance(handoff, dict):
+            return
+
+        key = (run_id, task_id)
+        rejects = self._rejected_handoffs.get(key, [])
+        # Drop oldest if we exceed the bound
+        if len(rejects) >= 5:
+            rejects = rejects[1:]
+        rejects.append(handoff)
+        self._rejected_handoffs[key] = rejects
+
     def _record_lesson_outcomes(self, run_id: str, log: EventLog) -> None:
         """Record what the applied lessons did for this run, by a fixed rule."""
 
@@ -1543,6 +1577,36 @@ class Supervisor:
                     category="lifecycle",
                     status="completed",
                 )
+                # ----- Preference-pair capture on ACCEPT with prior rejects -----
+                try:
+                    rework_count = int(task.get("rework") or 0)
+                    if rework_count > 0:
+                        rejects = self._rejected_handoffs.get((run_id, task_id), [])
+                        if rejects:
+                            capture = getattr(
+                                getattr(self.config, "orchestrator_preference_capture", True),
+                                True,
+                            )
+                            if capture:
+                                pairs = build_rework_pairs(
+                                    run_id=run_id,
+                                    task_id=task_id,
+                                    role=fresh.get("role", ""),
+                                    accepted_handoff=fresh.get("handoff", {}),
+                                    rejected_handoffs=rejects,
+                                    clip=2000,
+                                )
+                                engine = self._learning_engine()
+                                if engine is not None:
+                                    for pair in pairs:
+                                        engine.store.insert_preference_pair(pair)
+                except Exception as exc:  # pair capture must never change the run outcome
+                    log.warn(
+                        "preference_pair_capture_failed",
+                        f"preference pair capture failed: {type(exc).__name__}: {redact(exc, 200)}",
+                        role=fresh["role"],
+                        task_id=task_id,
+                    )
                 log.checkpoint(
                     f"{task_id} completed",
                     state=RunState.RUNNING,
