@@ -229,6 +229,8 @@ def _infer_scope_from_request(request: str) -> str:
     ranked: List[str] = []
     for c in all_candidates:
         norm = c.replace("\\", "/").rstrip("/")
+        # Sentence-final punctuation is not part of the path.
+        norm = norm.rstrip(".,;:!?)")
         if norm not in seen and norm:
             seen.add(norm)
             ranked.append(norm)
@@ -261,12 +263,12 @@ def _extract_request_paths(request: str) -> dict:
     # Pattern for directory tokens: ends with a trailing slash followed by
     # whitespace or end-of-string (not a substring of a file path like "src/foo/bar.txt").
     # The trailing slash is included in the captured group.
-    directory_pattern = r"(?:^|\s)((?:[a-zA-Z_][a-zA-Z0-9_/@\\-]*/)+[a-zA-Z_][a-zA-Z0-9_./-]+/)(?=\s|$)"
+    directory_pattern = r"(?:^|\s)((?:[a-zA-Z_][a-zA-Z0-9_/@\\-]*/)+[a-zA-Z_][a-zA-Z0-9_./-]+/)(?=[\s.,;:!?)\]]|$)"
 
     # Pattern for file-path tokens: has a dot+extension at the end, no trailing slash.
     # The extension is the last dot-separated component and consists of alpha-numeric chars.
     # Must not be immediately followed by a non-whitespace character.
-    file_path_pattern = r"(?:^|\s)((?:[a-zA-Z_][a-zA-Z0-9_/@\\-]*/)*[a-zA-Z_][a-zA-Z0-9_./-]+\.\w+)(?!\S)"
+    file_path_pattern = r"(?:^|\s)((?:[a-zA-Z_][a-zA-Z0-9_/@\\-]*/)*[a-zA-Z_][a-zA-Z0-9_./-]+\.\w+)(?![a-zA-Z0-9_/-])"
 
     dir_matches = re.findall(directory_pattern, request)
     file_matches = re.findall(file_path_pattern, request)
@@ -591,6 +593,11 @@ class Planner:
             plan, errors = normalize_plan(payload, workspace=self.workspace, max_tasks=max_tasks)
             if plan is not None:
                 errors = validate_plan_roles(plan, self.registry, self.test_commands)
+                # Reject plans that deliver request-named files at the wrong
+                # path (live failure: scope set to the pattern-reference file).
+                errors = errors + _check_request_path_consistency(
+                    plan, _extract_request_paths(task), self.registry
+                )
                 if errors:
                     # Offer a concrete, recorded reassignment proposal alongside
                     # the rejection: the planner re-plans with it as feedback, so

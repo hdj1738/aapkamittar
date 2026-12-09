@@ -191,5 +191,79 @@ class RequestPathConsistencyTest(unittest.TestCase):
         )
 
 
+class PlanLoopWiringTest(unittest.TestCase):
+    """The consistency check must be wired into the plan loop, not just exist."""
+
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+        self.config = RuntimeConfig(
+            workspace=self.tmpdir.name,
+            state_dir=self.tmpdir.name,
+            manifest_path=str(MANIFEST),
+            test_commands=("python3 -m unittest",),
+        )
+        self.registry = AgentRegistry(self.config, manifest)
+
+    def _planner(self, handler) -> Any:
+        from orchestrator.agents import Dispatcher
+        from orchestrator.planner import Planner
+
+        class _Router:
+            def __init__(self) -> None:
+                self.prompts: List[str] = []
+
+            def complete(self, **kwargs: Any) -> Any:
+                self.prompts.append(kwargs.get("prompt", ""))
+                response = handler(kwargs.get("prompt", ""))
+                return type(
+                    "Response",
+                    (),
+                    {"text": json.dumps(response) if not isinstance(response, str) else response},
+                )()
+
+        router = _Router()
+        return (
+            Planner(Dispatcher(router, self.registry), self.registry, self.tmpdir.name),
+            router,
+        )
+
+    def test_wrong_scope_plan_is_rejected_and_fallback_delivers_request_path(self):
+        # Live failure TASK-20261209082648-C06650: the planner scoped the task
+        # at the pattern-reference file (puzzle2048) while the request named
+        # src/components/games/rps/index.html.
+        def always_wrong(prompt: str) -> Dict[str, Any]:
+            return {
+                "tasks": [
+                    {
+                        "task_id": "T1",
+                        "description": "Build the game",
+                        "role": "frontend_engineer",
+                        "dependencies": [],
+                        "scope": ["src/components/games/puzzle2048/index.html"],
+                        "acceptance_criteria": ["HTML file generated at inferred path"],
+                        "expected_output": [],
+                        "run_tests": False,
+                    }
+                ]
+            }
+
+        planner, router = self._planner(always_wrong)
+        outcome = planner.plan(
+            "Create a Rock Paper Scissors game at src/components/games/rps/index.html.",
+            "context",
+            max_attempts=2,
+        )
+        # The rejection feedback must name the request path and the wrong scope.
+        feedback = "\n".join(router.prompts)
+        self.assertIn("does not contain", feedback)
+        self.assertIn("src/components/games/rps", feedback)
+        # The run must still deliver: the deterministic fallback plan carries
+        # the request's own path.
+        task = outcome.plan.tasks[0]
+        self.assertEqual(list(task.scope), ["src/components/games/rps/index.html"])
+
+
 if __name__ == "__main__":
     unittest.main()
