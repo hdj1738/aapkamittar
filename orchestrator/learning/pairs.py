@@ -23,13 +23,33 @@ def _meaningful_fields(handoff: Dict[str, Any]) -> Dict[str, Any]:
 
     The design requires: objective, files_modified, test_results, completion_status.
     We defensively fall back to empty strings/missing keys.
+
+    ``file_changes`` content is included (clipped by the caller): the delivered
+    content is the actual preference signal — handoff metadata alone is stable
+    across rework attempts and would make every chosen/rejected pair identical.
     """
     return {
         "objective": handoff.get("objective", ""),
         "files_modified": handoff.get("files_modified", []),
         "test_results": handoff.get("test_results", []),
         "completion_status": handoff.get("completion_status", ""),
+        "file_changes": _clipped_file_changes(handoff.get("file_changes") or []),
     }
+
+
+def _clipped_file_changes(changes: Any, per_file: int = 500) -> List[Dict[str, Any]]:
+    """Path + clipped content per delivered file; unknown shapes pass through."""
+    if not isinstance(changes, list):
+        return []
+    clipped: List[Dict[str, Any]] = []
+    for change in changes:
+        if not isinstance(change, dict):
+            continue
+        content = change.get("content")
+        if isinstance(content, str) and len(content) > per_file:
+            content = content[:per_file] + "…[clipped]"
+        clipped.append({"path": change.get("path", ""), "content": content})
+    return clipped
 
 
 def _clipped_json(handoff: Dict[str, Any], clip: int = 2000) -> str:
@@ -49,7 +69,7 @@ def _clipped_json(handoff: Dict[str, Any], clip: int = 2000) -> str:
         return ""
     # Build up the chosen JSON object piece by piece to avoid parenthesis issues.
     chosen_obj: Dict[str, Any] = {}
-    for key in ("objective", "files_modified", "test_results", "completion_status"):
+    for key in ("objective", "files_modified", "test_results", "completion_status", "file_changes"):
         chosen_obj[key] = _clip_value(fields.get(key), clip)
     return json.dumps(chosen_obj)
 

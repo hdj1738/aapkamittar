@@ -1560,6 +1560,15 @@ class Supervisor:
             first_round = False
 
             decision = outcome["decision"]
+            # Track every rejected attempt for preference-pair capture. All
+            # rejection sources (QA decision, verification gate, handoff
+            # failure) surface here, so this is the single tracking point.
+            if decision in ("REQUEST_REWORK", "REJECT"):
+                with contextlib.suppress(Exception):
+                    # Re-fetch: the row's handoff was persisted during the
+                    # worker round, after `fresh` was read.
+                    latest = self.store.get_subtask(run_id, task_id) or fresh
+                    self._track_rejected_handoff(run_id, task_id, latest, log)
             reasons = outcome.get("reasons") or []
             log.info(
                 "review_decision",
@@ -1581,7 +1590,10 @@ class Supervisor:
                 )
                 # ----- Preference-pair capture on ACCEPT with prior rejects -----
                 try:
-                    rework_count = int(task.get("rework") or 0)
+                    # Re-fetch: this iteration's worker round persisted the
+                    # accepted handoff after `fresh` was read.
+                    latest = self.store.get_subtask(run_id, task_id) or fresh
+                    rework_count = int(latest.get("rework") or 0)
                     if rework_count > 0:
                         rejects = self._rejected_handoffs.get((run_id, task_id), [])
                         if rejects:
@@ -1591,7 +1603,7 @@ class Supervisor:
                                     run_id=run_id,
                                     task_id=task_id,
                                     role=fresh.get("role", ""),
-                                    accepted_handoff=fresh.get("handoff", {}),
+                                    accepted_handoff=latest.get("handoff", {}),
                                     rejected_handoffs=rejects,
                                     clip=2000,
                                 )
@@ -2290,34 +2302,6 @@ class Supervisor:
         tests: Sequence[TestRun],
         scope_violations: Sequence[str],
         log: EventLog,
-    ) -> Dict[str, Any]:
-        """Decide a task's outcome, tracking rejected attempts for pair capture.
-
-        Every rejection path returns through here, so the rejected handoff is
-        tracked in exactly one place; the ACCEPT path pairs it with the
-        accepted attempt.
-        """
-        outcome = self._decide_raw(
-            run_id, task, handoff, qa, audit, tests, scope_violations, log
-        )
-        if outcome.get("decision") in ("REQUEST_REWORK", "REJECT"):
-            with contextlib.suppress(Exception):
-                # tracking must never change the outcome
-                self._track_rejected_handoff(
-                    run_id, task.get("task_id", ""), task, log
-                )
-        return outcome
-
-    def _decide_raw(
-        self,
-        run_id: str,
-        task: Dict[str, Any],
-        handoff: Dict[str, Any],
-        qa: Dict[str, Any],
-        audit: Dict[str, Any],
-        tests: Sequence[TestRun],
-        scope_violations: Sequence[str],
-        log: Optional[Any] = None,
     ) -> Dict[str, Any]:
         reasons: List[str] = []
         rework_available = int(task["rework"]) < self.config.max_rework
