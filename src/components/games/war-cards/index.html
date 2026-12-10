@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>War Card Game</title>
+<style>
+  body {font-family: Arial, sans-serif; background:#222; color:#fff; display:flex; flex-direction:column; align-items:center; padding:20px;}
+  .game {display:flex; gap:40px; margin-top:20px;}
+  .deck, .hand {border:2px solid #555; padding:10px; width:120px; text-align:center;}
+  .card {font-size:1.5em; margin:5px 0;}
+  button {margin-top:10px; padding:5px 10px; font-size:1em;}
+  .log {margin-top:20px; max-height:200px; overflow-y:auto; width:80%; background:#333; padding:10px; border:1px solid #555;}
+</style>
+</head>
+<body>
+<h1>War Card Game</h1>
+<div class="game">
+  <div class="hand" id="hand1">
+    <h3>Player 1</h3>
+    <div class="card" id="card1">🂠</div>
+  </div>
+  <div class="hand" id="hand2">
+    <h3>Player 2</h3>
+    <div class="card" id="card2">🂠</div>
+  </div>
+</div>
+<button id="playBtn">Play Round</button>
+<div class="log" id="log"></div>
+<script>
+// Card values and suits
+const values = [2,3,4,5,6,7,8,9,10,11,12,13,14]; // 11=J,12=Q,13=K,14=A
+const suits = ['♠','♥','♦','♣'];
+const symbols = {2:'2',3:'3',4:'4',5:'5',6:'6',7:'7',8:'8',9:'9',10:'10',11:'J',12:'Q',13:'K',14:'A'};
+
+function createDeck(){
+  const deck=[];
+  for(const s of suits){
+    for(const v of values){
+      deck.push({value:v,suit:s});
+    }
+  }
+  return deck;
+}
+
+function shuffle(arr){
+  for(let i=arr.length-1;i>0;i--){
+    const j=Math.floor(Math.random()*(i+1));
+    [arr[i],arr[j]]=[arr[j],arr[i]];
+  }
+  return arr;
+}
+
+let deck=shuffle(createDeck());
+let player1=deck.slice(0,26);
+let player2=deck.slice(26);
+let wins1=0,wins2=0;
+
+const logEl=document.getElementById('log');
+const card1El=document.getElementById('card1');
+const card2El=document.getElementById('card2');
+const playBtn=document.getElementById('playBtn');
+
+function cardToString(card){
+  return symbols[card.value]+card.suit;
+}
+
+function playRound(){
+  if(player1.length===0 || player2.length===0){
+    logEl.textContent+='Game over. '+(wins1>wins2?'Player 1 wins':'Player 2 wins')+'!';
+    playBtn.disabled=true;
+    return;
+  }
+  const c1=player1.shift();
+  const c2=player2.shift();
+  card1El.textContent=cardToString(c1);
+  card2El.textContent=cardToString(c2);
+  let roundResult='';
+  if(c1.value>c2.value){
+    wins1++; player1.push(c1,c2);
+    roundResult='Player 1 wins the round.';
+  }else if(c2.value>c1.value){
+    wins2++; player2.push(c1,c2);
+    roundResult='Player 2 wins the round.';
+  }else{
+    // tie: each player gets their card back
+    player1.push(c1); player2.push(c2);
+    roundResult='Tie! Cards returned.';
+  }
+  logEl.textContent+=`\nRound: ${cardToString(c1)} vs ${cardToString(c2)} - ${roundResult} (Score: P1 ${wins1} - P2 ${wins2})`;
+  logEl.scrollTop=logEl.scrollHeight;
+}
+
+playBtn.addEventListener('click',playRound);
+</script>
+</body>
+</html>

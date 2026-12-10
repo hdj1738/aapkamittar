@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Bookstore Landing Page</title>
+  <style>
+    body {font-family: Arial, sans-serif; margin:0; padding:0; line-height:1.6; color:#333;}
+    header {background:#4a90e2; color:#fff; padding:1rem 2rem; text-align:center;}
+    nav {background:#333; color:#fff; padding:0.5rem 2rem; display:flex; justify-content:center; flex-wrap:wrap;}
+    nav a {color:#fff; margin:0 1rem; text-decoration:none;}
+    main {padding:2rem;}
+    .section {margin-bottom:3rem;}
+    .section h2 {border-bottom:2px solid #4a90e2; padding-bottom:0.5rem; margin-bottom:1rem;}
+    .featured, .genres, .about, .contact {display:grid; gap:1.5rem;}
+    .featured {grid-template-columns:repeat(auto-fit, minmax(250px, 1fr));}
+    .featured article {border:1px solid #ddd; padding:1rem; border-radius:4px;}
+    .featured img {max-width:100%; height:auto; display:block; margin-bottom:0.5rem;}
+    .genres {grid-template-columns:repeat(auto-fit, minmax(120px, 1fr));}
+    .genres a {display:block; padding:0.5rem; background:#f5f5f5; border-radius:4px; text-align:center; text-decoration:none; color:#333;}
+    .about p {max-width:600px; margin:auto;}
+    .contact form {display:grid; gap:0.5rem; max-width:400px; margin:auto;}
+    .contact label {display:block; margin-bottom:0.25rem;}
+    .contact input, .contact textarea {width:100%; padding:0.5rem; border:1px solid #ccc; border-radius:4px;}
+    .contact button {background:#4a90e2; color:#fff; border:none; padding:0.75rem; border-radius:4px; cursor:pointer;}
+    footer {background:#333; color:#fff; text-align:center; padding:1rem;}
+    @media (max-width:600px) {
+      nav a {margin:0.5rem;}
+      .featured article {padding:0.5rem;}
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Welcome to the Bookstore</h1>
+  </header>
+  <nav>
+    <a href="#featured">Featured</a>
+    <a href="#genres">Genres</a>
+    <a href="#about">About Us</a>
+    <a href="#contact">Contact</a>
+  </nav>
+  <main>
+    <section id="featured" class="section featured">
+      <h2>Featured Books</h2>
+      <article>
+        <img src="https://via.placeholder.com/200x300" alt="Book 1">
+        <h3>Book Title One</h3>
+        <p>Author A</p>
+      </article>
+      <article>
+        <img src="https://via.placeholder.com/200x300" alt="Book 2">
+        <h3>Book Title Two</h3>
+        <p>Author B</p>
+      </article>
+      <article>
+        <img src="https://via.placeholder.com/200x300" alt="Book 3">
+        <h3>Book Title Three</h3>
+        <p>Author C</p>
+      </article>
+    </section>
+    <section id="genres" class="section genres">
+      <h2>Genres</h2>
+      <a href="#">Fiction</a>
+      <a href="#">Non-fiction</a>
+      <a href="#">Mystery</a>
+      <a href="#">Science Fiction</a>
+      <a href="#">Fantasy</a>
+      <a href="#">Biography</a>
+    </section>
+    <section id="about" class="section about">
+      <h2>About Us</h2>
+      <p>We are a community-driven bookstore dedicated to bringing the best reads to our readers. Our mission is to foster a love for literature and support local authors.</p>
+    </section>
+    <section id="contact" class="section contact">
+      <h2>Contact</h2>
+      <form action="#" method="post">
+        <label for="name">Name</label>
+        <input type="text" id="name" name="name" required>
+        <label for="email">Email</label>
+        <input type="email" id="email" name="email" required>
+        <label for="message">Message</label>
+        <textarea id="message" name="message" rows="4" required></textarea>
+        <button type="submit">Send</button>
+      </form>
+    </section>
+  </main>
+  <footer>
+    <p>&copy; 2026 Bookstore. All rights reserved.</p>
+  </footer>
+</body>
+</html>
