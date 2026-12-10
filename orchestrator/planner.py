@@ -340,6 +340,21 @@ def rejections_for_planner(violations: Sequence[PlanViolation]) -> List[str]:
     return [violation.message() for violation in violations]
 
 
+#: Roots a token must start with (or carry a file extension) to count as a
+#: project path.  Bare tech-stack tokens like "HTML/CSS/JS" match the
+#: path-like pattern but are language names, not deliverables — scoping a
+#: task at one makes every fallback plan unbuildable.
+_PROJECT_PATH_ROOTS = ("src/", "tests/", "docs/", "tools/", ".agent_tasks/", "games/")
+
+
+def _looks_like_project_path(token: str) -> bool:
+    lowered = token.lower()
+    if lowered.startswith(_PROJECT_PATH_ROOTS):
+        return True
+    basename = lowered.rsplit("/", 1)[-1]
+    return "." in basename and basename.rsplit(".", 1)[-1].isalpha()
+
+
 def _infer_scope_from_request(request: str) -> str:
     """Infer a target directory scope from path-like tokens in the request text.
 
@@ -362,9 +377,13 @@ def _infer_scope_from_request(request: str) -> str:
         norm = c.replace("\\", "/").rstrip("/")
         # Sentence-final punctuation is not part of the path.
         norm = norm.rstrip(".,;:!?)")
-        if norm not in seen and norm:
-            seen.add(norm)
-            ranked.append(norm)
+        if not norm or norm in seen:
+            continue
+        # Language/tech tokens ("HTML/CSS/JS") are not deliverables.
+        if not _looks_like_project_path(norm):
+            continue
+        seen.add(norm)
+        ranked.append(norm)
     # Sort by length descending (most specific first), then alphabetically for stability
     # First-named path wins: requests name their deliverable first; anything
     # named later is context (e.g. a pattern-reference file). Length-ranking
