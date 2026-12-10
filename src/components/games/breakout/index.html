@@ -7,56 +7,65 @@
   <title>Breakout</title>
   <style>
     :root {
-      --paddle-height: 10px;
-      --paddle-width: 80px;
-      --ball-size: 12px;
-      --brick-height: 20px;
-      --brick-width: 60px;
-      --brick-gap: 4px;
-      --bg-color: #2c3e50;
-      --color: #ecf0f1;
-      --brick-color: #e74c3c;
-      --brick2-color: #f1c40f;
-      --brick3-color: #3498db;
+      --bg-color: #1a1a2e;
+      --primary: #e94560;
+      --secondary: #f5f5f5;
+      --text-color: #f0f0f0;
+      --muted: #8888a0;
+      --card-bg: #16213e;
+      --border: #3a4a6e;
+      --score-bg: #1f2d44;
       --game-over-bg: rgba(0,0,0,0.8);
       --game-over-color: #fff;
+      --transition-fast: 0.15s;
+      --transition-medium: 0.2s;
     }
 
     body {
       margin: 0;
-      font-family: system-ui, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
       background: var(--bg-color);
-      color: var(--color);
+      color: var(--text-color);
       display: flex;
       flex-direction: column;
       align-items: center;
       min-height: 100vh;
     }
 
-    .ui {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 0.5rem;
-      width: 100%;
-      max-width: 600px;
-    }
-
-    .score, .lives {
-      font-size: 1.2rem;
-    }
-
     .game-container {
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 0.5rem;
-      position: relative;
+      gap: 1rem;
+      width: 100%;
+      max-width: 600px;
+      padding: 1rem;
     }
 
-    #gameCanvas {
-      border: 2px solid var(--color);
-      background: #34495e;
+    .how-to-play {
+      font-size: 0.75rem;
+      color: var(--muted);
+      margin-bottom: 0.5rem;
+      line-height: 1.4;
+      width: 100%;
+      text-align: center;
+    }
+
+    .score, .lives {
+      background: var(--score-bg);
+      padding: 0.5rem 1rem;
+      border-radius: 6px;
+      font-size: 0.875rem;
+      font-weight: 500;
+      color: var(--secondary);
+      width: 100%;
+      text-align: center;
+    }
+
+    canvas {
+      border: 2px solid var(--border);
+      border-radius: 8px;
+      background: #111;
       display: block;
     }
 
@@ -70,24 +79,46 @@
       justify-content: center;
       z-index: 100;
       color: var(--game-over-color);
+      backdrop-filter: blur(4px);
+      transition: opacity var(--transition-medium);
     }
 
-    .game-over.hidden { display: none; }
+    .game-over.hidden { display: none; opacity: 0; }
+
+    .game-over h2 { margin: 0 0 0.5rem 0; font-size: 1.5rem; }
+    .game-over p { margin: 0 0 1rem 0; font-size: 1rem; }
+    .game-over button {
+      background: var(--primary);
+      color: var(--secondary);
+      border: none;
+      padding: 0.75rem 1.5rem;
+      font-size: 1rem;
+      font-weight: 500;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background var(--transition-fast);
+      width: 100%;
+      max-width: 200px;
+      margin-top: 1rem;
+    }
+
+    .game-over button:hover { background: #ff6b7a; }
   </style>
 </head>
-<body>
 
-  <div class="ui">
-    <div class="score">Score: <span id="score">0</span></div>
-    <div class="lives">Lives: <span id="lives">3</span></div>
-  </div>
+<body>
+  <p class="how-to-play">Use arrow keys or move mouse to paddle. Break all the bricks!</p>
 
   <div class="game-container">
-    <canvas id="gameCanvas" width="400" height="500"></canvas>
-    <div class="game-over" id="game-over">
-      <h2 id="game-over-title">Game Over</h2>
-      <p>Final Score: <span id="final-score">0</span></p>
-      <button id="restart">Restart</button>
+    <div class="score">Score: <span id="score">0</span></div>
+    <div class="lives">Lives: <span id="lives">3</span></div>
+    <div class="game-container">
+      <canvas id="gameCanvas" width="400" height="500"></canvas>
+      <div class="game-over" id="game-over">
+        <h2 id="game-over-title">Game Over</h2>
+        <p>Final Score: <span id="final-score">0</span></p>
+        <button id="restart">Restart</button>
+      </div>
     </div>
   </div>
 
@@ -103,7 +134,6 @@
       const gameOverEl = document.getElementById("game-over");
       const scoreDisplay = document.getElementById("final-score");
 
-      // Game constants
       const BRICK_ROWS = 5;
       const BRICKS_PER_ROW = 8;
       const SCORE_PER_BRICK = 10;
@@ -126,17 +156,17 @@
       // Initialize bricks
       function initBricks() {
         state.bricks = [];
-        const brickRowHeight = varBricksHeight;
-        const brickRowWidth = varBricksWidth;
-        const totalWidth = BRICKS_PER_ROW * brickRowWidth + (BRICKS_PER_ROW - 1) * varBricksGap;
+        const brickRowHeight = 20;
+        const brickRowWidth = 60;
+        const totalWidth = BRICKS_PER_ROW * brickRowWidth + (BRICKS_PER_ROW - 1) * 4;
         const startX = (canvas.width - totalWidth) / 2;
 
         for (let r = 0; r < BRICK_ROWS; r++) {
           const bricksInRow = [];
           const brickColor = getBrickColor(r);
           for (let c = 0; c < BRICKS_PER_ROW; c++) {
-            const x = startX + c * (brickRowWidth + varBricksGap);
-            const y = 50 + r * (brickRowHeight + varBricksGap);
+            const x = startX + c * (brickRowWidth + 4);
+            const y = 50 + r * (brickRowHeight + 4);
             bricksInRow.push({ x, y, status: 1, color: brickColor });
           }
           state.bricks.push(bricksInRow);
@@ -144,14 +174,14 @@
       }
 
       function getBrickColor(row) {
-        if (row < 2) return varBrickColor1;
-        if (row < 4) return varBrickColor2;
-        return varBrickColor3;
+        if (row < 2) return "#e74c3c";
+        if (row < 4) return "#f1c40f";
+        return "#3498db";
       }
 
       // Reset game state
       function resetGame() {
-        state.paddleX = (canvas.width - varPaddleWidth) / 2;
+        state.paddleX = (canvas.width - 80) / 2;
         state.ballX = canvas.width / 2;
         state.ballY = canvas.height - 60;
         state.ballVX = 3;
@@ -168,16 +198,15 @@
 
       // Draw paddle
       function drawPaddle() {
-        ctx.fillStyle = "#e67e22";
-        ctx.fillRect(state.paddleX, canvas.height - 30, varPaddleWidth, varPaddleHeight);
+        ctx.fillStyle = "#e94560";
+        ctx.fillRect(state.paddleX, canvas.height - 30, 80, 10);
       }
 
       // Draw ball
       function drawBall() {
         ctx.fillStyle = "#fff";
         ctx.beginPath();
-        const r = varBallSize;
-        ctx.arc(state.ballX + r / 2, state.ballY + r / 2, r / 2, 0, Math.PI * 2);
+        ctx.arc(state.ballX + 6, state.ballY + 6, 6, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -187,7 +216,7 @@
           row.forEach(brick => {
             if (brick.status === 1) {
               ctx.fillStyle = brick.color;
-              ctx.fillRect(brick.x, brick.y, varBricksWidth, varBricksHeight);
+              ctx.fillRect(brick.x, brick.y, 60, 20);
             }
           });
         });
@@ -195,11 +224,10 @@
 
       // Collision detection: ball vs paddle
       function ballPaddleCollision() {
-        if (state.ballY + varBallSize >= canvas.height - 30) {
-          if (state.ballX >= state.paddleX && state.ballX <= state.paddleX + varPaddleWidth) {
+        if (state.ballY + 12 >= canvas.height - 30) {
+          if (state.ballX >= state.paddleX && state.ballX <= state.paddleX + 80) {
             state.ballVY = -Math.abs(state.ballVY);
-            // Add angle based on where ball hits paddle
-            const hitPos = (state.ballX - state.paddleX) / varPaddleWidth - 0.5;
+            const hitPos = (state.ballX - state.paddleX) / 80 - 0.5;
             state.ballVX += hitPos * 2;
           }
         }
@@ -211,8 +239,8 @@
           for (let c = 0; c < BRICKS_PER_ROW; c++) {
             const brick = state.bricks[r][c];
             if (brick.status === 1) {
-              if (state.ballX >= brick.x && state.ballX < brick.x + varBricksWidth &&
-                  state.ballY >= brick.y && state.ballY < brick.y + varBricksHeight) {
+              if (state.ballX >= brick.x && state.ballX < brick.x + 60 &&
+                  state.ballY >= brick.y && state.ballY < brick.y + 20) {
                 brick.status = 0;
                 state.score += SCORE_PER_BRICK;
                 scoreEl.textContent = state.score;
@@ -296,7 +324,7 @@
           state.paddleX = Math.max(0, state.paddleX - 5);
         }
         if (keys["ArrowRight"]) {
-          state.paddleX = Math.min(canvas.width - varPaddleWidth, state.paddleX + 5);
+          state.paddleX = Math.min(canvas.width - 80, state.paddleX + 5);
         }
       }
 
@@ -304,7 +332,7 @@
       document.addEventListener("mousemove", e => {
         const rect = canvas.getBoundingClientRect();
         state.mouseX = e.clientX - rect.left;
-        state.paddleX = Math.max(0, Math.min(canvas.width - varPaddleWidth, state.mouseX));
+        state.paddleX = Math.max(0, Math.min(canvas.width - 80, state.mouseX));
       });
 
       // Restart
@@ -319,9 +347,6 @@
       const varBricksHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--brick-height").trim());
       const varBricksWidth = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--brick-width").trim());
       const varBricksGap = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--brick-gap").trim());
-      const varBrickColor1 = getComputedStyle(document.documentElement).getPropertyValue("--brick-color").trim();
-      const varBrickColor2 = getComputedStyle(document.documentElement).getPropertyValue("--brick2-color").trim();
-      const varBrickColor3 = getComputedStyle(document.documentElement).getPropertyValue("--brick3-color").trim();
 
       // Initialize
       resetGame();

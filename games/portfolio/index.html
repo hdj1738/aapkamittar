@@ -7,11 +7,12 @@
   <title>Game Portfolio</title>
   <style>
     :root {
-      --bg-color: #f5f0e8;
-      --card-bg: #ffffff;
-      --border-color: #d5d8dc;
-      --link-color: #3498db;
-      --name-color: #2c3e50;
+      --bg-color: #1a1a2e;
+      --card-bg: #1f2d44;
+      --border: #3a4a6e;
+      --link-color: #e94560;
+      --name-color: #f0f0f0;
+      --muted: #8888a0;
     }
 
     * {
@@ -20,15 +21,15 @@
 
     body {
       margin: 0;
-      font-family: system-ui, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
       background: var(--bg-color);
-      color: #2c3e50;
+      color: var(--name-color);
       min-height: 100vh;
       display: flex;
       flex-wrap: wrap;
       justify-content: center;
       padding: 2rem;
-      gap: 2rem;
+      gap: 1.5rem;
     }
 
     h1 {
@@ -37,11 +38,12 @@
       width: 100%;
       margin-bottom: 2rem;
       font-size: 2rem;
+      color: var(--primary);
     }
 
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
       gap: 1.5rem;
       max-width: 1000px;
       width: 100%;
@@ -49,54 +51,54 @@
 
     .card {
       background: var(--card-bg);
-      border: 2px solid var(--border-color);
-      border-radius: 8px;
+      border: 2px solid var(--border);
+      border-radius: 12px;
       padding: 1.5rem;
       text-align: center;
-      transition: transform 0.2s, box-shadow 0.2s;
+      transition: transform var(--transition-fast), box-shadow var(--transition-fast);
       width: 100%;
     }
 
     .card:hover {
       transform: translateY(-4px);
-      box-shadow: 0 8px 16px rgba(0,0,0,0.1);
+      box-shadow: 0 8px 24px rgba(0,0,0,0.3);
     }
 
     .card-title {
       font-size: 1.25rem;
-      margin-bottom: 0.5rem;
+      margin-bottom: 0.75rem;
       color: var(--name-color);
     }
 
     .card-desc {
       font-size: 0.85rem;
-      color: #7f8c8d;
+      color: var(--muted);
       margin-bottom: 1rem;
-      min-height: 3.4rem;
+      line-height: 1.4;
     }
 
     .card-link {
       display: inline-block;
-      padding: 0.5rem 1rem;
+      padding: 0.6rem 1.2rem;
       background: var(--link-color);
-      color: white;
-      border-radius: 4px;
+      color: #fff;
+      border-radius: 6px;
       text-decoration: none;
       font-size: 0.9rem;
-      transition: background 0.2s;
+      font-weight: 500;
+      transition: background var(--transition-fast);
     }
 
-    .card-link:hover {
-      background: #2980b9;
-    }
+    .card-link:hover { background: #ff6b7a; }
 
     .no-games {
       text-align: center;
-      color: #7f8c8d;
+      color: var(--muted);
       padding: 2rem;
     }
   </style>
 </head>
+
 <body>
   <h1>Game Portfolio</h1>
 

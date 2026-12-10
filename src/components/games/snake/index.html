@@ -7,34 +7,65 @@
   <title>Snake</title>
   <style>
     :root {
-      --tile-size: 20;
-      --bg-color: #2c3e50;
-      --snake-color: #e74c3c;
-      --food-color: #2ecc71;
-      --score-bg: #ecf0f1;
-      --game-over-bg: rgba(0, 0, 0, 0.8);
+      --bg-color: #1a1a2e;
+      --primary: #e94560;
+      --secondary: #f5f5f5;
+      --text-color: #f0f0f0;
+      --muted: #8888a0;
+      --card-bg: #16213e;
+      --border: #3a4a6e;
+      --score-bg: #1f2d44;
+      --game-over-bg: rgba(0,0,0,0.8);
       --game-over-color: #fff;
+      --transition-fast: 0.15s;
+      --transition-medium: 0.2s;
     }
 
     body {
       margin: 0;
-      font-family: system-ui, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
       background: var(--bg-color);
-      color: var(--game-over-color);
+      color: var(--text-color);
       display: flex;
       flex-direction: column;
       align-items: center;
       min-height: 100vh;
     }
 
+    .game-container {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1rem;
+      width: 100%;
+      max-width: 420px;
+      padding: 1rem;
+    }
+
+    .how-to-play {
+      font-size: 0.75rem;
+      color: var(--muted);
+      margin-bottom: 0.5rem;
+      line-height: 1.4;
+      width: 100%;
+      text-align: center;
+    }
+
     .score {
-      position: absolute;
-      top: 20px;
-      color: var(--bg-color);
       background: var(--score-bg);
-      padding: 8px 16px;
-      border-radius: 4px;
-      font-size: 1rem;
+      padding: 0.5rem 1rem;
+      border-radius: 6px;
+      font-size: 0.875rem;
+      font-weight: 500;
+      color: var(--secondary);
+      width: 100%;
+      text-align: center;
+    }
+
+    canvas {
+      border: 2px solid var(--border);
+      border-radius: 8px;
+      background: #111;
     }
 
     .game-over {
@@ -47,25 +78,44 @@
       justify-content: center;
       z-index: 100;
       color: var(--game-over-color);
-      flex-direction: column;
-      gap: 1rem;
+      backdrop-filter: blur(4px);
+      transition: opacity var(--transition-medium);
     }
 
-    .game-over.hidden { display: none; }
+    .game-over.hidden { display: none; opacity: 0; }
 
-    canvas {
-      display: block;
-      border: 2px solid var(--game-over-color);
+    .game-over h2 { margin: 0 0 0.5rem 0; font-size: 1.5rem; }
+    .game-over p { margin: 0 0 1rem 0; font-size: 1rem; }
+    .game-over button {
+      background: var(--primary);
+      color: var(--secondary);
+      border: none;
+      padding: 0.75rem 1.5rem;
+      font-size: 1rem;
+      font-weight: 500;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background var(--transition-fast);
+      margin-top: 1rem;
+      width: 100%;
+      max-width: 200px;
     }
+
+    .game-over button:hover { background: #ff6b7a; }
   </style>
 </head>
+
 <body>
-  <div class="score">Score: <span id="score">0</span></div>
-  <canvas id="canvas"></canvas>
-  <div class="game-over" id="game-over">
-    <h2>Game Over</h2>
-    <p>Final Score: <span id="final-score">0</span></p>
-    <button id="restart">Restart</button>
+  <p class="how-to-play">Use arrow keys to move. Eat food to grow longer!</p>
+
+  <div class="game-container">
+    <div class="score">Score: <span id="score">0</span></div>
+    <canvas id="canvas"></canvas>
+    <div class="game-over" id="game-over">
+      <h2>Game Over</h2>
+      <p>Final Score: <span id="final-score">0</span></p>
+      <button id="restart">Restart</button>
+    </div>
   </div>
 
   <script>
@@ -120,8 +170,10 @@
       function spawnFood() {
         let valid = false;
         while (!valid) {
-          const x = Math.floor(Math.random() * (canvas.width / TILE_SIZE));
-          const y = Math.floor(Math.random() * (canvas.height / TILE_SIZE));
+          const cols = Math.floor(canvas.width / TILE_SIZE);
+          const rows = Math.floor(canvas.height / TILE_SIZE);
+          const x = Math.floor(Math.random() * cols);
+          const y = Math.floor(Math.random() * rows);
           valid = true;
           for (const segment of snake) {
             if (segment.x === x && segment.y === y) {
@@ -129,7 +181,6 @@
               break;
             }
           }
-          // Also check against existing food
           if (food.x === x && food.y === y) {
             valid = false;
           }
@@ -180,7 +231,6 @@
           score += 10;
           scoreEl.textContent = score;
           spawnFood();
-          // Don't remove tail - snake grows
         } else {
           snake.pop();
         }
@@ -188,7 +238,7 @@
 
       // Draw snake
       function drawSnake() {
-        ctx.fillStyle = "#e74c3c";
+        ctx.fillStyle = "#e94560";
         for (const segment of snake) {
           ctx.fillRect(segment.x + 1, segment.y + 1, TILE_SIZE - 2, TILE_SIZE - 2);
         }

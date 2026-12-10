@@ -7,25 +7,32 @@
   <title>Memory Match</title>
   <style>
     :root {
-      --bg-color: #e8d5b6;
-      --panel-bg: #f5ebe0;
-      --card-bg: #d7bda0;
-      --card-front: #34495e;
-      --card-back: #95a5a6;
+      --bg-color: #1a1a2e;
+      --primary: #e94560;
+      --secondary: #f5f5f5;
+      --text-color: #f0f0f0;
+      --muted: #8888a0;
+      --panel-bg: #16213e;
+      --border: #3a4a6e;
+      --card-bg: #1e2a3a;
+      --card-front: #2c3e50;
+      --card-back: #34495e;
       --match-color: #2ecc71;
       --mismatch-color: #e74c3c;
-      --font-family: system-ui, sans-serif;
+      --font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      --transition-fast: 0.15s;
+      --transition-medium: 0.3s;
     }
 
     * {
-      box-sizing: border-board;
+      box-sizing: border-box;
     }
 
     body {
       margin: 0;
       font-family: var(--font-family);
       background: var(--bg-color);
-      color: #2c3e50;
+      color: var(--text-color);
       min-height: 100vh;
       display: flex;
       flex-direction: column;
@@ -38,23 +45,25 @@
       margin-top: 0;
       font-size: 2rem;
       margin-bottom: 1.5rem;
+      color: var(--primary);
     }
 
     .game-container {
       background: var(--panel-bg);
       padding: 2rem;
-      border-radius: 8px;
-      box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+      border-radius: 12px;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.3);
       max-width: 500px;
       width: 100%;
+      border: 1px solid var(--border);
     }
 
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(60px, 1fr));
-      gap: 0.5rem;
+      grid-template-columns: repeat(auto-fill, minmax(70px, 1fr));
+      gap: 0.75rem;
       padding: 1rem;
-      max-width: 400px;
+      max-width: 450px;
       width: 100%;
     }
 
@@ -63,6 +72,8 @@
       background: var(--card-bg);
       perspective: 1000px;
       position: relative;
+      border-radius: 8px;
+      overflow: hidden;
     }
 
     .card-inner {
@@ -70,8 +81,9 @@
       width: 100%;
       height: 100%;
       text-align: center;
-      transition: transform 0.6s;
+      transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
       transform-style: preserve-3d;
+      border-radius: 8px;
     }
 
     .card.flipped .card-inner {
@@ -84,7 +96,7 @@
       width: 100%;
       height: 100%;
       backface-visibility: hidden;
-      border-radius: 6px;
+      border-radius: 8px;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -92,7 +104,7 @@
 
     .card-front {
       background: var(--card-front);
-      color: white;
+      color: var(--secondary);
     }
 
     .card-back {
@@ -102,53 +114,55 @@
     }
 
     .emoji {
-      font-size: 2rem;
+      font-size: 2.5rem;
       user-select: none;
     }
 
     .move-counter {
       margin: 1rem 0;
       font-size: 1.2rem;
+      color: var(--muted);
     }
 
     .win-message {
       margin-top: 2rem;
       font-size: 1.5rem;
-      color: #2ecc71;
+      color: var(--match-color);
       display: none;
     }
 
     #restart-btn {
-      margin-top: 1rem;
-      padding: 0.75rem 1.5rem;
+      margin-top: 1.5rem;
+      padding: 0.875rem 1.75rem;
       font-size: 1rem;
-      background: #3498db;
-      color: white;
+      background: var(--primary);
+      color: var(--secondary);
       border: none;
-      border-radius: 4px;
+      border-radius: 6px;
       cursor: pointer;
       font-family: inherit;
+      transition: background var(--transition-fast);
     }
 
     #restart-btn:hover {
-      background: #2980b9;
+      background: #ff6b7a;
     }
 
     .instructions {
       font-size: 0.85rem;
-      color: #7f8c8d;
+      color: var(--muted);
       margin-bottom: 1rem;
       line-height: 1.4;
+      text-align: center;
     }
   </style>
 </head>
+
 <body>
+  <p class="instructions">Flip two cards to find matching pairs. Match all pairs to win.</p>
+
   <div class="game-container">
     <h1>Memory Match</h1>
-
-    <div class="instructions">
-      Flip two cards to find matching pairs. Match all pairs to win.
-    </div>
 
     <div class="grid" id="grid"></div>
 
@@ -175,19 +189,16 @@
       let matchedPairs = 0;
 
       function initGame() {
-        // Double the emojis and shuffle
         const items = [];
         for (let i = 0; i < emojis.length; i++) {
           items.push(emojis[i], emojis[i]);
         }
-        // Fisher-Yates shuffle
         for (let i = items.length - 1; i > 0; i--) {
           const j = Math.floor(Math.random() * (i + 1));
           [items[i], items[j]] = [items[j], items[i]];
         }
         cards = items;
 
-        // Reset game state
         flipped = [];
         moves = 0;
         matchedPairs = 0;
@@ -195,7 +206,6 @@
         winEl.style.display = "none";
         gridEl.innerHTML = "";
 
-        // Create cards
         cards.forEach((emoji, idx) => {
           const card = document.createElement("div");
           card.className = "card";
@@ -210,8 +220,7 @@
           cardFront.textContent = "?";
 
           const cardBack = document.createElement("div");
-          cardBack.className = "card-back";
-          cardBack.classList.add("emoji");
+          cardBack.className = "card-back emoji";
           cardBack.textContent = emoji;
 
           cardInner.appendChild(cardFront);
@@ -224,19 +233,16 @@
       }
 
       function flipCard(card) {
-        // Prevent flipping if already flipped or game over
         if (card.classList.contains("flipped") || card.classList.contains("matched")) {
           return;
         }
 
-        // Flip the card
         card.classList.add("flipped");
         flipped.push(card);
         movesEl.textContent = ++moves;
 
-        // If two cards are flipped, check for match
         if (flipped.length === 2) {
-          setTimeout(checkMatch, 800);
+          setTimeout(checkMatch, 400);
         }
       }
 
@@ -245,18 +251,15 @@
         flipped = [];
 
         if (card1.dataset.emoji === card2.dataset.emoji) {
-          // Match!
           card1.classList.add("matched");
           card2.classList.add("matched");
           matchedPairs++;
-          // Reset for next potential match
           if (matchedPairs === emojis.length) {
             setTimeout(() => {
               winEl.style.display = "block";
             }, 500);
           }
         } else {
-          // Mismatch - flip back
           card1.classList.remove("flipped");
           card2.classList.remove("flipped");
         }
@@ -266,10 +269,8 @@
         initGame();
       }
 
-      // Event listeners
       restartBtn.addEventListener("click", restartGame);
 
-      // Initialize
       initGame();
     })();
   </script>

@@ -143,15 +143,13 @@ def _run_unit_via_orchestrator_run(
     m = re.search(r'"model_calls"\s*:\s*(\d+)', output)
     model_calls = int(m.group(1)) if m else None
 
-    if "error" not in output.lower() and run_id is not None:
-        # Heuristic: if we got a run_id, assume the run completed; model_calls
-        # may be None if the output format differed, which is OK — the caller
-        # can inspect the store later.
+    if run_id is not None:
+        # A run_id in the output means the run started; its real outcome
+        # (including failures, whose reports legitimately contain the word
+        # "error") is read from the state DB below — stdout is not the record.
         report = {"model_calls": model_calls, "run_id": run_id, "output": output}
-    elif model_calls is not None:
-        report = {"model_calls": model_calls}
     else:
-        report = {"error": "could not extract run_id or model_calls from output", "raw": output}
+        report = {"error": "no run_id found in output", "raw": output[-2000:]}
 
     # The durable record beats stdout parsing: read the run's terminal state
     # and its model calls from the state DB after the subprocess exits.

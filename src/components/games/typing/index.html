@@ -7,14 +7,20 @@
   <title>Typing Test</title>
   <style>
     :root {
-      --bg-color: #f5f0e8;
-      --panel-bg: #ffffff;
-      --text-color: #2d3436;
-      --input-bg: #e8e4dc;
+      --bg-color: #1a1a2e;
+      --primary: #e94560;
+      --secondary: #f5f5f5;
+      --text-color: #f0f0f0;
+      --muted: #8888a0;
+      --panel-bg: #16213e;
+      --border: #3a4a6e;
+      --input-bg: #0f0f1a;
       --correct-color: #2ecc71;
       --wrong-color: #e74c3c;
-      --stat-color: #85929e;
-      --font-family: system-ui, sans-serif;
+      --stat-color: #8892a0;
+      --font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      --transition-fast: 0.15s;
+      --transition-medium: 0.2s;
     }
 
     * {
@@ -38,15 +44,17 @@
       margin-top: 0;
       font-size: 2rem;
       margin-bottom: 1rem;
+      color: var(--primary);
     }
 
     .game-container {
       background: var(--panel-bg);
       padding: 2rem;
-      border-radius: 8px;
-      box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+      border-radius: 12px;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.3);
       max-width: 600px;
       width: 100%;
+      border: 1px solid var(--border);
     }
 
     .sentence {
@@ -60,14 +68,8 @@
       display: inline-block;
     }
 
-    .word.correct {
-      color: var(--correct-color);
-    }
-
-    .word.wrong {
-      color: var(--wrong-color);
-      text-decoration: line-through;
-    }
+    .word.correct { color: var(--correct-color); }
+    .word.wrong { color: var(--wrong-color); text-decoration: line-through; }
 
     .word.span {
       user-select: none;
@@ -79,18 +81,19 @@
 
     #typing-input {
       width: 100%;
-      padding: 0.75rem 1rem;
+      padding: 0.875rem 1rem;
       font-size: 1rem;
       font-family: inherit;
       background: var(--input-bg);
-      border: 2px solid #d5d8dc;
-      border-radius: 4px;
+      border: 2px solid var(--border);
+      border-radius: 6px;
       outline: none;
-      transition: border-color 0.2s;
+      color: var(--text-color);
+      transition: border-color var(--transition-fast);
     }
 
     #typing-input:focus {
-      border-color: #3498db;
+      border-color: var(--primary);
     }
 
     .stats {
@@ -99,59 +102,62 @@
       width: 100%;
       margin-top: 1.5rem;
       padding-top: 1rem;
-      border-top: 1px solid #d5d8dc;
+      border-top: 1px solid var(--border);
     }
 
     .stat {
       flex: 1;
       text-align: center;
-      margin: 0 0.5rem;
+      margin: 0 0.25rem;
     }
 
     .stat-label {
       font-size: 0.75rem;
-      color: var(--stat-color);
+      color: var(--muted);
       margin-bottom: 0.25rem;
       display: block;
     }
 
     .stat-value {
-      font-size: 1.5rem;
-      font-weight: bold;
+      font-size: 1.75rem;
+      font-weight: 600;
+      color: var(--primary);
     }
 
     #restart-btn {
       margin-top: 1rem;
-      padding: 0.75rem 1.5rem;
+      padding: 0.875rem 1.5rem;
       font-size: 1rem;
-      background: #3498db;
-      color: white;
+      background: var(--primary);
+      color: var(--secondary);
       border: none;
-      border-radius: 4px;
+      border-radius: 6px;
       cursor: pointer;
       font-family: inherit;
+      transition: background var(--transition-fast);
+      width: 100%;
+      max-width: 300px;
     }
 
     #restart-btn:hover {
-      background: #2980b9;
+      background: #ff6b7a;
     }
 
     .instructions {
       font-size: 0.85rem;
-      color: var(--stat-color);
+      color: var(--muted);
       margin-bottom: 1rem;
       line-height: 1.4;
+      text-align: center;
     }
   </style>
 </head>
+
 <body>
+  <p class="instructions">Type the sentence below as quickly and accurately as possible.</p>
+
   <div class="game-container">
     <h1>Typing Test</h1>
-
-    <div class="instructions">
-      Type the sentence below as quickly and accurately as possible.<br>
-      Press Restart when you're done.
-    </div>
 
     <div class="sentence" id="sentence"></div>
 
@@ -207,7 +213,6 @@
         let html = "";
         words.forEach((word, wi) => {
           let chars = word.split("");
-          // Add a trailing space for all but the last word
           if (wi < words.length - 1) chars.push(" ");
           html += `<span class="word span" data-word-index="${wi}" spellcheck="false">`;
           chars.forEach((ch, ci) => {
@@ -216,13 +221,11 @@
           html += `</span>`;
         });
         sentenceEl.innerHTML = html;
-        // Force reflow for animation
         sentenceEl.offsetHeight;
         inputEl.focus();
       }
 
       function startNewGame() {
-        // Pick a random sentence
         currentSentence = sentences[Math.floor(Math.random() * sentences.length)];
         renderSentence(currentSentence);
         inputEl.value = "";
@@ -233,14 +236,13 @@
         updateStats();
         inputEl.disabled = false;
         inputEl.focus();
-        // Clear any previous word/class styles
         document.querySelectorAll(".word span").forEach(s => {
           s.classList.remove("correct", "wrong");
         });
       }
 
       function updateStats() {
-        const elapsed = (Date.now() - startTime) / 1000; // seconds
+        const elapsed = (Date.now() - startTime) / 1000;
         const wpm = Math.round((correctChars / 5) / elapsed);
         const accuracy = totalChars > 0 ? Math.round((correctChars / totalChars) * 100) : 100;
         wpmEl.textContent = wpm === Infinity || wpm === -Infinity || isNaN(wpm) ? 0 : wpm;
@@ -252,7 +254,6 @@
         const sentenceChars = currentSentence.split("");
         const displayedChars = sentenceEl.querySelectorAll(".char");
 
-        // Only validate up to what we've rendered
         const limit = Math.min(typed.length, displayedChars.length);
 
         let changed = false;
@@ -275,14 +276,12 @@
           changed = true;
         }
 
-        // If user typed beyond the sentence, still count total chars but don't mark more
         if (typed.length > displayedChars.length) {
           totalChars += typed.length - displayedChars.length;
         }
 
         updateStats();
 
-        // If all characters are typed correctly and user pressed space or the input matches
         if (correctChars >= currentSentence.length && !inputEl.dataset.done) {
           inputEl.dataset.done = "true";
           setTimeout(() => {
@@ -296,7 +295,6 @@
         startNewGame();
       }
 
-      // Event listeners
       inputEl.addEventListener("input", handleInput);
       restartBtn.addEventListener("click", restartGame);
 
