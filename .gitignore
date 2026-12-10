@@ -16,3 +16,4 @@ src/dist/
 .orchestrator/*.db
 .orchestrator/reports/
 mcp_audit.log
+.orchestrator/alias_cooldown.json

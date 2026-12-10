@@ -355,28 +355,80 @@ class MockBackend(ModelBackend):
 class ModelRouter:
     """Resolve role/complexity to a model alias chain and invoke the backend."""
 
+    #: Cooldown state file name inside the state dir.  Cooldowns persist
+    #: across processes: every kit run is a fresh process, so an in-memory
+    #: cooldown alone never survives a run boundary and each new run
+    #: re-hammers a rate-limited alias.
+    _COOLDOWN_FILE = "alias_cooldown.json"
+
     def __init__(self, backend: ModelBackend, config: Any) -> None:
         self.backend = backend
         self.config = config
         self.records: List[Dict[str, Any]] = []
         self.alias_cooldown: Dict[str, float] = {}
+        self._cooldowns_loaded = False
 
     # ------------------------------------------------------------------
     # Per-alias cooldown (rate-limit / provider-unavailable skip)
     # ------------------------------------------------------------------
 
+    def _cooldown_path(self) -> Optional[Path]:
+        state_dir = getattr(self.config, "state_dir", None)
+        return Path(state_dir) / self._COOLDOWN_FILE if state_dir else None
+
+    def _load_cooldowns(self) -> None:
+        """Load persisted cooldowns (wall-clock expiries) once per process."""
+        if self._cooldowns_loaded:
+            return
+        self._cooldowns_loaded = True
+        path = self._cooldown_path()
+        if not path or not path.exists():
+            return
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return
+        if not isinstance(data, dict):
+            return
+        now = time.time()
+        loaded: Dict[str, float] = {}
+        for alias, until in data.items():
+            try:
+                deadline = float(until)
+            except (TypeError, ValueError):
+                continue
+            if deadline > now:
+                loaded[alias] = deadline
+        self.alias_cooldown.update(loaded)
+
+    def _persist_cooldowns(self) -> None:
+        path = self._cooldown_path()
+        if not path:
+            return
+        data = dict(self.alias_cooldown)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(data), encoding="utf-8")
+        except OSError:
+            pass
+
     def _is_alias_cooling(self, alias: str) -> bool:
         """Return True if *alias* is currently inside its cooldown window."""
-        expiry = self.alias_cooldown.get(alias, 0)
-        return bool(expiry and time.monotonic() < expiry)
+        self._load_cooldowns()
+        deadline = self.alias_cooldown.get(alias, 0)
+        return bool(deadline and time.time() < deadline)
 
     def _mark_alias_cooling(self, alias: str, window_seconds: int) -> None:
-        """Mark *alias* as cooling for *window_seconds** (per-process, never persisted)."""
-        self.alias_cooldown[alias] = time.monotonic() + window_seconds
+        """Mark *alias* as cooling for *window_seconds*, persisted for other runs."""
+        self._load_cooldowns()
+        self.alias_cooldown[alias] = time.time() + float(window_seconds)
+        self._persist_cooldowns()
 
     def _clear_alias_cooling(self, alias: str) -> None:
         """Clear the cooldown flag for *alias* (called on a successful use)."""
-        self.alias_cooldown.pop(alias, None)
+        self._load_cooldowns()
+        if self.alias_cooldown.pop(alias, None) is not None:
+            self._persist_cooldowns()
 
     def alias_chain(self, role: str, complexity: str) -> List[str]:
         routing = routing_module()

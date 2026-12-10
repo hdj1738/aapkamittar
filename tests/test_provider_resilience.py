@@ -7,8 +7,12 @@ behaviour and GatewayBackend reasoning-field handling.
 
 from __future__ import annotations
 
+import json
 import os
+import tempfile
+import time
 import unittest
+from pathlib import Path
 from typing import Any, Dict
 
 os.environ.setdefault("ORCHESTRATOR_ENABLE_MOCK_BACKEND", "1")
@@ -20,6 +24,8 @@ from orchestrator.models import (
     OrchestratorError,
 )
 from orchestrator.runtime import build
+
+MANIFEST_PATH = Path(__file__).resolve().parents[1] / "mcp_governance" / "manifest.json"
 
 # ---------------------------------------------------------------------------
 # Helper: a mock backend that can simulate rate-limiting, provider errors,
@@ -150,8 +156,10 @@ class TestProviderResilience(unittest.TestCase):
     """Tests for alias cooldown and reasoning-field extraction."""
 
     def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        (Path(self.tmpdir.name) / "AGENTS.md").write_text("# Test\n", encoding="utf-8")
         os.environ.setdefault("ORCHESTRATOR_ENABLE_MOCK_BACKEND", "1")
-        os.makedirs("/tmp/test_ws", exist_ok=True)
 
     # ------------------------------------------------------------------ 1.
     def test_rate_limited_alias_skipped_within_cooldown(self):
@@ -165,8 +173,8 @@ class TestProviderResilience(unittest.TestCase):
         )
 
         orchestrator = build(
-            "/tmp/test_ws",
-            state_dir="/tmp/test_ws/.orchestrator",
+            self.tmpdir.name,
+            state_dir=str(Path(self.tmpdir.name) / ".orchestrator"),
             model_backend="mock",
             backend=MockBackend(handler),
             max_parallel=1,
@@ -209,8 +217,8 @@ class TestProviderResilience(unittest.TestCase):
         )
 
         orchestrator = build(
-            "/tmp/test_ws",
-            state_dir="/tmp/test_ws/.orchestrator",
+            self.tmpdir.name,
+            state_dir=str(Path(self.tmpdir.name) / ".orchestrator"),
             model_backend="mock",
             backend=MockBackend(handler),
             max_parallel=1,
@@ -249,8 +257,8 @@ class TestProviderResilience(unittest.TestCase):
         )
 
         orchestrator = build(
-            "/tmp/test_ws",
-            state_dir="/tmp/test_ws/.orchestrator",
+            self.tmpdir.name,
+            state_dir=str(Path(self.tmpdir.name) / ".orchestrator"),
             model_backend="mock",
             backend=MockBackend(handler),
             max_parallel=1,
@@ -361,8 +369,8 @@ class TestProviderResilience(unittest.TestCase):
         )
 
         orchestrator = build(
-            "/tmp/test_ws",
-            state_dir="/tmp/test_ws/.orchestrator",
+            self.tmpdir.name,
+            state_dir=str(Path(self.tmpdir.name) / ".orchestrator"),
             model_backend="mock",
             backend=MockBackend(handler),
             max_parallel=1,
@@ -386,6 +394,49 @@ class TestProviderResilience(unittest.TestCase):
 
         orchestrator.close()
         os.environ.pop("ORCHESTRATOR_ALIAS_COOLDOWN_SECONDS", None)
+
+
+class TestCooldownPersistence(unittest.TestCase):
+    """Cooldowns must survive process boundaries: every kit run is a fresh process."""
+
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        self.workspace = Path(self.tmpdir.name)
+        (self.workspace / "AGENTS.md").write_text("# Test\n", encoding="utf-8")
+
+    def _router(self) -> Any:
+        from orchestrator.config import RuntimeConfig
+        from orchestrator.models import ModelRouter
+
+        config = RuntimeConfig(
+            workspace=str(self.workspace),
+            state_dir=str(self.workspace / ".orchestrator"),
+            manifest_path=str(MANIFEST_PATH),
+        )
+        return ModelRouter(backend=None, config=config)  # type: ignore[arg-type]
+
+    def test_cooldown_survives_a_new_router_instance(self) -> None:
+        first = self._router()
+        first._mark_alias_cooling("complex-reasoning", 300)
+        second = self._router()  # a fresh "process": same state dir
+        self.assertTrue(second._is_alias_cooling("complex-reasoning"))
+
+    def test_expired_cooldown_file_is_ignored(self) -> None:
+        state_dir = self.workspace / ".orchestrator"
+        state_dir.mkdir(parents=True, exist_ok=True)
+        (state_dir / "alias_cooldown.json").write_text(
+            json.dumps({"complex-reasoning": time.time() - 60}), encoding="utf-8"
+        )
+        router = self._router()
+        self.assertFalse(router._is_alias_cooling("complex-reasoning"))
+
+    def test_clear_persists_too(self) -> None:
+        first = self._router()
+        first._mark_alias_cooling("moderate-standard", 300)
+        first._clear_alias_cooling("moderate-standard")
+        second = self._router()
+        self.assertFalse(second._is_alias_cooling("moderate-standard"))
 
 
 if __name__ == "__main__":
