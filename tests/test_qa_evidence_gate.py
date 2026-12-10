@@ -332,5 +332,84 @@ class TestQAEvidenceGate(unittest.TestCase):
         )
 
 
+class AuditMissingFileBlockTest(unittest.TestCase):
+    """A blocking audit finding must name a file that is really missing."""
+
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        self.workspace = Path(self.tmpdir.name)
+        (self.workspace / "AGENTS.md").write_text("# Test\n", encoding="utf-8")
+        target = self.workspace / "src/components" / "greeting.py"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("def greet():\n    return 1\n")
+
+    def _run(self, audit_payload):
+        import re as _re
+
+        from orchestrator.models import MockBackend
+        from orchestrator.runtime import build
+
+        deliverable = "src/components/greeting.py"
+
+        def handler(request):
+            if request.purpose == "plan":
+                return {"tasks": [{
+                    "task_id": "T1", "description": "Build", "role": "frontend_engineer",
+                    "dependencies": [], "scope": ["src/components"],
+                    "acceptance_criteria": [deliverable + " exists"],
+                    "expected_output": [deliverable], "run_tests": False}]}
+            if request.purpose == "worker":
+                return {"task_id": "T1", "assigned_agent": "frontend_engineer",
+                    "objective": "B", "input_artifacts": [], "allowed_directories": [],
+                    "forbidden_directories": [], "expected_output": [deliverable],
+                    "dependencies": [], "acceptance_criteria": [deliverable + " exists"],
+                    "completion_status": "completed", "files_modified": [deliverable],
+                    "test_results": [], "file_changes": [{"path": deliverable, "content": "def greet():\n    return 1\n"}]}
+            if request.purpose == "qa":
+                return {"decision": "ACCEPT", "summary": "ok",
+                    "acceptance_criteria": [{"criterion": deliverable + " exists", "met": True, "evidence": "present"}],
+                    "tests_run": [], "findings": []}
+            if request.purpose == "audit":
+                return audit_payload
+            raise AssertionError(request.purpose)
+
+        orchestrator = build(
+            str(self.workspace),
+            state_dir=str(self.workspace / ".orchestrator"),
+            model_backend="mock", backend=MockBackend(handler),
+            max_rework=3, max_parallel=1,
+        )
+        router = orchestrator.router
+        original = router.alias_chain
+        router.alias_chain = lambda role, complexity: ["mock"]
+        try:
+            return orchestrator.run_task("Gate wiring task", quiet=True)
+        finally:
+            router.alias_chain = original
+
+    def test_block_on_existing_file_is_downgraded(self):
+        result = self._run({
+            "decision": "REJECT", "summary": "blocked",
+            "findings": [{"file": "src/components/greeting.py",
+                          "issue": "No HTML file has been created at the specified path.",
+                          "evidence": "no file at the path", "blocks_acceptance": True,
+                          "severity": "high", "required_correction": "create it"}],
+            "scope_violations": [], "acceptance_blocked": True,
+        })
+        self.assertEqual(result["run"]["state"], "COMPLETED")
+
+    def test_block_on_genuinely_missing_file_still_blocks(self):
+        result = self._run({
+            "decision": "REJECT", "summary": "blocked",
+            "findings": [{"file": "src/components/absent.py",
+                          "issue": "No HTML file has been created at the specified path.",
+                          "evidence": "no file at the path", "blocks_acceptance": True,
+                          "severity": "high", "required_correction": "create it"}],
+            "scope_violations": [], "acceptance_blocked": True,
+        })
+        self.assertEqual(result["run"]["state"], "FAILED")
+
+
 if __name__ == "__main__":
     unittest.main()

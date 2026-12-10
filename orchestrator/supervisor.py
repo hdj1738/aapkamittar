@@ -11,7 +11,7 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .agents import AgentRegistry, Dispatcher, WorkerBrief
 from .capability_registry import CapabilityKind, CapabilityRegistry
@@ -2293,6 +2293,31 @@ class Supervisor:
         return self._decide(run_id, task, handoff, qa, audit, evidence, [], log=log)
 
     # ---------------------------------------------------------------- decisions
+    def _missing_file_block_is_false(self, finding: Mapping[str, Any]) -> bool:
+        """True when a blocking audit finding claims a file is missing but it
+        exists on disk. Only claims that NAMED the file and used missing-file
+        wording are checked; every other block is left alone.
+        """
+        if not isinstance(finding, dict):
+            return False
+        path = str(finding.get("file") or "").strip()
+        if not path:
+            return False
+        wording = " ".join(
+            str(finding.get(key) or "")
+            for key in ("issue", "evidence")
+        ).lower()
+        if not any(
+            token in wording
+            for token in ("does not exist", "not been created", "no html file", "missing")
+        ):
+            return False
+        workspace = getattr(self.config, "workspace", "") or ""
+        if not workspace:
+            return False
+        candidate = Path(workspace) / path.replace("\\", "/").lstrip("./")
+        return candidate.exists()
+
     def _decide(
         self,
         run_id: str,
@@ -2463,6 +2488,44 @@ class Supervisor:
         genuine_blocking = [
             finding for finding in blocking_findings if finding not in human_only_findings
         ]
+        # An audit block that claims a delivered file is missing is only
+        # evidence if the file really is absent. Weak-tier auditors asserted
+        # "no file at the specified path" for files that exist on disk (the
+        # worker's last handoff listed none, but an earlier attempt wrote
+        # them) — a factually false block must not kill the run.
+        provably_false = [
+            finding
+            for finding in genuine_blocking
+            if self._missing_file_block_is_false(finding)
+        ]
+        if provably_false:
+            genuine_blocking = [
+                f for f in genuine_blocking if f not in provably_false
+            ]
+            audit = dict(audit)
+            audit["findings"] = [
+                {**finding, "blocks_acceptance": False}
+                if finding in provably_false
+                else finding
+                for finding in audit.get("findings") or []
+            ]
+            if not genuine_blocking:
+                audit["acceptance_blocked"] = False
+                # The rejection rested entirely on the false block: treat the
+                # audit as APPROVE so the contested-decision path below does
+                # not rework on it.
+                audit["decision"] = "APPROVE"
+                audit_decision = "APPROVE"
+            if log is not None:
+                log.warn(
+                    "audit_block_factually_false",
+                    "auditor blocked on files that exist on disk; block downgraded: "
+                    + "; ".join(
+                        str(f.get("file") or "") for f in provably_false[:3]
+                    ),
+                    role="code_auditor",
+                    task_id=task.get("task_id", ""),
+                )
         if human_only_findings:
             audit = dict(audit)
             audit["findings"] = [
