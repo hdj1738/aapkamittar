@@ -89,6 +89,10 @@
         },
         "shell": {
           "execute": null
+        },
+        "network": {
+          "web.fetch": null,
+          "web.search": null
         }
       },
       "requires_approval": {
@@ -130,6 +134,10 @@
       "denied": {
         "file": {
           "delete": null
+        },
+        "network": {
+          "web.fetch": null,
+          "web.search": null
         }
       },
       "requires_approval": {
@@ -167,6 +175,10 @@
       "denied": {
         "file": {
           "delete": null
+        },
+        "network": {
+          "web.fetch": null,
+          "web.search": null
         }
       },
       "requires_approval": {
@@ -205,6 +217,10 @@
       "denied": {
         "file": {
           "delete": null
+        },
+        "network": {
+          "web.fetch": null,
+          "web.search": null
         }
       },
       "requires_approval": {
@@ -249,6 +265,10 @@
       "denied": {
         "file": {
           "delete": null
+        },
+        "network": {
+          "web.fetch": null,
+          "web.search": null
         }
       },
       "requires_approval": {
@@ -293,6 +313,10 @@
       "denied": {
         "file": {
           "delete": null
+        },
+        "network": {
+          "web.fetch": null,
+          "web.search": null
         }
       },
       "requires_approval": {
@@ -337,6 +361,10 @@
       "denied": {
         "file": {
           "delete": null
+        },
+        "network": {
+          "web.fetch": null,
+          "web.search": null
         }
       },
       "requires_approval": {
@@ -372,6 +400,10 @@
           "modify": null,
           "create": null,
           "delete": null
+        },
+        "network": {
+          "web.fetch": null,
+          "web.search": null
         }
       },
       "requires_approval": {

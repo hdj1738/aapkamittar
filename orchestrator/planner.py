@@ -17,20 +17,15 @@ The feature is controlled by the ORCHESTRATOR_PLAN_FALLBACK environment variable
 
 from __future__ import annotations
 
+import os
 import posixpath
 import re
 from dataclasses import dataclass, field
 from typing import List, Optional, Sequence, cast
 
 from .agents import AgentRegistry, Dispatcher
-from .capabilities import (
-    PlanViolation,
-    reassign_plan,
-)
-from .contracts import (
-    Plan,
-    normalize_plan,
-)
+from .capabilities import PlanViolation, reassign_plan
+from .contracts import Plan, PlannedTask, normalize_plan
 from .errors import ConfigurationError, ModelResponseError
 from .models import ModelResponse, extract_json
 
@@ -141,7 +136,7 @@ def scope_within_writable(scope: Sequence[str], writable: Sequence[str]) -> List
 
 
 def validate_plan_roles(
-    plan: Plan, registry: AgentRegistry, test_commands: Sequence[str] = ()
+    plan: Plan, registry: AgentRegistry, test_commands: Sequence[str] = (), request_text: str = ""
 ) -> List[str]:
     """Every reason this plan must be rejected, as actionable strings.
 
@@ -177,6 +172,29 @@ def validate_plan_roles(
                     f"task '{task.task_id}': role '{task.role}' cannot create files under"
                     " the current permission manifest"
                 )
+        # **NEW**: reject tasks whose scope falls inside a governance path from the
+        # manifest.  This prevents the interceptor from later blocking writes that
+        # the planner should have caught early, giving the planner a chance to re-plan
+        # with better feedback.
+        ws_root = getattr(registry.config, "workspace", "") or ""
+        if task.scope and ws_root:
+            scope_inside_gov = _scope_within_governance(task.scope, registry.manifest, ws_root)
+            if scope_inside_gov:
+                errors.append(
+                    f"task '{task.task_id}': scope '{task.scope}' is inside a governance "
+                    f"path (manifest governance_paths) and is rejected at write time; "
+                    f"re-plan with a scope outside governance directories"
+                )
+
+        # **NEW**: when request_text is given and names no exact file path, flag
+        # acceptance criteria or expected_output that demand an exact unnamed file
+        # path (one with a file extension).  Such criteria must check content/
+        # behaviour instead; the planner should re-plan with content-based criteria.
+        if request_text:
+            request_paths = _extract_request_paths(request_text)
+            if not request_paths["file_paths"]:  # request names no exact file path
+                _check_criteria_demand_unnamed_path(task, errors)
+
         if task.run_tests and not spec.may_test:
             errors.append(
                 f"task '{task.task_id}': role '{task.role}' may not run tests under the"
@@ -189,6 +207,119 @@ def validate_plan_roles(
             if problem:
                 errors.append(f"task '{task.task_id}': {problem}")
     return errors
+
+
+def _governance_path_expanded(path: str, ws_root: str) -> str:
+    """Expand ${WORKSPACE_ROOT} in a governance path and normalize to absolute path.
+
+    Returns the normalized absolute path, or empty string if expansion fails.
+    Does not require the path to exist on disk.
+    """
+    expanded = path.replace("${WORKSPACE_ROOT}", ws_root)
+    expanded = os.path.expandvars(expanded)
+    if not os.path.isabs(expanded) and ws_root:
+        expanded = os.path.join(ws_root, expanded)
+    # Normalize without requiring existence: just resolve separators and dots
+    normalized = os.path.normpath(expanded)
+    # Ensure it's treated as a directory prefix for matching
+    return normalized
+
+
+def _scope_within_governance(scope: Sequence[str], manifest: dict, ws_root: str) -> bool:
+    """Return True if any scope entry is inside a governance path from the manifest.
+
+    Checks if any scope entry (prepended with workspace root for comparison)
+    starts with or exactly matches a resolved governance path.
+    """
+    governance_paths = manifest.get("security", {}).get("governance_paths", [])
+    if not governance_paths:
+        return False
+
+    # Normalize governance paths (already expanded to absolute paths)
+    normalized_gov: List[str] = []
+    for gp in governance_paths:
+        gp_expanded = _governance_path_expanded(gp, ws_root)
+        if not gp_expanded:
+            continue
+        gp_normalized = _normalize_scope_entry(gp_expanded)
+        normalized_gov.append(gp_normalized)
+
+    # Normalize scope entries, prepending workspace root for absolute comparison
+    normalized_scope = [
+        _normalize_scope_entry(ws_root + "/" + entry if not entry.startswith("/") else entry)
+        for entry in scope
+        if entry.strip()
+    ]
+
+    for gp in normalized_gov:
+        for s in normalized_scope:
+            # Check if scope entry is within governance path
+            if s == gp or s.startswith(gp + "/"):
+                return True
+
+    return False
+
+
+def _check_criteria_demand_unnamed_path(
+    task: "PlannedTask", errors: List[str]
+) -> None:
+    """Check if acceptance criteria demand an exact unnamed path.
+
+    When the request names no exact file path (per _extract_request_paths),
+    flag any CRITERION that references a path with a file extension that was
+    not stated in the request. Only acceptance_criteria are checked:
+    expected_output is plan metadata (the artifact the task will produce) and
+    never gates the run, so flagging it blocked legitimate plans.
+    """
+    import re as _re
+
+    # Gather the criteria texts (expected_output deliberately excluded)
+    criteria_texts: List[str] = []
+    if task.acceptance_criteria:
+        criteria_texts.extend(task.acceptance_criteria)
+
+    # Extract basenames (tokens with a dot+extension) from the criteria texts
+    for text in criteria_texts:
+        # Find tokens that look like file paths with extensions
+        # Pattern: word/word/.../filename.ext
+        file_mentions = _re.findall(r"[a-zA-Z_][a-zA-Z0-9_/.-]*\.\w+", text)
+        # Normalized scope entries: a criterion naming a path INSIDE the task's
+        # own scope is coherent planning, not a contradiction.
+        scope_entries = [
+            _normalize_scope_entry(entry)
+            for entry in (task.scope or [])
+            if entry
+        ]
+        for mention in file_mentions:
+            # Normalize the mention (strip whitespace, resolve slashes)
+            normalized = mention.strip().replace("\\", "/")
+            # Only full paths (with a directory component) can contradict the
+            # scope; a bare filename is scope-relative and legitimate.
+            if "/" not in normalized:
+                continue
+            parts = normalized.rsplit("/", 1)
+            mention_dir = _normalize_scope_entry(parts[0])
+            basename = parts[-1]
+            ext = basename.rsplit(".", 1)[-1] if "." in basename else ""
+            if not ext or not ext.isalpha():
+                continue
+            covered = any(
+                entry == mention_dir or entry.startswith(mention_dir + "/")
+                or mention_dir.startswith(entry + "/")
+                or mention_dir == entry.rstrip("/")
+                for entry in scope_entries
+            )
+            if covered:
+                continue
+            # A criterion demanding an exact path OUTSIDE the task's own scope
+            # is a plan contradiction the worker cannot satisfy.
+            errors.append(
+                f"task '{task.task_id}': acceptance criterion "
+                f"'{text}' names '{normalized}' outside the task scope "
+                f"'{task.scope}'; the request named no exact path and the worker "
+                f"cannot write there — check content instead or widen the scope"
+            )
+            # Only report the first such mention per text to avoid flooding
 
 
 def validate_plan_assignments(
@@ -595,7 +726,7 @@ class Planner:
 
             plan, errors = normalize_plan(payload, workspace=self.workspace, max_tasks=max_tasks)
             if plan is not None:
-                errors = validate_plan_roles(plan, self.registry, self.test_commands)
+                errors = validate_plan_roles(plan, self.registry, self.test_commands, request_text=task)
                 # Reject plans that deliver request-named files at the wrong
                 # path (live failure: scope set to the pattern-reference file).
                 errors = errors + _check_request_path_consistency(
