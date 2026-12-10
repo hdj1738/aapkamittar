@@ -119,3 +119,63 @@ with the documented MPS constraints is where this gets re-measured.)
 change, deliberately gated); the planner's reliability on the free tier is the
 current bottleneck for unattended work; and every number above moves only as
 fast as real runs accumulate.
+---
+
+# 2026-12-10 — resilience chain, governed web tools, pair pipeline
+
+All numbers below are measured from `.orchestrator/learning.db` and run
+reports on this machine, not asserted.
+
+## What changed today (each item council-reviewed before building)
+
+1. **Fail-forward runtime.** Five terminal-failure paths repaired: criteria
+   path extraction (snake_case survived), deterministic planner fallback,
+   reject→accept pair capture, worker JSON retry + tier escalation, and
+   QA rejections that must cite evidence on unverifiable criteria. A run
+   that fails now salvages what exists (`COMPLETED_WITH_FAILURES`) instead
+   of dying whole.
+2. **Plan-time correctness.** Request-path validation (a plan delivering a
+   request-named file elsewhere is rejected), first-named-path-wins over
+   pattern references, governance-path scopes rejected at plan time (the
+   permission matrix and the interceptor no longer disagree), and criteria
+   demanding out-of-scope paths flagged when the request named none.
+3. **Governed web tools.** `web.fetch` ships with the council's full
+   hardening: no redirects, resolved-address SSRF rejection, proxies
+   disabled, 500KB streaming cap, total deadline, text-only media
+   allowlist, pre-request URL redaction, per-run budget of 10, kill
+   switch. Zero manifest grants — any grant is a governed change.
+   `web.search` exists, provider-gated, and returns `search_unavailable`
+   by default (no keyless scraping).
+4. **Pair pipeline.** The 0-pair gap was three bugs deep (no call site, a
+   guard raising into fail-soft, stale reads) plus a design flaw (episode
+   signatures are outcomes, so the curator path can never zip). Fixed:
+   reject→accept cycles deposit provenance-tagged pairs, per-run
+   attribution via `pairs_for_run`, and a deliberate generator with
+   diversity/stop-the-line/budget caps runs natural-requirement
+   variations.
+
+## Measured state
+
+- **Kit builds projects in a row**: 5 consecutive `verified_success` runs
+  on well-formed prompts (games + a non-game utility), each at its
+  requested path; rework cycles self-correct.
+- **Free-form prompts**: measured (docs/planner-reliability-freeform-
+  2026-12-10.md) — planning succeeds, delivery fails on governance
+  blocks and path-inventing criteria; both now rejected at plan time.
+- **Predictor**: 41/41 resolved predictions, accuracy 0.8974, brier
+  0.0294 (calibration tool: `tools/calibration_report.py`).
+- **Episodes**: 50 of the 200 needed for live advisories.
+- **Preference pairs**: capture proven end-to-end (E2E test deposits a
+  real pair); live count grows only through rework cycles.
+
+## What remains, honestly
+
+- Pair volume: the generator's first batches show the honest inversion —
+  reliable runs rework less, so pairs come slower. Provenance labels
+  keep organic and generator-driven pairs separable.
+- 200-episode gate: use-dependent (~3-5 weeks at current pace).
+- Real training run: gated on 200 episodes + 200 pairs; machinery is
+  proven on synthetic data and refuses to promote noise.
+- Unattended free-form work: still variance-limited; each new failure
+  class found by a run becomes a validation rule, so the envelope widens
+  by measurement.
