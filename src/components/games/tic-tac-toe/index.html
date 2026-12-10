@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Tic‑Tac‑Toe</title>
+<style>
+  body {font-family: Arial, sans-serif; display:flex; flex-direction:column; align-items:center; margin:0; padding:20px; background:#f0f0f0;}
+  h1 {margin-bottom:10px;}
+  #board {display:grid; grid-template-columns:repeat(3, 100px); grid-gap:5px; margin-bottom:20px;}
+  .cell {width:100px; height:100px; background:#fff; display:flex; align-items:center; justify-content:center; font-size:48px; cursor:pointer; border:2px solid #333;}
+  #status {margin-bottom:10px; font-size:18px;}
+  button {padding:10px 20px; font-size:16px;}
+</style>
+</head>
+<body>
+<h1>Tic‑Tac‑Toe</h1>
+<div id="status">Player X's turn</div>
+<div id="board"></div>
+<button id="reset">Reset Game</button>
+<script>
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const resetBtn = document.getElementById('reset');
+  const cells = [];
+  let currentPlayer = 'X';
+  let moves = 0;
+  const winCombos = [
+    [0,1,2],[3,4,5],[6,7,8],
+    [0,3,6],[1,4,7],[2,5,8],
+    [0,4,8],[2,4,6]
+  ];
+
+  function initBoard(){
+    boardEl.innerHTML='';
+    cells.length=0;
+    for(let i=0;i<9;i++){
+      const cell=document.createElement('div');
+      cell.className='cell';
+      cell.dataset.index=i;
+      cell.addEventListener('click',handleClick);
+      boardEl.appendChild(cell);
+      cells.push(cell);
+    }
+    currentPlayer='X';
+    moves=0;
+    statusEl.textContent="Player X's turn";
+  }
+
+  function handleClick(e){
+    const idx=parseInt(e.target.dataset.index);
+    if(e.target.textContent) return;
+    e.target.textContent=currentPlayer;
+    moves++;
+    if(checkWin(currentPlayer)){
+      statusEl.textContent=`Player ${currentPlayer} wins!`;
+      disableBoard();
+    }else if(moves===9){
+      statusEl.textContent='Draw!';
+    }else{
+      currentPlayer=currentPlayer==='X'?'O':'X';
+      statusEl.textContent=`Player ${currentPlayer}'s turn`;
+    }
+  }
+
+  function checkWin(player){
+    return winCombos.some(combo=>combo.every(i=>cells[i].textContent===player));
+  }
+
+  function disableBoard(){
+    cells.forEach(cell=>cell.removeEventListener('click',handleClick));
+  }
+
+  resetBtn.addEventListener('click',initBoard);
+  initBoard();
+</script>
+</body>
+</html>

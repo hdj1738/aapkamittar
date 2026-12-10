@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Dice Roller</title>
+<style>
+  body{font-family:sans-serif;background:#f0f0f0;margin:0;padding:20px;display:flex;flex-direction:column;align-items:center;}
+  .controls{margin-bottom:20px;}
+  .dice-container{display:flex;gap:10px;margin-bottom:20px;}
+  .die{width:60px;height:60px;background:#fff;border:2px solid #333;border-radius:8px;display:flex;align-items:center;justify-content:center;position:relative;}
+  .pip{width:12px;height:12px;background:#333;border-radius:50%;position:absolute;}
+  .pip1{top:24px;left:24px;}
+  .pip2{top:12px;left:12px;}
+  .pip3{top:12px;right:12px;}
+  .pip4{bottom:12px;left:12px;}
+  .pip5{bottom:12px;right:12px;}
+  .pip6{bottom:24px;left:24px;}
+  .pip7{top:12px;left:24px;}
+  .pip8{top:24px;left:12px;}
+  .pip9{top:24px;right:12px;}
+  .pip10{bottom:12px;left:24px;}
+  .pip11{bottom:24px;left:12px;}
+  .pip12{bottom:24px;right:12px;}
+  .total{font-size:1.5rem;margin-bottom:10px;}
+  .history{max-height:200px;overflow-y:auto;border:1px solid #ccc;background:#fff;padding:10px;width:200px;}
+  .history h3{margin-top:0;}
+  .history ul{list-style:none;padding:0;margin:0;}
+  .history li{margin-bottom:4px;}
+  button{padding:8px 12px;font-size:1rem;cursor:pointer;}
+</style>
+</head>
+<body>
+<div class="controls">
+  <label for="diceCount">Dice:</label>
+  <select id="diceCount">
+    <option value="1">1</option>
+    <option value="2">2</option>
+    <option value="3">3</option>
+    <option value="4" selected>4</option>
+  </select>
+  <button id="rollBtn">Roll</button>
+  <button id="resetBtn">Reset</button>
+</div>
+<div class="dice-container" id="diceContainer"></div>
+<div class="total" id="totalDisplay">Total: 0</div>
+<div class="history" id="historyContainer">
+  <h3>History</h3>
+  <ul id="historyList"></ul>
+</div>
+<script>
+  const diceCountSelect = document.getElementById('diceCount');
+  const rollBtn = document.getElementById('rollBtn');
+  const resetBtn = document.getElementById('resetBtn');
+  const diceContainer = document.getElementById('diceContainer');
+  const totalDisplay = document.getElementById('totalDisplay');
+  const historyList = document.getElementById('historyList');
+  const history = [];
+
+  function createDie(value){
+    const die = document.createElement('div');
+    die.className = 'die';
+    const pipMap = {
+      1:[1],
+      2:[2,5],
+      3:[2,5,8],
+      4:[2,3,6,7],
+      5:[2,3,5,6,7],
+      6:[2,3,4,5,6,7]
+    };
+    pipMap[value].forEach(p=>{
+      const pip = document.createElement('div');
+      pip.className = 'pip pip'+p;
+      die.appendChild(pip);
+    });
+    return die;
+  }
+
+  function rollDice(){
+    const count = parseInt(diceCountSelect.value,10);
+    diceContainer.innerHTML='';
+    let total=0;
+    for(let i=0;i<count;i++){
+      const val = Math.floor(Math.random()*6)+1;
+      total+=val;
+      diceContainer.appendChild(createDie(val));
+    }
+    totalDisplay.textContent='Total: '+total;
+    history.unshift(total);
+    if(history.length>10) history.pop();
+    renderHistory();
+  }
+
+  function renderHistory(){
+    historyList.innerHTML='';
+    history.forEach((t,i)=>{
+      const li=document.createElement('li');
+      li.textContent=`${i+1}. ${t}`;
+      historyList.appendChild(li);
+    });
+  }
+
+  function reset(){
+    diceContainer.innerHTML='';
+    totalDisplay.textContent='Total: 0';
+    history.length=0;
+    renderHistory();
+  }
+
+  rollBtn.addEventListener('click',rollDice);
+  resetBtn.addEventListener('click',reset);
+</script>
+</body>
+</html>

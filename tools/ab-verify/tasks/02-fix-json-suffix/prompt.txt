@@ -1,0 +1,11 @@
+Bug report: JSON delivery repair only works for a lowercase `.json` suffix.
+
+`normalise_delivered_text` in `orchestrator/tools.py` is supposed to repair a
+double-escaped JSON handoff when the target path ends in `.json`, regardless of
+letter case. A delivery to `HANDOFF.JSON` is currently left unrepaired while
+`handoff.json` is repaired, even though both are JSON files.
+
+Fix the function so the suffix check is case-insensitive, add a regression test
+in `tests/test_tools_json_suffix.py` (unittest, not pytest) that fails on the
+current code and passes after the fix, and run it. Change only
+`orchestrator/tools.py` and the new test file.

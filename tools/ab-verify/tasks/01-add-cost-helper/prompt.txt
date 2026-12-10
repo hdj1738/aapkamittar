@@ -1,0 +1,12 @@
+Create a new module `orchestrator/usage_cost.py` with one public function:
+
+    def cost_per_1k(tokens: int, usd_per_1k: float) -> float:
+
+It returns the cost of `tokens` tokens at a price of `usd_per_1k` US dollars per
+1000 tokens, i.e. `tokens / 1000 * usd_per_1k`. It must accept 0 tokens and
+return 0.0, and it must not mutate anything.
+
+Also add `tests/test_usage_cost.py` (unittest, not pytest) covering 0 tokens,
+1000 tokens, and 500 tokens.
+
+Do not modify any other file. Run the tests you add before finishing.

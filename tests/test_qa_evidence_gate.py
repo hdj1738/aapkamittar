@@ -345,7 +345,6 @@ class AuditMissingFileBlockTest(unittest.TestCase):
         target.write_text("def greet():\n    return 1\n")
 
     def _run(self, audit_payload):
-        import re as _re
 
         from orchestrator.models import MockBackend
         from orchestrator.runtime import build

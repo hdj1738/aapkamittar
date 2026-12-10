@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Wall Breaker</title>
+<style>
+  body{margin:0;font-family:Arial,Helvetica,sans-serif;background:#222;color:#fff;display:flex;justify-content:center;align-items:center;height:100vh;}
+  #game{position:relative;width:600px;height:400px;background:#111;border:2px solid #555;overflow:hidden;}
+  canvas{display:block;}
+  #info{position:absolute;top:5px;left:5px;font-size:14px;}
+</style>
+</head>
+<body>
+<div id="game">
+  <canvas id="canvas" width="600" height="400"></canvas>
+  <div id="info">Bricks: <span id="brickCount">0</span></div>
+</div>
+<script>
+const canvas=document.getElementById('canvas');
+const ctx=canvas.getContext('2d');
+const info=document.getElementById('brickCount');
+const width=canvas.width;const height=canvas.height;
+const paddle={w:80,h:10,x:width/2-40,y:height-20,dx:0,spd:6};
+const ball={r:8,x:width/2,y:height-30,dx:3,dy:-3,spd:4};
+const brick={w:60,h:20,margin:10,offsetTop:30,offsetLeft:35};
+let bricks=[];
+let rows=5;let cols=8;
+function initBricks(){bricks=[];for(let r=0;r<rows;r++){for(let c=0;c<cols;c++){bricks.push({x:brick.offsetLeft+c*(brick.w+brick.margin),y:brick.offsetTop+r*(brick.h+brick.margin),w:brick.w,h:brick.h,alive:true});}}
+initBricks();
+info.textContent=bricks.length;
+canvas.addEventListener('mousemove',e=>{const rect=canvas.getBoundingClientRect();paddle.x=e.clientX-rect.left-paddle.w/2; if(paddle.x<0)paddle.x=0; if(paddle.x+paddle.w>width)paddle.x=width-paddle.w;});
+function draw(){ctx.clearRect(0,0,width,height);
+// draw bricks
+bricks.forEach(b=>{if(b.alive){ctx.fillStyle='#f00';ctx.fillRect(b.x,b.y,b.w,b.h);}});
+// draw paddle
+ctx.fillStyle='#0f0';ctx.fillRect(paddle.x,paddle.y,paddle.w,paddle.h);
+// draw ball
+ctx.beginPath();ctx.arc(ball.x,ball.y,ball.r,0,Math.PI*2);ctx.fillStyle='#ff0';ctx.fill();ctx.closePath();}
+function update(){// ball movement
+ball.x+=ball.dx;ball.y+=ball.dy;
+// wall collision
+if(ball.x-ball.r<0||ball.x+ball.r>width)ball.dx*=-1;
+if(ball.y-ball.r<0)ball.dy*=-1;
+// paddle collision
+if(ball.y+ball.r>=paddle.y&&ball.x>=paddle.x&&ball.x<=paddle.x+paddle.w){ball.dy*=-1;ball.y=paddle.y-ball.r-1;}
+// brick collision
+for(let i=0;i<bricks.length;i++){const b=bricks[i];if(b.alive&&ball.y-ball.r<=b.y+b.h&&ball.y+ball.r>=b.y&&ball.x>=b.x&&ball.x<=b.x+b.w){ball.dy*=-1;b.alive=false;break;}}
+// check win
+if(bricks.every(b=>!b.alive)){alert('You win!');location.reload();}
+// check lose
+if(ball.y-ball.r>height){alert('Game over');location.reload();}
+}
+function loop(){update();draw();requestAnimationFrame(loop);}
+loop();
+</script>
+</body>
+</html>

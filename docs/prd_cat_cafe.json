@@ -1,0 +1,25 @@
+{
+  "title": "Cat Café Landing Page",
+  "description": "A welcoming landing page for the Cat Café that showcases our cozy atmosphere, cat adoption opportunities, and café menu. It will attract cat lovers, potential adopters, and local visitors.",
+  "primaryCTA": "Book a Visit",
+  "images": [
+    "images/cat_cafe_front.jpg",
+    "images/cat_play_area.jpg",
+    "images/cafe_menu.jpg"
+  ],
+  "targetAudience": [
+    "Cat lovers and pet owners",
+    "People looking to adopt a cat",
+    "Local residents and tourists seeking a unique café experience"
+  ],
+  "acceptanceCriteria": [
+    "Landing page loads within 2 seconds on a standard broadband connection.",
+    "Primary CTA button is visible and clickable on all screen sizes.",
+    "All images are optimized and lazy-loaded.",
+    "Page is accessible (WCAG 2.1 AA) with proper alt text for images.",
+    "SEO metadata (title, description, keywords) is present.",
+    "Analytics tracking code is included.",
+    "The page is responsive and displays correctly on mobile, tablet, and desktop.",
+    "No console errors appear on page load."
+  ]
+}
