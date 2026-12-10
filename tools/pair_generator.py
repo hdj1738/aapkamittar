@@ -133,7 +133,7 @@ def _run_unit_via_orchestrator_run(
     #   "task <run_id> detached (pid ...)"  in detach mode, or the run_id
     # appears in the structured report data.  We look for a UUID-like token
     # that looks like a run identifier.
-    run_id_match = re.search(r"TASK-\d{8}-[0-9A-Z]+", output)
+    run_id_match = re.search(r"TASK-\d{8,}-[0-9A-Z]+", output)
     run_id = run_id_match.group(0) if run_id_match else None
 
     # Try to parse the JSON report embedded in the output to get model_calls
