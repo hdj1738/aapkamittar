@@ -219,10 +219,9 @@ class TestBatchProduce(unittest.TestCase):
                     stdout="TASK-20260101-ABC123 detached (pid ...)",
                     stderr="",
                 )
-                # Also mock the state DB read so exists_on_disk check works
-                with patch("tools.batch_produce.Path.exists") as mock_exists:
-                    mock_exists.return_value = True  # path exists on disk
-                    # We need to patch Path inside the module's scope
+                # The state DB is the record: mock its read to COMPLETED
+                with patch("tools.batch_produce._read_run_outcome") as mock_db:
+                    mock_db.return_value = {"state": "COMPLETED", "model_calls": 5}
                     result = run_batch(str(spec_path), resume=False, dry_run=False)
 
             # The unit should be recorded as completed with exists_on_disk=True

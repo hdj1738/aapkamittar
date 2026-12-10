@@ -152,6 +152,35 @@ def _save_resume_state(state_path: Path, completed_ids: List[str]) -> None:
 # 4. Per-unit accounting
 # ──────────────────────────────────────────────
 
+def _read_run_outcome(state_dir: Path, run_id: str) -> Optional[Dict[str, Any]]:
+    """Read a run's terminal state and model-call count from the state DB."""
+    import sqlite3
+
+    db_path = Path(state_dir) / "state.db"
+    if not db_path.exists():
+        return None
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    except sqlite3.Error:
+        return None
+    conn.row_factory = sqlite3.Row
+    try:
+        row = conn.execute(
+            "SELECT state FROM runs WHERE run_id = ?", (run_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        model_calls = conn.execute(
+            "SELECT COUNT(*) AS n FROM events WHERE run_id = ? AND event = 'model_call'",
+            (run_id,),
+        ).fetchone()["n"]
+        return {"state": row["state"], "model_calls": int(model_calls)}
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+
+
 def _unit_accounting(
     unit: Dict[str, Any],
     run_id: Optional[str],
@@ -169,22 +198,25 @@ def _unit_accounting(
     model_calls: Optional[int] = None
     error: Optional[str] = None
 
-    if exit_code != 0 and run_id is None:
-        # Subprocess failed before producing a run_id (or non-zero without run_id)
-        error = report.get("error", "subprocess exit code {exit_code}") if report else f"subprocess exit code {exit_code}"
-    elif exit_code != 0 and run_id is not None:
-        # Run started; read terminal state from the state DB
-        # We'll read from .agent_tasks/.orchestrator/state.db or similar
-        # For now, infer from report
-        terminal_state = report.get("run_state", "COMPLETED")
-        model_calls = report.get("model_calls", 0)
+    if run_id is not None:
+        # The durable record beats exit codes and stdout parsing: the run's
+        # terminal state and its model calls live in the state DB.  Inferring
+        # from exit codes reported failed runs as COMPLETED (a failed run that
+        # printed a report exits 1, and the default below said COMPLETED).
+        outcome = _read_run_outcome(Path(".orchestrator"), run_id)
+        if outcome is not None:
+            terminal_state = outcome.get("state")
+            model_calls = outcome.get("model_calls")
         if terminal_state in ("FAILED", "CANCELLED", "BLOCKED"):
-            error = report.get("run_error", "run failed")
-    else:
-        # exit_code == 0 and run_id is not None → success path
-        if run_id is not None:
-            terminal_state = "COMPLETED"
-            model_calls = report.get("model_calls", 0)
+            error = report.get("run_error", "run failed") if report else "run failed"
+        elif terminal_state is None:
+            terminal_state = "UNKNOWN"
+    elif exit_code != 0:
+        error = (
+            report.get("error", f"subprocess exit code {exit_code}")
+            if report
+            else f"subprocess exit code {exit_code}"
+        )
 
     # Check whether the named path exists on disk
     path = unit.get("path", "")

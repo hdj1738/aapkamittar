@@ -5,7 +5,7 @@
     "name": "tic-tac-toe",
     "language": "html-js",
     "path": "src/components/games/tic-tac-toe/index.html",
-    "prompt": "Create a complete self-contained Tic-Tac-Toe game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. The game should support 2-player hot-seat play, detect win/draw, and have a reset button. No TypeScript."
+    "prompt": "Create the tic-tac-toe game at src/components/games/tic-tac-toe/index.html. Create a complete self-contained Tic-Tac-Toe game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. The game should support 2-player hot-seat play, detect win/draw, and have a reset button. No TypeScript."
   },
   {
     "id": "web-002",
@@ -13,7 +13,7 @@
     "name": "connect-four",
     "language": "html-js",
     "path": "src/components/games/connect-four/index.html",
-    "prompt": "Create a complete self-contained Connect-Four game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Drop discs into a 7x6 grid, detect 4-in-a-row horizontally/vertically/diagonally, and show a win popup. No TypeScript."
+    "prompt": "Create the connect-four game at src/components/games/connect-four/index.html. Create a complete self-contained Connect-Four game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Drop discs into a 7x6 grid, detect 4-in-a-row horizontally/vertically/diagonally, and show a win popup. No TypeScript."
   },
   {
     "id": "web-003",
@@ -21,7 +21,7 @@
     "name": "minesweeper",
     "language": "html-js",
     "path": "src/components/games/minesweeper/index.html",
-    "prompt": "Create a complete self-contained Minesweeper game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Grid of covered cells with number hints, left-click to reveal, right-click to flag, detect when all safe cells are revealed. No TypeScript."
+    "prompt": "Create the minesweeper game at src/components/games/minesweeper/index.html. Create a complete self-contained Minesweeper game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Grid of covered cells with number hints, left-click to reveal, right-click to flag, detect when all safe cells are revealed. No TypeScript."
   },
   {
     "id": "web-004",
@@ -29,7 +29,7 @@
     "name": "sudoku-lite",
     "language": "html-js",
     "path": "src/components/games/sudoku-lite/index.html",
-    "prompt": "Create a complete self-contained Lite Sudoku game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Provide a 9x9 grid with number input, detect valid rows/cols/boxes, and include a check solution and new game button. No TypeScript."
+    "prompt": "Create the sudoku-lite game at src/components/games/sudoku-lite/index.html. Create a complete self-contained Lite Sudoku game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Provide a 9x9 grid with number input, detect valid rows/cols/boxes, and include a check solution and new game button. No TypeScript."
   },
   {
     "id": "web-005",
@@ -37,7 +37,7 @@
     "name": "hangman",
     "language": "html-js",
     "path": "src/components/games/hangman/index.html",
-    "prompt": "Create a complete self-contained Hangman game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Select a random word, display blanks, accept letter guesses, draw hangman stages, and detect win/loss. No TypeScript."
+    "prompt": "Create the hangman game at src/components/games/hangman/index.html. Create a complete self-contained Hangman game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Select a random word, display blanks, accept letter guesses, draw hangman stages, and detect win/loss. No TypeScript."
   },
   {
     "id": "web-006",
@@ -45,7 +45,7 @@
     "name": "blackjack",
     "language": "html-js",
     "path": "src/components/games/blackjack/index.html",
-    "prompt": "Create a complete self-contained Blackjack game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Player vs dealer, hit/stand, bust detection, basic strategy UI. No TypeScript."
+    "prompt": "Create the blackjack game at src/components/games/blackjack/index.html. Create a complete self-contained Blackjack game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Player vs dealer, hit/stand, bust detection, basic strategy UI. No TypeScript."
   },
   {
     "id": "web-007",
@@ -53,7 +53,7 @@
     "name": "war-cards",
     "language": "html-js",
     "path": "src/components/games/war-cards/index.html",
-    "prompt": "Create a complete self-contained War card game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Two players auto-reveal highest card, winner takes both, track wins. No TypeScript."
+    "prompt": "Create the war-cards game at src/components/games/war-cards/index.html. Create a complete self-contained War card game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Two players auto-reveal highest card, winner takes both, track wins. No TypeScript."
   },
   {
     "id": "web-008",
@@ -61,7 +61,7 @@
     "name": "slot-machine",
     "language": "html-js",
     "path": "src/components/games/slot-machine/index.html",
-    "prompt": "Create a complete self-contained Slot Machine game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Spin three reels with symbols, match wins, sound effects UI, play-again. No TypeScript."
+    "prompt": "Create the slot-machine game at src/components/games/slot-machine/index.html. Create a complete self-contained Slot Machine game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Spin three reels with symbols, match wins, sound effects UI, play-again. No TypeScript."
   },
   {
     "id": "web-009",
@@ -69,7 +69,7 @@
     "name": "plinko",
     "language": "html-js",
     "path": "src/components/games/plinko/index.html",
-    "prompt": "Create a complete self-contained Plinko game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Drop a disc from top, it bounces off pegs, lands in a prize slot at bottom, show payout. No TypeScript."
+    "prompt": "Create the plinko game at src/components/games/plinko/index.html. Create a complete self-contained Plinko game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Drop a disc from top, it bounces off pegs, lands in a prize slot at bottom, show payout. No TypeScript."
   },
   {
     "id": "web-010",
@@ -77,7 +77,7 @@
     "name": "dino-runner",
     "language": "html-js",
     "path": "src/components/games/dino-runner/index.html",
-    "prompt": "Create a complete self-contained Dino Runner game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Dino runs automatically, jump over cacti, score based on distance, game over on collision. No TypeScript."
+    "prompt": "Create the dino-runner game at src/components/games/dino-runner/index.html. Create a complete self-contained Dino Runner game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Dino runs automatically, jump over cacti, score based on distance, game over on collision. No TypeScript."
   },
   {
     "id": "web-011",
@@ -85,7 +85,7 @@
     "name": "flappy-clone",
     "language": "html-js",
     "path": "src/components/games/flappy-clone/index.html",
-    "prompt": "Create a complete self-contained Flappy Bird clone in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Bird falls, player taps to flap, pass through pipes, score based on pipes cleared. No TypeScript."
+    "prompt": "Create the flappy-clone game at src/components/games/flappy-clone/index.html. Create a complete self-contained Flappy Bird clone in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Bird falls, player taps to flap, pass through pipes, score based on pipes cleared. No TypeScript."
   },
   {
     "id": "web-012",
@@ -93,7 +93,7 @@
     "name": "space-invaders",
     "language": "html-js",
     "path": "src/components/games/space-invaders/index.html",
-    "prompt": "Create a complete self-contained Space Invaders game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Move left/right, shoot descending aliens, detect hits and alien descent acceleration. No TypeScript."
+    "prompt": "Create the space-invaders game at src/components/games/space-invaders/index.html. Create a complete self-contained Space Invaders game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Move left/right, shoot descending aliens, detect hits and alien descent acceleration. No TypeScript."
   },
   {
     "id": "web-013",
@@ -101,7 +101,7 @@
     "name": "asteroids",
     "language": "html-js",
     "path": "src/components/games/asteroids/index.html",
-    "prompt": "Create a complete self-contained Asteroids game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Ship rotates, fires thrust/bullets, wraps around screen, asteroids split when hit. No TypeScript."
+    "prompt": "Create the asteroids game at src/components/games/asteroids/index.html. Create a complete self-contained Asteroids game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Ship rotates, fires thrust/bullets, wraps around screen, asteroids split when hit. No TypeScript."
   },
   {
     "id": "web-014",
@@ -109,7 +109,7 @@
     "name": "wall-breaker",
     "language": "html-js",
     "path": "src/components/games/wall-breaker/index.html",
-    "prompt": "Create a complete self-contained Wall Breaker game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Pingla ball breaks brick wall rows, paddle-controlled, level completes when all bricks destroyed. No TypeScript."
+    "prompt": "Create the wall-breaker game at src/components/games/wall-breaker/index.html. Create a complete self-contained Wall Breaker game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Pingla ball breaks brick wall rows, paddle-controlled, level completes when all bricks destroyed. No TypeScript."
   },
   {
     "id": "web-015",
@@ -117,7 +117,7 @@
     "name": "tunnel-snake",
     "language": "html-js",
     "path": "src/components/games/tunnel-snake/index.html",
-    "prompt": "Create a complete self-contained Tunnel Snake game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Snake moves forward continuously, player turns left/right, avoid walls and own tail, grow by eating pellets. No TypeScript."
+    "prompt": "Create the tunnel-snake game at src/components/games/tunnel-snake/index.html. Create a complete self-contained Tunnel Snake game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Snake moves forward continuously, player turns left/right, avoid walls and own tail, grow by eating pellets. No TypeScript."
   },
   {
     "id": "web-016",
@@ -125,7 +125,7 @@
     "name": "maze-runner",
     "language": "html-js",
     "path": "src/components/games/maze-runner/index.html",
-    "prompt": "Create a complete self-contained Maze Runner game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Player navigates from start to exit in a procedurally generated or predefined maze, avoid ghosts. No TypeScript."
+    "prompt": "Create the maze-runner game at src/components/games/maze-runner/index.html. Create a complete self-contained Maze Runner game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Player navigates from start to exit in a procedurally generated or predefined maze, avoid ghosts. No TypeScript."
   },
   {
     "id": "web-017",
@@ -133,7 +133,7 @@
     "name": "pattern-memory",
     "language": "html-js",
     "path": "src/components/games/pattern-memory/index.html",
-    "prompt": "Create a complete self-contained Pattern Memory game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Sequence of colors/lights plays, player repeats the sequence, length increases, game over on mistake. No TypeScript."
+    "prompt": "Create the pattern-memory game at src/components/games/pattern-memory/index.html. Create a complete self-contained Pattern Memory game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Sequence of colors/lights plays, player repeats the sequence, length increases, game over on mistake. No TypeScript."
   },
   {
     "id": "web-018",
@@ -141,7 +141,7 @@
     "name": "mole-bonk",
     "language": "html-js",
     "path": "src/components/games/mole-bonk/index.html",
-    "prompt": "Create a complete self-contained Mole Bonk game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Whack moles as they pop up, score based on speed/accuracy, levels with increasing speed. No TypeScript."
+    "prompt": "Create the mole-bonk game at src/components/games/mole-bonk/index.html. Create a complete self-contained Mole Bonk game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Whack moles as they pop up, score based on speed/accuracy, levels with increasing speed. No TypeScript."
   },
   {
     "id": "web-019",
@@ -149,7 +149,7 @@
     "name": "dice-duel",
     "language": "html-js",
     "path": "src/components/games/dice-duel/index.html",
-    "prompt": "Create a complete self-contained Dice Duel game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Two players each roll dice, higher number wins the round, first to 5 wins the match. No TypeScript."
+    "prompt": "Create the dice-duel game at src/components/games/dice-duel/index.html. Create a complete self-contained Dice Duel game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Two players each roll dice, higher number wins the round, first to 5 wins the match. No TypeScript."
   },
   {
     "id": "web-020",
@@ -157,7 +157,7 @@
     "name": "higher-lower-card-game",
     "language": "html-js",
     "path": "src/components/games/higher-lower-card-game/index.html",
-    "prompt": "Create a complete self-contained Higher-Lower Card Game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Player guesses if next card is higher or lower than current card, correct guess continues, wrong guess ends game. No TypeScript."
+    "prompt": "Create the higher-lower-card-game game at src/components/games/higher-lower-card-game/index.html. Create a complete self-contained Higher-Lower Card Game in a single HTML file. Use plain HTML/CSS/JS \u2014 no frameworks, no external deps. Player guesses if next card is higher or lower than current card, correct guess continues, wrong guess ends game. No TypeScript."
   },
   {
     "id": "web-021",
@@ -165,7 +165,7 @@
     "name": "cat-cafe",
     "language": "html-js",
     "path": "src/components/sites/cat-cafe/index.html",
-    "prompt": "Create a complete landing page for a cat cafe in a single HTML file. Use plain HTML/CSS \u2014 no frameworks, no external deps. Include hero section with cat imagery, services, location hours, contact form. Responsive design. No TypeScript."
+    "prompt": "Create the cat-cafe landing page at src/components/sites/cat-cafe/index.html. Create a complete landing page for a cat cafe in a single HTML file. Use plain HTML/CSS \u2014 no frameworks, no external deps. Include hero section with cat imagery, services, location hours, contact form. Responsive design. No TypeScript."
   },
   {
     "id": "web-022",
@@ -173,7 +173,7 @@
     "name": "barbershop",
     "language": "javascript",
     "path": "src/components/sites/barbershop/index.html",
-    "prompt": "Create a complete landing page for a barbershop in a single HTML file. Use plain HTML/CSS \u2014 no frameworks, no external deps. Include hero cut, services list, about stylists, appointment booking section. Responsive design. No TypeScript."
+    "prompt": "Create the barbershop landing page at src/components/sites/barbershop/index.html. Create a complete landing page for a barbershop in a single HTML file. Use plain HTML/CSS \u2014 no frameworks, no external deps. Include hero cut, services list, about stylists, appointment booking section. Responsive design. No TypeScript."
   },
   {
     "id": "web-023",
@@ -181,7 +181,7 @@
     "name": "bookstore",
     "language": "html-js",
     "path": "src/components/sites/bookstore/index.html",
-    "prompt": "Create a complete landing page for a bookstore in a single HTML file. Use plain HTML/CSS \u2014 no frameworks, no external deps. Featured books, genre categories, about us, contact. Responsive design. No TypeScript."
+    "prompt": "Create the bookstore landing page at src/components/sites/bookstore/index.html. Create a complete landing page for a bookstore in a single HTML file. Use plain HTML/CSS \u2014 no frameworks, no external deps. Featured books, genre categories, about us, contact. Responsive design. No TypeScript."
   },
   {
     "id": "web-024",
@@ -189,7 +189,7 @@
     "name": "bakery",
     "language": "html-js",
     "path": "src/components/sites/bakery/index.html",
-    "prompt": "Create a complete landing page for a bakery in a single HTML file. Use plain HTML/CSS \u2014 no frameworks, no external deps. Hero with fresh bread imagery, product menu, location hours, online ordering link. Responsive design. No TypeScript."
+    "prompt": "Create the bakery landing page at src/components/sites/bakery/index.html. Create a complete landing page for a bakery in a single HTML file. Use plain HTML/CSS \u2014 no frameworks, no external deps. Hero with fresh bread imagery, product menu, location hours, online ordering link. Responsive design. No TypeScript."
   },
   {
     "id": "web-025",
@@ -197,7 +197,7 @@
     "name": "gym",
     "language": "html-js",
     "path": "src/components/sites/gym/index.html",
-    "prompt": "Create a complete landing page for a gym in a single HTML file. Use plain HTML/CSS \u2014 no frameworks, no external deps. Hero with fitness imagery, class schedule, trainer bios, membership plans, CTA. Responsive design. No TypeScript."
+    "prompt": "Create the gym landing page at src/components/sites/gym/index.html. Create a complete landing page for a gym in a single HTML file. Use plain HTML/CSS \u2014 no frameworks, no external deps. Hero with fitness imagery, class schedule, trainer bios, membership plans, CTA. Responsive design. No TypeScript."
   },
   {
     "id": "web-026",
@@ -205,7 +205,7 @@
     "name": "podcast",
     "language": "javascript",
     "path": "src/components/sites/podcast/index.html",
-    "prompt": "Create a complete landing page for a podcast in a single HTML file. Use plain HTML/CSS \u2014 no frameworks, no external deps. Episode art list, show notes summary, subscribe links, listening platforms. Responsive design. No TypeScript."
+    "prompt": "Create the podcast landing page at src/components/sites/podcast/index.html. Create a complete landing page for a podcast in a single HTML file. Use plain HTML/CSS \u2014 no frameworks, no external deps. Episode art list, show notes summary, subscribe links, listening platforms. Responsive design. No TypeScript."
   },
   {
     "id": "web-027",
@@ -213,7 +213,7 @@
     "name": "conference",
     "language": "html-js",
     "path": "src/components/sites/conference/index.html",
-    "prompt": "Create a complete landing page for a conference in a single HTML file. Use plain HTML/CSS \u2014 no frameworks, no external deps. Schedule, speaker bios, venue info, ticket types, agenda. Responsive design. No TypeScript."
+    "prompt": "Create the conference landing page at src/components/sites/conference/index.html. Create a complete landing page for a conference in a single HTML file. Use plain HTML/CSS \u2014 no frameworks, no external deps. Schedule, speaker bios, venue info, ticket types, agenda. Responsive design. No TypeScript."
   },
   {
     "id": "web-028",
@@ -221,7 +221,7 @@
     "name": "portfolio",
     "language": "javascript",
     "path": "src/components/sites/portfolio/index.html",
-    "prompt": "Create a complete personal portfolio landing page in a single HTML file. Use plain HTML/CSS \u2014 no frameworks, no external deps. About section, project gallery, skills timeline, contact. Responsive design. No TypeScript."
+    "prompt": "Create the portfolio landing page at src/components/sites/portfolio/index.html. Create a complete personal portfolio landing page in a single HTML file. Use plain HTML/CSS \u2014 no frameworks, no external deps. About section, project gallery, skills timeline, contact. Responsive design. No TypeScript."
   },
   {
     "id": "web-029",
@@ -229,7 +229,7 @@
     "name": "saas-product",
     "language": "html-js",
     "path": "src/components/sites/saas-product/index.html",
-    "prompt": "Create a complete landing page for a SaaS product in a single HTML file. Use plain HTML/CSS \u2014 no frameworks, no external deps. Hero with value proposition, feature grid, pricing tiers, testimonials, CTA. Responsive design. No TypeScript."
+    "prompt": "Create the saas-product landing page at src/components/sites/saas-product/index.html. Create a complete landing page for a SaaS product in a single HTML file. Use plain HTML/CSS \u2014 no frameworks, no external deps. Hero with value proposition, feature grid, pricing tiers, testimonials, CTA. Responsive design. No TypeScript."
   },
   {
     "id": "web-030",
@@ -237,7 +237,7 @@
     "name": "nonprofit",
     "language": "javascript",
     "path": "src/components/sites/nonprofit/index.html",
-    "prompt": "Create a complete landing page for a nonprofit organization in a single HTML file. Use plain HTML/CSS \u2014 no frameworks, no external deps. Mission statement, impact stats, programs, donation form, volunteer info. Responsive design. No TypeScript."
+    "prompt": "Create the nonprofit landing page at src/components/sites/nonprofit/index.html. Create a complete landing page for a nonprofit organization in a single HTML file. Use plain HTML/CSS \u2014 no frameworks, no external deps. Mission statement, impact stats, programs, donation form, volunteer info. Responsive design. No TypeScript."
   },
   {
     "id": "web-031",
@@ -245,7 +245,7 @@
     "name": "CountdownTimer",
     "language": "tsx",
     "path": "src/components/CountdownTimer/CountdownTimer.tsx",
-    "prompt": "Create a TypeScript React component CountdownTimer. Typechecks with the repo tsconfig, no new deps. Accepts props: startMinutes number, onTick callback, onFinish callback. Renders countdown display with mm:ss format, auto-stops at 0."
+    "prompt": "Create the CountdownTimer React component at src/components/CountdownTimer/CountdownTimer.tsx. Create a TypeScript React component CountdownTimer. Typechecks with the repo tsconfig, no new deps. Accepts props: startMinutes number, onTick callback, onFinish callback. Renders countdown display with mm:ss format, auto-stops at 0."
   },
   {
     "id": "web-032",
@@ -253,7 +253,7 @@
     "name": "StarRating",
     "language": "tsx",
     "path": "src/components/StarRating/StarRating.tsx",
-    "prompt": "Create a TypeScript React component StarRating. Typechecks with the repo tsconfig, no new deps. Accepts props: rating number (0-5), size string, onRateChange callback. Renders half/full/empty stars as clickable or read-only."
+    "prompt": "Create the StarRating React component at src/components/StarRating/StarRating.tsx. Create a TypeScript React component StarRating. Typechecks with the repo tsconfig, no new deps. Accepts props: rating number (0-5), size string, onRateChange callback. Renders half/full/empty stars as clickable or read-only."
   },
   {
     "id": "web-033",
@@ -261,7 +261,7 @@
     "name": "Accordion",
     "language": "tsx",
     "path": "src/components/Accordion/Accordion.tsx",
-    "prompt": "Create a TypeScript React component Accordion. Typechecks with the repo tsconfig, no new deps. Accepts props: items array {title string, content string}, multiple boolean. Renders collapsible sections with smooth toggle."
+    "prompt": "Create the Accordion React component at src/components/Accordion/Accordion.tsx. Create a TypeScript React component Accordion. Typechecks with the repo tsconfig, no new deps. Accepts props: items array {title string, content string}, multiple boolean. Renders collapsible sections with smooth toggle."
   },
   {
     "id": "web-034",
@@ -269,7 +269,7 @@
     "name": "Tabs",
     "language": "tsx",
     "path": "src/components/Tabs/Tabs.tsx",
-    "prompt": "Create a TypeScript React component Tabs. Typechecks with the repo tsconfig, no new deps. Accepts props: panels array {title string, content ReactNode}, defaultIndex number. Renders tabbed content area."
+    "prompt": "Create the Tabs React component at src/components/Tabs/Tabs.tsx. Create a TypeScript React component Tabs. Typechecks with the repo tsconfig, no new deps. Accepts props: panels array {title string, content ReactNode}, defaultIndex number. Renders tabbed content area."
   },
   {
     "id": "web-035",
@@ -277,7 +277,7 @@
     "name": "Modal",
     "language": "tsx",
     "path": "src/components/Modal/Modal.tsx",
-    "prompt": "Create a TypeScript React component Modal. Typechecks with the repo tsconfig, no new deps. Accepts props: open boolean, onClose, title string, children ReactNode. Renders centered modal with overlay and close button."
+    "prompt": "Create the Modal React component at src/components/Modal/Modal.tsx. Create a TypeScript React component Modal. Typechecks with the repo tsconfig, no new deps. Accepts props: open boolean, onClose, title string, children ReactNode. Renders centered modal with overlay and close button."
   },
   {
     "id": "web-036",
@@ -285,7 +285,7 @@
     "name": "Toast",
     "language": "tsx",
     "path": "src/components/Toast/Toast.tsx",
-    "prompt": "Create a TypeScript React component Toast. Typechecks with the repo tsconfig, no new deps. Accepts props: message string, type success|error|info, autoDismissMs number. Renders transient toast notification with optional auto-dismiss."
+    "prompt": "Create the Toast React component at src/components/Toast/Toast.tsx. Create a TypeScript React component Toast. Typechecks with the repo tsconfig, no new deps. Accepts props: message string, type success|error|info, autoDismissMs number. Renders transient toast notification with optional auto-dismiss."
   },
   {
     "id": "web-037",
@@ -293,7 +293,7 @@
     "name": "ProgressBar",
     "language": "tsx",
     "path": "src/components/ProgressBar/ProgressBar.tsx",
-    "prompt": "Create a TypeScript React component ProgressBar. Typechecks with the repo tsconfig, no new deps. Accepts props: value number (0-100), max number, showPercentage boolean. Renders horizontal bar with optional percentage text."
+    "prompt": "Create the ProgressBar React component at src/components/ProgressBar/ProgressBar.tsx. Create a TypeScript React component ProgressBar. Typechecks with the repo tsconfig, no new deps. Accepts props: value number (0-100), max number, showPercentage boolean. Renders horizontal bar with optional percentage text."
   },
   {
     "id": "web-038",
@@ -301,7 +301,7 @@
     "name": "DataTable",
     "language": "tsx",
     "path": "src/components/DataTable/DataTable.tsx",
-    "prompt": "Create a TypeScript React component DataTable. Typechecks with the repo tsconfig, no new deps. Accepts props: rows array {cells: (string|number)[]}, columns string[]. Renders a static table \u2014 no sorting/pagination required."
+    "prompt": "Create the DataTable React component at src/components/DataTable/DataTable.tsx. Create a TypeScript React component DataTable. Typechecks with the repo tsconfig, no new deps. Accepts props: rows array {cells: (string|number)[]}, columns string[]. Renders a static table \u2014 no sorting/pagination required."
   },
   {
     "id": "web-039",
@@ -309,7 +309,7 @@
     "name": "ColorPicker",
     "language": "tsx",
     "path": "src/components/ColorPicker/ColorPicker.tsx",
-    "prompt": "Create a TypeScript React component ColorPicker. Typechecks with the repo tsconfig, no new deps. Accepts props: initialColor string, onColorChange callback. Renders a color swatch with alpha slider or basic RGB controls."
+    "prompt": "Create the ColorPicker React component at src/components/ColorPicker/ColorPicker.tsx. Create a TypeScript React component ColorPicker. Typechecks with the repo tsconfig, no new deps. Accepts props: initialColor string, onColorChange callback. Renders a color swatch with alpha slider or basic RGB controls."
   },
   {
     "id": "web-040",
@@ -317,7 +317,7 @@
     "name": "PasswordStrength",
     "language": "tsx",
     "path": "src/components/PasswordStrength/PasswordStrength.tsx",
-    "prompt": "Create a TypeScript React component PasswordStrength. Typechecks with the repo tsconfig, no new deps. Accepts props: password string. Renders strength indicator (0-4 bars) with color coding and textual description."
+    "prompt": "Create the PasswordStrength React component at src/components/PasswordStrength/PasswordStrength.tsx. Create a TypeScript React component PasswordStrength. Typechecks with the repo tsconfig, no new deps. Accepts props: password string. Renders strength indicator (0-4 bars) with color coding and textual description."
   },
   {
     "id": "web-041",
@@ -325,7 +325,7 @@
     "name": "temperature-cli",
     "language": "python",
     "path": "src/api/temperature-cli/main.py",
-    "prompt": "Create a pure stdlib Python CLI tool. unittest-compatible, no external deps. Convert temperature between Celsius and Fahrenheit: temp convert --c 25 -> 77 F, temp convert --f 77 -> 25 C. Also temp list shows help."
+    "prompt": "Create the temperature-cli tool at src/api/temperature-cli/main.py. Create a pure stdlib Python CLI tool. unittest-compatible, no external deps. Convert temperature between Celsius and Fahrenheit: temp convert --c 25 -> 77 F, temp convert --f 77 -> 25 C. Also temp list shows help."
   },
   {
     "id": "web-042",
@@ -333,7 +333,7 @@
     "name": "json-pretty",
     "language": "python",
     "path": "src/api/json-pretty/main.py",
-    "prompt": "Create a pure stdlib Python CLI tool. unittest-compatible, no external deps. Pretty-print JSON with indentation: json-pretty --input data.json --indent 2. Read from stdin or file, output to stdout. Support --compact flag for minimal output."
+    "prompt": "Create the json-pretty tool at src/api/json-pretty/main.py. Create a pure stdlib Python CLI tool. unittest-compatible, no external deps. Pretty-print JSON with indentation: json-pretty --input data.json --indent 2. Read from stdin or file, output to stdout. Support --compact flag for minimal output."
   },
   {
     "id": "web-043",
@@ -341,7 +341,7 @@
     "name": "password-gen",
     "language": "python",
     "path": "src/api/password-gen/main.py",
-    "prompt": "Create a pure stdlib Python CLI tool. unittest-compatible, no external deps. Generate random passwords: password-gen --length 12 --symbols. Output to stdout. Support --count for multiple passwords. No crypto deps, use random+string."
+    "prompt": "Create the password-gen tool at src/api/password-gen/main.py. Create a pure stdlib Python CLI tool. unittest-compatible, no external deps. Generate random passwords: password-gen --length 12 --symbols. Output to stdout. Support --count for multiple passwords. No crypto deps, use random+string."
   },
   {
     "id": "web-044",
@@ -349,7 +349,7 @@
     "name": "base64-tool",
     "language": "python",
     "path": "src/api/base64-tool/main.py",
-    "prompt": "Create a pure stdlib Python CLI tool. unittest-compatible, no external deps. Encode/decode base64: base64-tool --encode hello or base64-tool --decode aGVsbG8=. Read from stdin or arg. Support --wrap 0 to disable line wrapping."
+    "prompt": "Create the base64-tool tool at src/api/base64-tool/main.py. Create a pure stdlib Python CLI tool. unittest-compatible, no external deps. Encode/decode base64: base64-tool --encode hello or base64-tool --decode aGVsbG8=. Read from stdin or arg. Support --wrap 0 to disable line wrapping."
   },
   {
     "id": "web-045",
@@ -357,7 +357,7 @@
     "name": "word-count",
     "language": "python",
     "path": "src/api/word-count/main.py",
-    "prompt": "Create a pure stdlib Python CLI tool. unittest-compatible, no external deps. Count words in a text file or stdin: word-count --file story.txt. Output: X words. Support --case-insensitive flag."
+    "prompt": "Create the word-count tool at src/api/word-count/main.py. Create a pure stdlib Python CLI tool. unittest-compatible, no external deps. Count words in a text file or stdin: word-count --file story.txt. Output: X words. Support --case-insensitive flag."
   },
   {
     "id": "web-046",
@@ -365,7 +365,7 @@
     "name": "dice-roller-cli",
     "language": "python",
     "path": "src/api/dice-roller-cli/main.py",
-    "prompt": "Create a pure stdlib Python CLI tool. unittest-compatible, no external deps. Roll dice: dice-roller-cli d20 -> random 1-20, dice-roller-cli 2d6 -> two 6-sided dice. Support modifier like 3d6+2. Output each roll and total."
+    "prompt": "Create the dice-roller-cli tool at src/api/dice-roller-cli/main.py. Create a pure stdlib Python CLI tool. unittest-compatible, no external deps. Roll dice: dice-roller-cli d20 -> random 1-20, dice-roller-cli 2d6 -> two 6-sided dice. Support modifier like 3d6+2. Output each roll and total."
   },
   {
     "id": "web-047",
@@ -373,7 +373,7 @@
     "name": "markdown-to-html",
     "language": "python",
     "path": "src/api/markdown-to-html/main.py",
-    "prompt": "Create a pure stdlib Python CLI tool. unittest-compatible, no external deps. Convert markdown to HTML: markdown-to-html --file notes.md. Use Python built-in capabilities (no markdown-it). Output to stdout or output file --output result.html."
+    "prompt": "Create the markdown-to-html tool at src/api/markdown-to-html/main.py. Create a pure stdlib Python CLI tool. unittest-compatible, no external deps. Convert markdown to HTML: markdown-to-html --file notes.md. Use Python built-in capabilities (no markdown-it). Output to stdout or output file --output result.html."
   },
   {
     "id": "web-048",
@@ -381,7 +381,7 @@
     "name": "csv-summary",
     "language": "python",
     "path": "src/api/csv-summary/main.py",
-    "prompt": "Create a pure stdlib Python CLI tool. unittest-compatible, no external deps. Summarize a CSV: csv-summary --file data.csv \u2014 output mean/min/max for each numeric column. Support --delimiter comma. Output JSON summary."
+    "prompt": "Create the csv-summary tool at src/api/csv-summary/main.py. Create a pure stdlib Python CLI tool. unittest-compatible, no external deps. Summarize a CSV: csv-summary --file data.csv \u2014 output mean/min/max for each numeric column. Support --delimiter comma. Output JSON summary."
   },
   {
     "id": "web-049",
@@ -389,7 +389,7 @@
     "name": "uuid-gen",
     "language": "python",
     "path": "src/api/uuid-gen/main.py",
-    "prompt": "Create a pure stdlib Python CLI tool. unittest-compatible, no external deps. Generate UUIDs: uuid-gen outputs a v4 UUID to stdout. Support --count 5 for multiple. No external deps."
+    "prompt": "Create the uuid-gen tool at src/api/uuid-gen/main.py. Create a pure stdlib Python CLI tool. unittest-compatible, no external deps. Generate UUIDs: uuid-gen outputs a v4 UUID to stdout. Support --count 5 for multiple. No external deps."
   },
   {
     "id": "web-050",
@@ -397,6 +397,6 @@
     "name": "color-convert",
     "language": "python",
     "path": "src/api/color-convert/main.py",
-    "prompt": "Create a pure stdlib Python CLI tool. unittest-compatible, no external deps. Convert color formats: color-convert --hex #FF0000 -> rgb(255,0,0), color-convert --rgb 255,0,0 -> #FF0000. Support --help for all format options."
+    "prompt": "Create the color-convert tool at src/api/color-convert/main.py. Create a pure stdlib Python CLI tool. unittest-compatible, no external deps. Convert color formats: color-convert --hex #FF0000 -> rgb(255,0,0), color-convert --rgb 255,0,0 -> #FF0000. Support --help for all format options."
   }
 ]
