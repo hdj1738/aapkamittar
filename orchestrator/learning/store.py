@@ -1066,6 +1066,22 @@ class LearningStore:
             row = self._conn.execute("SELECT COUNT(*) AS n FROM cognition_preferences").fetchone()
         return int(row["n"]) if row else 0
 
+    def pairs_for_run(self, run_id: str) -> List[PreferencePair]:
+        """Return all preference pairs whose evidence run_id matches *run_id*.
+
+        The evidence tuple stored in ``cognition_preferences.evidence_json`` is a
+        JSON list ``[run_id, task_id, role, attempt_index]``.  We match on the
+        first element using a ``LIKE`` pattern so that no JSON‑extension is
+        required.
+        """
+        with self._lock:
+            like = f'["{run_id}",%]'
+            rows = self._conn.execute(
+                "SELECT * FROM cognition_preferences WHERE evidence_json LIKE ?",
+                (like,),
+            ).fetchall()
+        return [self._row_to_preference(row) for row in rows]
+
     # ------------------------------------------------- cognition: applications
     def insert_cognition_application(
         self,

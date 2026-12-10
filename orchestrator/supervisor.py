@@ -1606,6 +1606,7 @@ class Supervisor:
                                     accepted_handoff=latest.get("handoff", {}),
                                     rejected_handoffs=rejects,
                                     clip=2000,
+                                    source="organic",
                                 )
                                 engine = self._learning_engine()
                                 if engine is not None:

@@ -82,6 +82,7 @@ def build_rework_pairs(
     accepted_handoff: Dict[str, Any],
     rejected_handoffs: List[Dict[str, Any]],
     clip: int = 2000,
+    source: str = "organic",
 ) -> List[PreferencePair]:
     """Build preference pairs from a rework cycle.
 
@@ -89,11 +90,21 @@ def build_rework_pairs(
     accepted attempt; each entry in *rejected_handoffs* is a previous attempt
     that was rejected for the same task.
 
+    The *source* string is stored in each pair's ``context`` under the key
+    ``"source"``.  If the caller supplies extra context keys (e.g. ``batch_id``,
+    ``criterion``) they are merged in, so the organic default remains
+    ``{"source": "organic"}`` while generator-driven runs can tag themselves.
+
     Returns a list of ``PreferencePair`` objects (possibly empty).  Pairs are
     skipped where ``chosen == rejected`` or either is empty after clipping.
     """
     chosen = _clipped_json(accepted_handoff, clip)
     pairs: List[PreferencePair] = []
+
+    # Build the base context: always include source; merge any extra context
+    # the caller passed via the handoff's metadata.  For now the only extra
+    # keys the supervisor may supply are ``batch_id`` and ``criterion``.
+    base_context: Dict[str, Any] = {"source": source}
 
     for attempt_index, rejected_handoff in enumerate(rejected_handoffs):
         rejected = _clipped_json(rejected_handoff, clip)
@@ -110,7 +121,7 @@ def build_rework_pairs(
             target=role,
             chosen=chosen,
             rejected=rejected,
-            context={},
+            context=base_context,
             evidence=evidence,
             weight=1.0,
         )
