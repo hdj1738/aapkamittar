@@ -116,7 +116,6 @@ def _run_unit_via_orchestrator_run(
         str(workspace),
         "--state-dir",
         str(state_dir),
-        "--quiet",
     ]
     try:
         result = subprocess.run(
@@ -134,7 +133,7 @@ def _run_unit_via_orchestrator_run(
     #   "task <run_id> detached (pid ...)"  in detach mode, or the run_id
     # appears in the structured report data.  We look for a UUID-like token
     # that looks like a run identifier.
-    run_id_match = re.search(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89a-f][a-f0-9]{3}-[a-f0-9]{12}", output)
+    run_id_match = re.search(r"TASK-\d{8}-[0-9A-Z]+", output)
     run_id = run_id_match.group(0) if run_id_match else None
 
     # Try to parse the JSON report embedded in the output to get model_calls
@@ -154,7 +153,49 @@ def _run_unit_via_orchestrator_run(
     else:
         report = {"error": "could not extract run_id or model_calls from output", "raw": output}
 
+    # The durable record beats stdout parsing: read the run's terminal state
+    # and its model calls from the state DB after the subprocess exits.
+    if run_id is not None:
+        outcome = _read_run_outcome(state_dir, run_id)
+        if outcome is not None:
+            report["run_state"] = outcome.get("state")
+            report["model_calls"] = outcome.get("model_calls", model_calls)
+            if outcome.get("state") in ("FAILED", "CANCELLED", "BLOCKED"):
+                report["run_error"] = outcome.get("state")
     return run_id, report
+
+
+def _read_run_outcome(state_dir: Path, run_id: str) -> Optional[Dict[str, Any]]:
+    """Read a run's terminal state and model-call count from the state DB.
+
+    Read-only; returns None when the run row is missing (e.g. the run never
+    started because the subprocess failed before planning).
+    """
+    import sqlite3
+
+    db_path = Path(state_dir) / "state.db"
+    if not db_path.exists():
+        return None
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    except sqlite3.Error:
+        return None
+    conn.row_factory = sqlite3.Row
+    try:
+        row = conn.execute(
+            "SELECT state FROM runs WHERE run_id = ?", (run_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        model_calls = conn.execute(
+            "SELECT COUNT(*) AS n FROM events WHERE run_id = ? AND event = 'model_call'",
+            (run_id,),
+        ).fetchone()["n"]
+        return {"state": row["state"], "model_calls": int(model_calls)}
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
 
 
 # ──────────────────────────────────────────────
@@ -248,7 +289,11 @@ def run_generator(
         }
 
     # ── Real execution ────────────────────────────────────────────────────
-    workspace = Path(".orchestrator").resolve() if Path(".orchestrator").exists() else Path.cwd()
+    # The workspace is the PROJECT ROOT (the repo), and the state dir is the
+    # repo's .orchestrator — pointing --workspace at .orchestrator itself made
+    # every subprocess run without a manifest/AGENTS.md and write its state
+    # into a nested .orchestrator/.orchestrator that history never reads.
+    workspace = Path.cwd()
     state_dir = workspace / ".orchestrator"
 
     report: Dict[str, Any] = {
