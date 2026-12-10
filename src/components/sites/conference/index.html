@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Conference 2026</title>
+  <style>
+    body{font-family:Arial,sans-serif;margin:0;padding:0;background:#f4f4f4;color:#333}
+    header{background:#222;color:#fff;padding:20px;text-align:center}
+    nav{background:#444;color:#fff;padding:10px;text-align:center}
+    nav a{color:#fff;margin:0 10px;text-decoration:none}
+    main{padding:20px}
+    section{margin-bottom:40px}
+    h2{border-bottom:2px solid #ddd;padding-bottom:10px}
+    .schedule, .agenda{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:20px}
+    .speaker{background:#fff;padding:15px;border-radius:5px;box-shadow:0 2px 5px rgba(0,0,0,0.1)}
+    .venue{background:#fff;padding:15px;border-radius:5px;box-shadow:0 2px 5px rgba(0,0,0,0.1)}
+    .tickets{display:flex;flex-wrap:wrap;gap:20px}
+    .ticket{background:#fff;padding:15px;border-radius:5px;box-shadow:0 2px 5px rgba(0,0,0,0.1);flex:1 1 200px}
+    footer{background:#222;color:#fff;text-align:center;padding:10px}
+    @media(max-width:600px){nav{font-size:14px}}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>International Tech Conference 2026</h1>
+  </header>
+  <nav>
+    <a href="#schedule">Schedule</a>
+    <a href="#speakers">Speakers</a>
+    <a href="#venue">Venue</a>
+    <a href="#tickets">Tickets</a>
+    <a href="#agenda">Agenda</a>
+  </nav>
+  <main>
+    <section id="schedule">
+      <h2>Schedule</h2>
+      <div class="schedule">
+        <div>
+          <h3>Day 1</h3>
+          <p>9:00 AM – Opening Keynote</p>
+          <p>10:30 AM – Break</p>
+          <p>11:00 AM – Workshop A</p>
+        </div>
+        <div>
+          <h3>Day 2</h3>
+          <p>9:00 AM – Panel Discussion</p>
+          <p>11:00 AM – Workshop B</p>
+        </div>
+      </div>
+    </section>
+    <section id="speakers">
+      <h2>Speakers</h2>
+      <div class="schedule">
+        <div class="speaker">
+          <h3>Dr. Jane Doe</h3>
+          <p>AI Researcher at TechLabs</p>
+          <p>Topic: "Future of Machine Learning"</p>
+        </div>
+        <div class="speaker">
+          <h3>John Smith</h3>
+          <p>CTO of InnovateX</p>
+          <p>Topic: "Building Scalable Systems"</p>
+        </div>
+      </div>
+    </section>
+    <section id="venue">
+      <h2>Venue</h2>
+      <div class="venue">
+        <p>Grand Convention Center</p>
+        <p>1234 Innovation Drive, Tech City</p>
+        <p>Map: <a href="https://maps.example.com" target="_blank">View Map</a></p>
+      </div>
+    </section>
+    <section id="tickets">
+      <h2>Tickets</h2>
+      <div class="tickets">
+        <div class="ticket">
+          <h3>Standard</h3>
+          <p>$199</p>
+          <p>Includes all sessions</p>
+        </div>
+        <div class="ticket">
+          <h3>VIP</h3>
+          <p>$399</p>
+          <p>Includes all sessions + networking dinner</p>
+        </div>
+      </div>
+    </section>
+    <section id="agenda">
+      <h2>Agenda</h2>
+      <div class="agenda">
+        <div>
+          <h3>Day 1</h3>
+          <ul>
+            <li>Opening Keynote – Dr. Jane Doe</li>
+            <li>Workshop A – AI Lab</li>
+            <li>Panel – Industry Leaders</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Day 2</h3>
+          <ul>
+            <li>Workshop B – Cloud Computing</li>
+            <li>Closing Remarks – John Smith</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer>
+    © 2026 International Tech Conference. All rights reserved.
+  </footer>
+</body>
+</html>

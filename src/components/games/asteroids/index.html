@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Asteroids</title>
+<style>
+  body{margin:0;background:#000;overflow:hidden}
+  canvas{display:block}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script>
+const canvas=document.getElementById('game');
+const ctx=canvas.getContext('2d');
+function resize(){canvas.width=window.innerWidth;canvas.height=window.innerHeight}
+window.addEventListener('resize',resize);resize();
+const keys={};
+window.addEventListener('keydown',e=>keys[e.code]=true);
+window.addEventListener('keyup',e=>keys[e.code]=false);
+class Ship{constructor(){this.x=canvas.width/2;this.y=canvas.height/2;this.angle=0;this.thrust=0;this.velX=0;this.velY=0;this.radius=10}
+  update(){if(keys['ArrowLeft'])this.angle-=0.05;if(keys['ArrowRight'])this.angle+=0.05;if(keys['ArrowUp'])this.thrust=0.1;else this.thrust=0;this.velX+=Math.cos(this.angle)*this.thrust;this.velY+=Math.sin(this.angle)*this.thrust;this.x+=this.velX;this.y+=this.velY;this.wrap();}
+  wrap(){if(this.x<0)this.x=canvas.width;if(this.x>canvas.width)this.x=0;if(this.y<0)this.y=canvas.height;if(this.y>canvas.height)this.y=0;}
+  draw(){ctx.save();ctx.translate(this.x,this.y);ctx.rotate(this.angle);ctx.strokeStyle='white';ctx.beginPath();ctx.moveTo(15,0);ctx.lineTo(-10,7);ctx.lineTo(-10,-7);ctx.closePath();ctx.stroke();ctx.restore();}
+}
+class Bullet{constructor(x,y,angle){this.x=x;this.y=y;this.angle=angle;this.velX=Math.cos(angle)*5;this.velY=Math.sin(angle)*5;this.life=60;this.radius=2}
+  update(){this.x+=this.velX;this.y+=this.velY;this.life--;this.wrap();}
+  wrap(){if(this.x<0)this.x=canvas.width;if(this.x>canvas.width)this.x=0;if(this.y<0)this.y=canvas.height;if(this.y>canvas.height)this.y=0;}
+  draw(){ctx.fillStyle='red';ctx.beginPath();ctx.arc(this.x,this.y,this.radius,0,Math.PI*2);ctx.fill();}
+}
+class Asteroid{constructor(x,y,size){this.x=x;this.y=y;this.size=size;this.radius=size*10;this.velX=(Math.random()-0.5)*2;this.velY=(Math.random()-0.5)*2;this.points=8+Math.floor(Math.random()*4)}
+  update(){this.x+=this.velX;this.y+=this.velY;this.wrap();}
+  wrap(){if(this.x<0)this.x=canvas.width;if(this.x>canvas.width)this.x=0;if(this.y<0)this.y=canvas.height;if(this.y>canvas.height)this.y=0;}
+  draw(){ctx.strokeStyle='white';ctx.beginPath();for(let i=0;i<this.points;i++){let angle=i*this.points*2*Math.PI/this.points;let r=this.radius*(0.8+Math.random()*0.4);ctx.lineTo(this.x+Math.cos(angle)*r,this.y+Math.sin(angle)*r);}ctx.closePath();ctx.stroke();}
+}
+let ship=new Ship();let bullets=[];let asteroids=[new Asteroid(Math.random()*canvas.width,Math.random()*canvas.height,3)];
+function spawnAsteroid(){asteroids.push(new Asteroid(Math.random()*canvas.width,Math.random()*canvas.height,3));}
+function fire(){bullets.push(new Bullet(ship.x,ship.y,ship.angle));}
+window.addEventListener('keydown',e=>{if(e.code==='Space'){fire();}});
+function collision(a,b){return Math.hypot(a.x-b.x,a.y-b.y)<a.radius+b.radius;}
+function update(){ship.update();bullets.forEach(b=>b.update());asteroids.forEach(a=>a.update());bullets=bullets.filter(b=>b.life>0);asteroids.forEach(a=>{bullets.forEach(b=>{if(collision(a,b)){bullets.splice(bullets.indexOf(b),1);if(a.size>1){asteroids.push(new Asteroid(a.x,a.y,a.size-1));asteroids.push(new Asteroid(a.x,a.y,a.size-1));}asteroids.splice(asteroids.indexOf(a),1);}});});}
+function draw(){ctx.clearRect(0,0,canvas.width,canvas.height);ship.draw();bullets.forEach(b=>b.draw());asteroids.forEach(a=>a.draw());}
+function loop(){update();draw();requestAnimationFrame(loop);}
+loop();
+</script>
+</body>
+</html>
