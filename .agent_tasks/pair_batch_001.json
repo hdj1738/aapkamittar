@@ -1,0 +1,20 @@
+[
+  {
+    "request": "Create a reaction timer game at src/components/games/reaction2/index.html. Single self-contained index.html with inline CSS and JavaScript: a play area that changes color after a random delay; the player clicks as soon as it turns green; measure reaction time; too-early clicks are flagged as false starts; best time, last time and attempt count displayed; restart button. No framework, no TypeScript, no external files or CDN links.",
+    "variation": "The measured time must display in seconds with tenths precision (e.g. 0.342s).",
+    "expected_miss": "A natural first pass shows whole milliseconds without tenths formatting.",
+    "checkable_pattern": "tenths-precision"
+  },
+  {
+    "request": "Create a rock paper scissors game at src/components/games/rps2/index.html. Single self-contained index.html with inline CSS and JavaScript: player picks rock, paper or scissors; the computer picks randomly; the round winner is determined by standard rules; first to 5 wins ends the game with a game-over state and a restart button. No framework, no TypeScript, no external files or CDN links.",
+    "variation": "The score panel must show wins, losses and draws as three separate labeled counters that persist across rounds.",
+    "expected_miss": "A natural first pass shows a single combined score line instead of three labeled counters.",
+    "checkable_pattern": "labeled-counters"
+  },
+  {
+    "request": "Create a dice roller at src/components/tools/dice2/index.html. Single self-contained index.html with inline CSS and JavaScript: roll one to four six-sided dice; each die shows a pip face; the total is displayed; restart button. No framework, no TypeScript, no external files or CDN links.",
+    "variation": "The roll history must list the last 10 totals newest-first with a per-roll timestamp.",
+    "expected_miss": "A natural first pass shows a history of totals without timestamps or fixed newest-first order.",
+    "checkable_pattern": "history-with-timestamps"
+  }
+]
