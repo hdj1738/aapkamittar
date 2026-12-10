@@ -15,6 +15,7 @@ import contextlib
 import ipaddress
 import os
 import socket
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -204,6 +205,28 @@ _OPENER = _NoRedirectOpener()
 # destination the kit itself connects to, and a proxy would resolve and
 # connect elsewhere, outside that validation.
 _OPENER.add_handler(urllib.request.ProxyHandler({}))
+
+
+def _tls_context() -> "ssl.SSLContext":
+    """An SSL context with a working CA bundle.
+
+    Some Python builds (notably macOS framework builds) ship without a
+    usable default CA store, so every https fetch dies with
+    CERTIFICATE_VERIFY_FAILED.  ``certifi`` is already in the kit venv;
+    if it is missing, verification stays ON with the system default.
+    """
+    try:
+        import certifi
+
+        context = ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        context = ssl.create_default_context()
+    return context
+
+
+_OPENER.add_handler(
+    urllib.request.HTTPSHandler(context=_tls_context())
+)
 
 
 def fetch(
