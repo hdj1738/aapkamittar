@@ -123,6 +123,9 @@ class RuntimeConfig:
     #: enabled; they never enter prompts or any runtime decision.
     shadow_predictions: bool = False
     orchestrator_preference_capture: bool = True
+    #: Alias cooldown window in seconds for rate-limited / provider-unavailable aliases.
+    #: Default 300, range 0-3600, env ORCHESTRATOR_ALIAS_COOLDOWN_SECONDS.
+    orchestrator_alias_cooldown_seconds: int = 300
     #: Advisory rework caps never go below this (nor above ``max_rework``).
     cognitive_rework_floor: int = 1
     #: The cap used when the advisory engine has no better suggestion.
@@ -325,6 +328,9 @@ class RuntimeConfig:
             shadow_predictions=_env_bool("ORCHESTRATOR_SHADOW_PREDICTIONS", False),
             orchestrator_preference_capture=_env_bool(
                 "ORCHESTRATOR_PREFERENCE_CAPTURE", True
+            ),
+            orchestrator_alias_cooldown_seconds=_env_int(
+                "ORCHESTRATOR_ALIAS_COOLDOWN_SECONDS", 300, 0, 3600
             ),
         )
         config.validate()

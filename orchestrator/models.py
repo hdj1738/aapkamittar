@@ -35,6 +35,10 @@ from .errors import (
     OrchestratorError,
 )
 
+#: Default cooldown window in seconds for rate-limited / provider-unavailable aliases.
+#: Can be overridden via ORCHESTRATOR_ALIAS_COOLDOWN_SECONDS (0-3600, default 300).
+_ALIAS_COOLDOWN_DEFAULT = 300
+
 _KIT_ROOT = Path(__file__).resolve().parent.parent
 _ROUTING_PATH = _KIT_ROOT / "litellm" / "routing.py"
 _LITELLM_CONFIG = _KIT_ROOT / "litellm" / "config.yaml"
@@ -291,6 +295,16 @@ class GatewayBackend(ModelBackend):
                 retryable=True,
             )
 
+        # If content is empty/whitespace, try to extract from the Model reasoning field
+        # (NIM reasoning models produce content only in a `reasoning` field).
+        if not content.strip():
+            try:
+                reasoning = data["choices"][0]["message"].get("reasoning", "")
+            except (KeyError, IndexError, TypeError):
+                reasoning = ""
+            if isinstance(reasoning, str) and reasoning.strip():
+                content = reasoning.strip()
+
         usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
         return ModelResponse(
             text=content,
@@ -345,6 +359,24 @@ class ModelRouter:
         self.backend = backend
         self.config = config
         self.records: List[Dict[str, Any]] = []
+        self.alias_cooldown: Dict[str, float] = {}
+
+    # ------------------------------------------------------------------
+    # Per-alias cooldown (rate-limit / provider-unavailable skip)
+    # ------------------------------------------------------------------
+
+    def _is_alias_cooling(self, alias: str) -> bool:
+        """Return True if *alias* is currently inside its cooldown window."""
+        expiry = self.alias_cooldown.get(alias, 0)
+        return bool(expiry and time.monotonic() < expiry)
+
+    def _mark_alias_cooling(self, alias: str, window_seconds: int) -> None:
+        """Mark *alias* as cooling for *window_seconds** (per-process, never persisted)."""
+        self.alias_cooldown[alias] = time.monotonic() + window_seconds
+
+    def _clear_alias_cooling(self, alias: str) -> None:
+        """Clear the cooldown flag for *alias* (called on a successful use)."""
+        self.alias_cooldown.pop(alias, None)
 
     def alias_chain(self, role: str, complexity: str) -> List[str]:
         routing = routing_module()
@@ -379,6 +411,9 @@ class ModelRouter:
         last_error: Optional[OrchestratorError] = None
 
         for alias in chain:
+            # Skip aliases that are currently cooling
+            if self._is_alias_cooling(alias):
+                continue
             attempts = max(0, int(self.config.max_retries)) + 1
             for attempt in range(attempts):
                 request = ModelRequest(
@@ -396,6 +431,14 @@ class ModelRouter:
                 except OrchestratorError as exc:
                     last_error = exc
                     self._record(role, purpose, alias, exc, attempt, started)
+                    # If rate-limited or provider-unavailable, mark alias cooling
+                    # so it is skipped on subsequent calls within the cooldown window.
+                    if exc.retryable and exc.category in (
+                        ErrorCategory.RATE_LIMITED,
+                        ErrorCategory.PROVIDER_UNAVAILABLE,
+                    ):
+                        self._mark_alias_cooling(alias, self.config.orchestrator_alias_cooldown_seconds)
+                        break  # skip to next alias; no further retries on this alias
                     if exc.retryable and attempt < attempts - 1:
                         if self.config.retry_backoff:
                             time.sleep(self.config.retry_backoff * (2 ** attempt))
@@ -408,6 +451,7 @@ class ModelRouter:
                     )
                     self._record(role, purpose, alias, last_error, attempt, started)
                     break
+                self._clear_alias_cooling(alias)
                 self._record(role, purpose, alias, None, attempt, started, response)
                 return response
 
