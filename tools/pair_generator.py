@@ -213,7 +213,7 @@ def _estimate_model_calls() -> int:
     """Estimate model-call cost for one run.
 
     The council's cost note: ~4-6 model calls per generation run.
-    We return 6 as the conservative cap.
+    We return 6 as the conservative cap for dry-run (estimated only).
     """
     return 6
 
@@ -277,7 +277,8 @@ def run_generator(
         )
         estimated_calls = _estimate_model_calls() * len(spec_units)
         print(f"Estimated model calls: {estimated_calls} "
-              f"({_estimate_model_calls()} per run x {len(spec_units)} runs).")
+              f"({_estimate_model_calls()} per run x {len(spec_units)} runs, "
+              f"estimate — actuals measured from state DB).")
         return {
             "status": "dry-run",
             "planned_units": len(spec_units),
@@ -321,9 +322,11 @@ def run_generator(
         print(f"variation: {variation[:80]}...")
         print(f"expected_miss: {expected_miss}")
 
+        # Compose the full prompt: request + required additional requirement tag
+        full_request = f"{request}\n\nAdditional requirement: {variation}"
         # Run the unit's variation through the kit
         run_id, run_info = _run_unit_via_orchestrator_run(
-            variation, workspace, state_dir, timeout=timeout,
+            full_request, workspace, state_dir, timeout=timeout,
         )
 
         unit_model_calls = run_info.get("model_calls", 0) if run_info else 0
@@ -396,8 +399,11 @@ def run_generator(
             f"model_calls_estimate={unit_model_calls}"
         )
 
-    # Finalize report
-    if report["units_processed"] > 0 and (not report.get("stop_early") or report.get("stop_early") is False):
+    # Finalize report — status must reflect how the batch ended
+    if report["status"] in ("stop-the-line", "budget-abort", "stopped_early"):
+        # status already set in the loop; ensure it is NOT "completed"
+        pass
+    elif report["units_processed"] > 0:
         report["status"] = "completed"
     if "total_model_calls" not in report:
         report["total_model_calls"] = 0

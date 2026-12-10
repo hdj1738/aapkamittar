@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import ipaddress
 import os
+import re
 import socket
 import ssl
 import time
@@ -23,6 +24,18 @@ import urllib.request
 from typing import Any, Dict, Optional
 
 from orchestrator.models import redact as model_redact
+
+# ---------------------------------------------------------------------------
+# Redaction patterns — extended local set for web_tools pre-request check.
+# orchestrator.models.redact catches sk-/Bearer-/api-key- style tokens;
+# we additionally catch AWS/Google Cloud JWT/X-Amz tokens and GitHub PATs.
+# ---------------------------------------------------------------------------
+_WEB_TOOLS_REDACT_PATTERNS = frozenset([
+    re.compile(r"\bAKIA[A-Z0-9]{16}\b"),          # AWS Access Key ID
+    re.compile(r"\bgh[pourosr]?[A-Za-z0-9_-]{36}\b"),  # GitHub PAT: ghp/, gho/, ghu/, ghs/, ghr_
+    re.compile(r"\beyJ[A-Za-z0-9_=-]+\.eyJ[^}]+\.[A-Za-z0-9_=/]+\b"),  # JWT
+    re.compile(r"\bX-Amz-Credential=[A-Za-z0-9/_%+.-]+"),  # AWS V4 creds
+])
 
 # ---------------------------------------------------------------------------
 # Kill switch
@@ -263,6 +276,29 @@ def fetch(
             "redacted_url": redacted_url,
         }
 
+    # Local pattern check for tokens that orchestrator.models.redact misses
+    # (AKIA… AWS keys, ghp_/gho_/ghu_/ghs_/ghr_ GitHub PATs, JWTs, X-Amz-Credential).
+    for pattern in _WEB_TOOLS_REDACT_PATTERNS:
+        if pattern.search(url):
+            return {
+                "ok": False,
+                "error": "credential_in_url",
+                "note": "URL contains credential-shaped tokens (local pattern match)",
+            }
+
+    # Host allowlist check (ORCHESTRATOR_WEB_FETCH_ALLOWLIST)
+    allowlist_str = os.environ.get("ORCHESTRATOR_WEB_FETCH_ALLOWLIST", "")
+    if allowlist_str:
+        allowed = {h.strip() for h in allowlist_str.split(",") if h.strip()}
+        parsed = urllib.parse.urlparse(url)
+        hostname = parsed.hostname or ""
+        if hostname and hostname not in allowed:
+            return {
+                "ok": False,
+                "error": "host_not_allowlisted",
+                "note": f"Host '{hostname}' not in allowlist",
+            }
+
     # SSRF validation AFTER redaction (step 2 of design)
     # We validate the original URL since redaction didn't change it (no credentials found)
     ssrf_error = _validate_url(url)
@@ -276,7 +312,7 @@ def fetch(
     try:
         req = urllib.request.Request(url, method="GET")
         transport = opener or _OPENER
-        response = transport.open(req)  # type: ignore[attr-defined]
+        response = transport.open(req, timeout=30)  # type: ignore[attr-defined]
     except _RedirectError as e:
         return {
             "ok": False,

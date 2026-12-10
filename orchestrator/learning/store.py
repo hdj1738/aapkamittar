@@ -1082,6 +1082,28 @@ class LearningStore:
             ).fetchall()
         return [self._row_to_preference(row) for row in rows]
 
+    def tag_pairs_source(self, run_id: str, source: str, extra_context: Dict[str, str] | Dict[str, Any]) -> int:
+        """Tag deposited pairs from a given run with provenance context.
+
+        Updates ``context_json`` for pairs whose ``evidence_json`` matches *run_id*
+        (via the same ``LIKE`` pattern used by ``pairs_for_run``), merging in
+        ``{"source": source}`` together with any extra_context keys.
+
+        Returns the number of pairs updated.
+        """
+        ctx: Dict[str, Any] = {"source": source}
+        ctx.update(extra_context)
+        ctx_json = json.dumps(ctx)
+        like = f'["{run_id}",%]'
+        with self._write():
+            cursor = self._conn.execute(
+                "UPDATE cognition_preferences"
+                " SET context_json = ?"
+                " WHERE evidence_json LIKE ?",
+                (ctx_json, like),
+            )
+        return cursor.rowcount
+
     # ------------------------------------------------- cognition: applications
     def insert_cognition_application(
         self,

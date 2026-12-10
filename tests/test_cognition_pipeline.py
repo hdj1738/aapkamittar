@@ -363,11 +363,13 @@ class PipelineTest(unittest.TestCase):
         )
         target = work / "pairs.jsonl"
         out = self._run_cli(["--state-dir", str(work), "export-preferences", str(target)])
-        self.assertEqual(json.loads(out)["exported"], 1)
+        # The curator's episode pair AND the rework-table pair both reach the
+        # export (the pipeline seam that kept rework pairs out of the gate).
+        self.assertEqual(json.loads(out)["exported"], 2)
         rows = [
             json.loads(line) for line in target.read_text(encoding="utf-8").strip().splitlines()
         ]
-        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(rows), 2)
         self.assertTrue(rows[0]["row_hash"])
 
 
