@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Tunnel Snake</title>
+<style>
+  body{margin:0;font-family:Arial,Helvetica,sans-serif;background:#111;color:#eee;display:flex;justify-content:center;align-items:center;height:100vh;}
+  canvas{background:#222;border:2px solid #555;}
+</style>
+</head>
+<body>
+<canvas id="gameCanvas" width="600" height="400"></canvas>
+<script>
+const canvas=document.getElementById('gameCanvas');
+const ctx=canvas.getContext('2d');
+const gridSize=20;
+const canvasWidth=canvas.width;
+const canvasHeight=canvas.height;
+const cols=canvasWidth/gridSize;
+const rows=canvasHeight/gridSize;
+let snake=[{x:cols/2,y:rows/2}];
+let direction={x:0,y:0};
+let nextDirection={x:0,y:0};
+let pellet={x:0,y:0};
+let score=0;
+let gameOver=false;
+
+function placePellet(){
+  let valid=false;
+  while(!valid){
+    pellet.x=Math.floor(Math.random()*cols);
+    pellet.y=Math.floor(Math.random()*rows);
+    valid=!snake.some(s=>s.x===pellet.x&&s.y===pellet.y);
+  }
+}
+
+function update(){
+  if(gameOver)return;
+  // Update direction
+  if(Math.abs(nextDirection.x)+Math.abs(nextDirection.y)===1){
+    direction=nextDirection;
+  }
+  // Move snake
+  const newHead={x:snake[0].x+direction.x,y:snake[0].y+direction.y};
+  // Wrap around (tunnel effect)
+  if(newHead.x<0)newHead.x=cols-1;
+  if(newHead.x>=cols)newHead.x=0;
+  if(newHead.y<0)newHead.y=rows-1;
+  if(newHead.y>=rows)newHead.y=0;
+  // Check self collision
+  if(snake.some(s=>s.x===newHead.x&&s.y===newHead.y)){
+    gameOver=true;
+    return;
+  }
+  snake.unshift(newHead);
+  // Check pellet
+  if(newHead.x===pellet.x&&newHead.y===pellet.y){
+    score++;
+    placePellet();
+  }else{
+    snake.pop();
+  }
+}
+
+function draw(){
+  ctx.clearRect(0,0,canvasWidth,canvasHeight);
+  // Draw pellet
+  ctx.fillStyle='red';
+  ctx.fillRect(pellet.x*gridSize,pellet.y*gridSize,gridSize,gridSize);
+  // Draw snake
+  ctx.fillStyle='lime';
+  snake.forEach((s,i)=>{
+    ctx.fillRect(s.x*gridSize,s.y*gridSize,gridSize,gridSize);
+  });
+  // Score
+  ctx.fillStyle='white';
+  ctx.font='16px Arial';
+  ctx.fillText('Score: '+score,10,20);
+  if(gameOver){
+    ctx.fillStyle='rgba(0,0,0,0.5)';
+    ctx.fillRect(0,0,canvasWidth,canvasHeight);
+    ctx.fillStyle='white';
+    ctx.font='30px Arial';
+    ctx.textAlign='center';
+    ctx.fillText('Game Over',canvasWidth/2,canvasHeight/2);
+  }
+}
+
+function loop(){
+  update();
+  draw();
+  if(!gameOver)requestAnimationFrame(loop);
+}
+
+// Input handling
+document.addEventListener('keydown',e=>{
+  switch(e.key){
+    case 'ArrowLeft': nextDirection={x:-1,y:0};break;
+    case 'ArrowRight': nextDirection={x:1,y:0};break;
+    case 'ArrowUp': nextDirection={x:0,y:-1};break;
+    case 'ArrowDown': nextDirection={x:0,y:1};break;
+  }
+});
+
+placePellet();
+loop();
+</script>
+</body>
+</html>

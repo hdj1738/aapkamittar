@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Connect Four</title>
+  <style>
+    body {font-family: Arial, sans-serif; display:flex; flex-direction:column; align-items:center; margin:0; padding:20px; background:#f0f0f0;}
+    h1 {margin-bottom:10px;}
+    #board {display:grid; grid-template-columns:repeat(7, 60px); grid-template-rows:repeat(6, 60px); gap:5px; background:#333; padding:5px; border-radius:5px;}
+    .cell {width:60px; height:60px; background:#fff; border-radius:50%; display:flex; align-items:center; justify-content:center; cursor:pointer;}
+    .cell.empty:hover {background:#e0e0e0;}
+    .disc.red {background:red;}
+    .disc.yellow {background:yellow;}
+    #message {margin-top:15px; font-size:1.2em;}
+    #reset {margin-top:10px; padding:5px 10px; font-size:1em;}
+  </style>
+</head>
+<body>
+  <h1>Connect Four</h1>
+  <div id="board"></div>
+  <div id="message"></div>
+  <button id="reset">Reset Game</button>
+  <script>
+    const ROWS = 6, COLS = 7;
+    const board = Array.from({length: ROWS}, () => Array(COLS).fill(null));
+    let currentPlayer = 'red';
+    const boardEl = document.getElementById('board');
+    const messageEl = document.getElementById('message');
+    const resetBtn = document.getElementById('reset');
+
+    function render() {
+      boardEl.innerHTML = '';
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const cell = document.createElement('div');
+          cell.className = 'cell';
+          if (board[r][c]) {
+            const disc = document.createElement('div');
+            disc.className = 'disc ' + board[r][c];
+            cell.appendChild(disc);
+          } else {
+            cell.classList.add('empty');
+            cell.dataset.col = c;
+            cell.addEventListener('click', handleClick);
+          }
+          boardEl.appendChild(cell);
+        }
+      }
+    }
+
+    function handleClick(e) {
+      const col = parseInt(e.target.dataset.col);
+      for (let r = ROWS - 1; r >= 0; r--) {
+        if (!board[r][col]) {
+          board[r][col] = currentPlayer;
+          if (checkWin(r, col)) {
+            messageEl.textContent = currentPlayer.charAt(0).toUpperCase() + currentPlayer.slice(1) + ' wins!';
+            boardEl.removeEventListener('click', handleClick);
+          } else if (board.flat().every(cell => cell)) {
+            messageEl.textContent = 'Draw!';
+          } else {
+            currentPlayer = currentPlayer === 'red' ? 'yellow' : 'red';
+          }
+          render();
+          break;
+        }
+      }
+    }
+
+    function checkWin(row, col) {
+      const directions = [
+        {dr:0, dc:1}, // horizontal
+        {dr:1, dc:0}, // vertical
+        {dr:1, dc:1}, // diag down-right
+        {dr:1, dc:-1} // diag down-left
+      ];
+      for (const {dr, dc} of directions) {
+        let count = 1;
+        for (let k=1;k<4;k++) {
+          const r=row+dr*k, c=col+dc*k;
+          if (r>=0&&r<ROWS&&c>=0&&c<COLS&&board[r][c]===currentPlayer) count++; else break;
+        }
+        for (let k=1;k<4;k++) {
+          const r=row-dr*k, c=col-dc*k;
+          if (r>=0&&r<ROWS&&c>=0&&c<COLS&&board[r][c]===currentPlayer) count++; else break;
+        }
+        if (count>=4) return true;
+      }
+      return false;
+    }
+
+    resetBtn.addEventListener('click', () => {
+      for (let r=0;r<ROWS;r++) for (let c=0;c<COLS;c++) board[r][c]=null;
+      currentPlayer='red';
+      messageEl.textContent='';
+      render();
+    });
+
+    render();
+  </script>
+</body>
+</html>
